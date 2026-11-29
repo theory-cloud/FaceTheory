@@ -56,8 +56,8 @@ require_private_dir() {
 default_source_s3_uri_for_stage() {
   local stage="$1"
   case "${stage}" in
-    lab) printf '%s\n' 's3://kt-sources-lab-787107040121/theorycloud/facetheory/' ;;
-    live) printf '%s\n' 's3://kt-sources-live-787107040121/theorycloud/facetheory/' ;;
+    lab) printf '%s\n' 's3://knowledge-theory-lab-sources-191637461429-us-east-1-an/theorycloud/facetheory/' ;;
+    live) printf '%s\n' 's3://kt-sources-live-634809048990/theorycloud/facetheory/' ;;
     *) return 1 ;;
   esac
 }

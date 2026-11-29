@@ -33,8 +33,8 @@ done
 
 echo "theorycloud-subtree: no-vars publisher workflow contract"
 workflow=".github/workflows/theorycloud-facetheory-subtree-publish.yml"
-grep -Fq 'arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-lab-Publisher' "${workflow}"
-grep -Fq 'arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-live-Publisher' "${workflow}"
+grep -Fq 'arn:aws:iam::191637461429:role/knowledge-theory-lab-theorycloud-facetheory-publisher' "${workflow}"
+grep -Fq 'arn:aws:iam::634809048990:role/knowledge-theory-live-theorycloud-facetheory-publisher' "${workflow}"
 if grep -Fq 'vars.THEORYCLOUD_AWS_ROLE_ARN_' "${workflow}"; then
   echo "theorycloud-subtree: FAIL (publisher workflow still references vars-based role selection)" >&2
   exit 1
