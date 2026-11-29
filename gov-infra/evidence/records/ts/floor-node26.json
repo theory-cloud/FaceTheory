@@ -1,0 +1,96 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-ts-suite.sh"
+      ],
+      "durationSeconds": 174.594,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-11-29T19:34:31Z",
+      "id": "ts-suite",
+      "inputsDigest": "sha256:1facfce5b4ee7aef3a8111bbdbf6deb02180feae89efe0404cdbac1710f3cd98",
+      "logDigest": "sha256:c8bf23fe24fd1fc435d105ff551aac654b850b690513acc11ba468ff86e532b8",
+      "logRef": "gov-infra/evidence/local/ts-ts-suite-20261129T193136Z-17.log",
+      "reused": false,
+      "startedAt": "2026-11-29T19:31:36Z"
+    },
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-consumer-install.sh"
+      ],
+      "durationSeconds": 10.422,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-11-29T19:34:41Z",
+      "id": "consumer-install",
+      "inputsDigest": "sha256:0eb90a59689a6ea198faadd35eac21763ba89a6acc120bd9007d864248fbadd5",
+      "logDigest": "sha256:dfafa64cb0bd0fff6a407d64d4bd46c75472fd4befd9cd30197b7eb2f9eea2ac",
+      "logRef": "gov-infra/evidence/local/ts-consumer-install-20261129T193431Z-17.log",
+      "reused": false,
+      "startedAt": "2026-11-29T19:34:31Z"
+    }
+  ],
+  "consumed": [],
+  "description": "TypeScript typecheck, lint, format, example-README, docs export-map, unit and coverage suites plus the Node engines floor and Lambda runtime deprecation checks, and a clean-consumer install of the packed tarball into an empty project exercised through a real SSR render and SSG build, under each supported Node major on Linux arm64 (oldest 22, middle 24, newest 26), which is the architecture each proof profile really runs. Linux/x64 is no longer proven anywhere: user-mode x86_64 emulation crashes Go-built binaries (esbuild aborts with 'found bad pointer in Go heap') on the producing host, so the historical GitHub runner's architecture cannot be recorded as covered. The Node-major floor is the claim these profiles carry.",
+  "environment": {
+    "go": "",
+    "node": "v26.13.1",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.11.2"
+  },
+  "gate": "ts",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "floor-node26",
+  "reason": "",
+  "recordedAt": "2026-11-29T19:34:41Z",
+  "releaseOnly": {
+    "digest": "sha256:72150bc0f99450b5f8d5a2c13067f8135cfdc0d1c9e602078ef4564aab62eb3e",
+    "fileCount": 16,
+    "normalizedDigest": "sha256:dcf71226ac786597e2521bbf29a5f939769c5d76e29ceb647e37bf1415ed75a7",
+    "version": "5.2.0"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:0816de95796b91ac23fe560d847606182ed85cfc0eb6cc1f1ae484fd94a667d0",
+    "fileCount": 647,
+    "paths": [
+      "ts/",
+      "docs/",
+      ".github/workflows/",
+      "README.md",
+      "CHANGELOG.md",
+      "CONTRIBUTING.md",
+      "AGENTS.md",
+      "Makefile",
+      "scripts/verify-ts-suite.sh",
+      "scripts/verify-consumer-install.sh",
+      "scripts/fixtures/consumer-install/",
+      "scripts/verify-docs-export-map.sh",
+      "scripts/verify-node-engines-floor.sh",
+      "scripts/check-node-engines-floor.mjs",
+      "scripts/verify-lambda-runtime-deprecations.sh",
+      "scripts/check-lambda-runtime-deprecations.mjs",
+      "infra/apptheory-ssr-site/package-lock.json",
+      "infra/apptheory-ssg-isr-site/package-lock.json",
+      "infra/apptheory-ssr-site/src/stack.ts",
+      "infra/apptheory-ssg-isr-site/src/stack.ts"
+    ],
+    "version": 1
+  },
+  "source": {
+    "digest": "sha256:f4104f143e3b31197618890c736e3602d3dd9b8048420fe95aebcaf3af138318",
+    "fileCount": 800
+  },
+  "verdict": "PASS"
+}

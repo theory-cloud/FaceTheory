@@ -98,8 +98,8 @@ runner at the version pinned in `scripts/local/examples-local.json`
 (no AppTheory checkout):
 
 ```bash
-GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.4.0/bin" \
-  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.4.0
+GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.6.0/bin" \
+  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.6.0
 make examples-local ONLY='infra/apptheory-ssr-site#local-run'
 make examples-local ONLY='infra/apptheory-ssg-isr-site#local-run'
 ```
@@ -156,6 +156,11 @@ new CfnOutput(this, "CloudFrontDomainName", {
 
 `AWS_IAM` is the default Function URL posture; AppTheory adds Lambda URL Origin Access Control so viewers reach Lambda
 through CloudFront, not through a public unauthenticated Function URL.
+
+`runtime: lambda.Runtime.NODEJS_24_X` above is the managed Lambda runtime this example deploys onto, not a statement
+about which Node lines the FaceTheory package supports — the two follow different deadlines. Package support is
+[Runtime Support](/runtimes/support/)'s claim; the managed-runtime deadline is
+[Migration 11](/migration-guide/#migration-11-node-20-to-node-24-lambda-runtime).
 
 ### SSG + blocking ISR
 
@@ -250,3 +255,9 @@ local synth/tests/docs-build proof unless it actually deployed with authorized A
 - `infra/apptheory-ssr-site/` — SSR-only CloudFront + S3 assets + Lambda Function URL using a real FaceApp handler.
 - `infra/apptheory-ssg-isr-site/` — `AppTheorySsrSiteMode.SSG_ISR`, S3-primary HTML origin group, Lambda fallback, and
   TableTheory-backed ISR metadata wiring.
+
+Both stacks name every resource they create through AppTheory's `theorycloud_resource_naming.v0.1` contract, bound from
+their own `src/stage-config.ts`. Set `account` there before deploying, and read
+[Resource Naming](../features/resource-naming.md) before upgrading an existing deployment: the buckets, the ISR table
+and the CloudFront log destination are replaced by that change, and the page states each consequence and the
+replacement-free path.
