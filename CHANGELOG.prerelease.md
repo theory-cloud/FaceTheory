@@ -1,5 +1,60 @@
 # Changelog
 
+## [5.3.0-rc](https://github.com/theory-cloud/FaceTheory/compare/v5.2.0...v5.3.0-rc) (2026-11-29)
+
+
+### Features
+
+* **infra:** adopt theorycloud_resource_naming.v0.1 in the reference stacks ([e670ec5](https://github.com/theory-cloud/FaceTheory/commit/e670ec57363f08b21e4a518b660c1eb6be4f0a95))
+* **infra:** compare the complete derived name set of two sites ([6ebf206](https://github.com/theory-cloud/FaceTheory/commit/6ebf206794dbafdd3644ef157acf18be7dc37b3a))
+* **infra:** name reference-stack resources through the AppTheory naming contract ([a4febd8](https://github.com/theory-cloud/FaceTheory/commit/a4febd8735cd42f4c6ce6e10faef3a8927826401))
+* **runtimes:** support Node 26 and deprecate Node 22 ([589caa5](https://github.com/theory-cloud/FaceTheory/commit/589caa52532c6a4075c9739035841b43f4b0b6e4))
+* **runtimes:** support Node 26 and deprecate Node 22 ([3ba1901](https://github.com/theory-cloud/FaceTheory/commit/3ba1901c93a77b5497c61095b76a0b82ccbadf2a))
+
+
+### Bug Fixes
+
+* **ci:** make promotion hygiene a no-op off the release bases ([8d83ad2](https://github.com/theory-cloud/FaceTheory/commit/8d83ad291e90dc4d5bc9f23f84f1f8d8a5203685))
+* **ci:** make promotion hygiene a no-op off the release bases ([847ccc2](https://github.com/theory-cloud/FaceTheory/commit/847ccc2c3cab36ac3f89c1340347db0903600742))
+* **ci:** re-collect the five records the workflow change stales ([4e491aa](https://github.com/theory-cloud/FaceTheory/commit/4e491aa3620823b3132509db26ad97869ef64818))
+* **deps:** adopt AppTheory 7.5.0 and TableTheory 6.5.3 ([4a2dc75](https://github.com/theory-cloud/FaceTheory/commit/4a2dc750e49cdbbe2ae5655eb9fa48043a58b2b5))
+* **deps:** adopt AppTheory 7.5.0 and TableTheory 6.5.3 ([33af171](https://github.com/theory-cloud/FaceTheory/commit/33af17154789944f969a6a31be8134c656e5172a))
+* **deps:** bring in the open dependency pull requests ([#634](https://github.com/theory-cloud/FaceTheory/issues/634), [#635](https://github.com/theory-cloud/FaceTheory/issues/635), [#636](https://github.com/theory-cloud/FaceTheory/issues/636)) ([414c5f4](https://github.com/theory-cloud/FaceTheory/commit/414c5f412f879e1631fcd21824d3d855ce156f66))
+* **deps:** bring in the open dependency pull requests ([#634](https://github.com/theory-cloud/FaceTheory/issues/634), [#635](https://github.com/theory-cloud/FaceTheory/issues/635), [#636](https://github.com/theory-cloud/FaceTheory/issues/636)) ([b8923a0](https://github.com/theory-cloud/FaceTheory/commit/b8923a079bf7ef9e9a0a0013d02e314fcc9b8410))
+* **deps:** bump the github-actions group pins ([0882858](https://github.com/theory-cloud/FaceTheory/commit/08828581aeeb47fa6a01d73e7f96f339be0f7a27))
+* **deps:** consolidate the open Dependabot pull requests ([#641](https://github.com/theory-cloud/FaceTheory/issues/641)) ([52ed1cf](https://github.com/theory-cloud/FaceTheory/commit/52ed1cf3edbdd0c158a00fda27400b0c5360d58c))
+* **deps:** move to AppTheory 7.6.0 and TableTheory 7.0.0 ([1c48cad](https://github.com/theory-cloud/FaceTheory/commit/1c48cada5bcb3c21791b40234b1fa5ed6dea564f))
+* **deps:** move to AppTheory 7.6.0 and TableTheory 7.0.0 ([b162fd6](https://github.com/theory-cloud/FaceTheory/commit/b162fd62744415d1e4683bd09dd6e1edba1bee99))
+* **deps:** re-collect the ten records the pin move stales ([70002b5](https://github.com/theory-cloud/FaceTheory/commit/70002b596c893ef186689b55bf2752629d14b5cb))
+* **deps:** re-collect the ts and rubric records the pins stale ([17f1c1f](https://github.com/theory-cloud/FaceTheory/commit/17f1c1fe821ff52c098302f0c53b344255d3af4e))
+* **docs:** defer Node status restatements to Runtime Support ([9eb4259](https://github.com/theory-cloud/FaceTheory/commit/9eb42593fa58c3ed757a42dc1ee1898da8beb5ae))
+* **docs:** defer the runtime matrix to Runtime Support on reader pages ([fea0051](https://github.com/theory-cloud/FaceTheory/commit/fea0051383d8e9867cac100c19b0886da21cdf0b))
+* **docs:** keep the README runtime row prettier-clean ([06efbac](https://github.com/theory-cloud/FaceTheory/commit/06efbaca5fcfb63f1f45e50ef3732e8fe6651d97))
+* **docs:** link the Node matrix instead of restating it on every page ([d3f562d](https://github.com/theory-cloud/FaceTheory/commit/d3f562de0651bcbe100d0155b8aef9ce1676a6ec))
+* **docs:** make Runtime Support the single source of truth for Node lines ([b12eb20](https://github.com/theory-cloud/FaceTheory/commit/b12eb202a9ca977feea238a3dfa5fc2776d2f829))
+* **docs:** make Runtime Support the single source, and the v4.0.x row historical ([bed094c](https://github.com/theory-cloud/FaceTheory/commit/bed094c6c29ea6ab3b989b050966c535d26a810f))
+* **docs:** make the Node floor tag-specific in Troubleshooting ([cf30d3c](https://github.com/theory-cloud/FaceTheory/commit/cf30d3c49d6a742771115f82368fd25c061918b0))
+* **docs:** never send a reader on v5.2.0 to Node 26 ([ebaefd5](https://github.com/theory-cloud/FaceTheory/commit/ebaefd53ee2016020fa77f897c4576ca279eac27))
+* **docs:** pair the Node 26 claim with the release that carries it ([66dc6b1](https://github.com/theory-cloud/FaceTheory/commit/66dc6b129c26c17278d1ea678e964f6ce319913a))
+* **docs:** separate the historical v4.0.x floor from today's floor ([682f8f1](https://github.com/theory-cloud/FaceTheory/commit/682f8f1022bbc8fef8375abc26a7c148f4ee10f5))
+* **docs:** stop claiming npm ci fails on engines below the floor ([93316ee](https://github.com/theory-cloud/FaceTheory/commit/93316ee9fe8a4fd57c6f5566bb992323609c7c33))
+* **evidence:** give the host producer its own Go pin ([2f99346](https://github.com/theory-cloud/FaceTheory/commit/2f99346b7193775c8cdb2635010c4d860914adea))
+* **evidence:** give the host-profile pair its Go pin ([aae151d](https://github.com/theory-cloud/FaceTheory/commit/aae151dd6c6c509642df3c090e125acf86ed77c2))
+* **evidence:** make the documented collection paths actually run ([48e59d7](https://github.com/theory-cloud/FaceTheory/commit/48e59d70eb5b55df215223c333148c092a075798))
+* **evidence:** re-collect the records these docs and scripts change ([55d16ef](https://github.com/theory-cloud/FaceTheory/commit/55d16ef468d654b98d641eb40d019a39d7af78f7))
+* **evidence:** re-collect the six records the docs change stale ([e8946fa](https://github.com/theory-cloud/FaceTheory/commit/e8946fa1842d783d8bc147a67178ab2ee27aae0e))
+* **evidence:** re-collect the six records the docs changes stale ([4a2e9b8](https://github.com/theory-cloud/FaceTheory/commit/4a2e9b8a42e4269b6c94532d23a3f9a458a02dbe))
+* **evidence:** re-collect the six records the docs changes stale ([3709eeb](https://github.com/theory-cloud/FaceTheory/commit/3709eebc6ed94cca8cf76fc8c5632afa4925ffd0))
+* **evidence:** re-collect the six records the docs changes stale ([e408317](https://github.com/theory-cloud/FaceTheory/commit/e408317b772f6346b72cdba77baef8a11e548fc9))
+* **evidence:** re-execute every gate on the fresh-run path ([5c19b0d](https://github.com/theory-cloud/FaceTheory/commit/5c19b0d009e52f15494e25a097dbbf64daa5aa80))
+* ignore materialized Vibe host config (.vibe/) ([1e876c4](https://github.com/theory-cloud/FaceTheory/commit/1e876c4a9e24bd15b43ee671a399a4bdddfe1fda))
+* **infra:** accept the Path B stage config in the naming preflight ([da90d0a](https://github.com/theory-cloud/FaceTheory/commit/da90d0a840fc4c520d031be9164031de75d8ff18))
+* **infra:** keep the legacy path replacement-free ([029beea](https://github.com/theory-cloud/FaceTheory/commit/029beea8aa65da8137bd78ff2a7e2c10c9d9e7ca))
+* **release:** back-merge main 5.2.0 into staging ([a40583b](https://github.com/theory-cloud/FaceTheory/commit/a40583b148e36def87e0e0cee7a50a6ce7a670fa))
+* **release:** back-merge main 5.2.0 into staging ([e6a64b2](https://github.com/theory-cloud/FaceTheory/commit/e6a64b2751fe675f9139e1e41ad1ac6aa7ad93ad))
+* **release:** promote staging to premain for the next FaceTheory release (AppTheory 7.6.0, TableTheory 7.0.0) ([78845bf](https://github.com/theory-cloud/FaceTheory/commit/78845bfb0fd840ec18203d328457789b8875cf44))
+* **runtimes:** date the Node 26 claim to a release ([634ad16](https://github.com/theory-cloud/FaceTheory/commit/634ad16a4b466ef5224c22bbe7fbd11e1c78693f))
+
 ## [5.2.0-rc](https://github.com/theory-cloud/FaceTheory/compare/v5.1.1...v5.2.0-rc) (2026-11-18)
 
 
