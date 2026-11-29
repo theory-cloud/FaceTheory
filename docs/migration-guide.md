@@ -178,6 +178,19 @@ AppTheory's TypeScript package and Go module now both name TableTheory `v6.5.3`,
 `overrides` block no longer changes the resolved version even though it is kept. `aws-cdk-lib` moves to `2.278.0`, and
 the reference infra snapshots are regenerated because the bundled handler hash changes.
 
+The next release-wave pin move takes AppTheory to `v7.6.0` and TableTheory to `v7.0.0`, both immutable GitHub releases;
+resolve the current tags as `docs/UPSTREAM_RELEASE_PINS.md` describes rather than reading this paragraph as the pin.
+TableTheory `v7.0.0` is a major, and its one breaking change is Go-only — a `time.Time` field named `CreatedAt` or
+`UpdatedAt` no longer counts as a managed lifecycle timestamp unless it carries `theorydb:"created_at"` /
+`theorydb:"updated_at"`. Nothing this repository owns is affected: there is no Go module here, TypeScript never inferred
+a lifecycle role from a field name, and the FaceTheory ISR models declare only `pk`/`sk`/`ttl` roles, so the
+`created_at` write-once rule adds no read to an ISR write. AppTheory's one breaking declaration change is the CDK
+request-metric dimensions (`path` -> `route`, `status` -> `status_class`, `tenantId` removed, mirroring the emitted EMF
+tuple), which this repository references nowhere. **FaceTheory's API does not change, no configuration key is removed,
+and no source adaptation was needed.** `aws-cdk-lib` stays `2.278.0`, the Go floor stays `1.27.4`, and the local
+`apptheory-local` runner follows the tag to `v7.6.0`. The reference infra snapshots are regenerated because the bundled
+handler hash changes, and nothing else in either template moves.
+
 Validation:
 
 ```bash
