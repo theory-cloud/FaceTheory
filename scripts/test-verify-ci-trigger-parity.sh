@@ -9,7 +9,12 @@
 # request outside its dispatch binding, a head check that asks for write access
 # or loses the dispatch path a generated release pull request needs, a `run:`
 # body that interpolates a workflow expression, an unlisted push-triggered
-# workflow, and a registry whose catch-all scope was dropped.
+# workflow, and a registry whose catch-all scope was dropped. The base-branch
+# decision that keeps a review on a non-release pull request a clean no-op is
+# covered from both sides: the guard executes the shipped step, and a dropped
+# gate, a removed step, a no-op turned back into a failure, an unreadable base or
+# an unknown event read as "outside the lane", and a judging step placed ahead of
+# the decision each have to fail the guard.
 #
 # For verify-ci-rubric-enforced.sh: the executing rubric restored, the pack or
 # deterministic-build gate restored to CI, and the verify job given a toolchain.
@@ -76,6 +81,20 @@ expect_fail() {
   status="$(run_guard)"
   if [[ "${status}" == "0" ]]; then
     fail "${label}: guard must FAIL on the injected wiring"
+  fi
+}
+
+expect_fail_with() {
+  local label="$1"
+  local needle="$2"
+  local status
+  status="$(run_guard)"
+  if [[ "${status}" == "0" ]]; then
+    fail "${label}: guard must FAIL on the injected wiring"
+  fi
+  if ! grep -Fq -- "${needle}" "${tmpdir}/out"; then
+    cat "${tmpdir}/out" >&2
+    fail "${label}: guard failure must name '${needle}'"
   fi
 }
 
@@ -289,6 +308,99 @@ reset
 replace_line .github/workflows/promotion-hygiene.yml '    branches: ["premain", "main"]' \
   '    branches: ["premain"]'
 expect_fail "the head check stopped reporting on main"
+
+# --- REL-1: the base-branch decision -------------------------------------
+# GitHub does not branch-filter `pull_request_review`, so a submitted review on
+# any pull request starts the head check. The decision step turns a base outside
+# the release lane into a clean no-op; these probes prove the guard catches each
+# way that decision can be taken away, turned back into the failure it replaces,
+# or widened into a pass it must never grant.
+reset
+python3 - "${root}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+out = [line for line in lines if line.rstrip("\n") != "        if: steps.lane.outputs.release_lane == 'true'"]
+path.write_text("".join(out), encoding="utf-8")
+PY
+expect_fail_with "a step after the base-branch decision stopped gating on it" \
+  "runs after the base-branch decision without gating on"
+
+reset
+python3 - "${root}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+out: list[str] = []
+skipping = False
+for line in lines:
+    if line.rstrip("\n") == "      - name: Decide the promotion-hygiene lane for the base branch":
+        skipping = True
+        continue
+    if skipping:
+        if line.startswith("      - "):
+            skipping = False
+        else:
+            continue
+    out.append(line)
+path.write_text("".join(out), encoding="utf-8")
+PY
+expect_fail_with "the base-branch decision step was removed" \
+  "has no 'Decide the promotion-hygiene lane for the base branch' step"
+
+reset
+replace_line .github/workflows/promotion-hygiene.yml "release_lane=false" "exit 1"
+expect_fail_with "the no-op was turned back into a failure" \
+  "failed the run"
+
+reset
+python3 - "${root}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+out = []
+for line in lines:
+    if "no base branch is readable for event" in line:
+        out.append("              release_lane=false\n")
+        continue
+    out.append(line)
+path.write_text("".join(out), encoding="utf-8")
+PY
+expect_fail_with "an unreadable base was treated as outside the lane" \
+  "reported release_lane=false, expected true"
+
+reset
+replace_line .github/workflows/promotion-hygiene.yml '              base_branch=""' \
+  '              base_branch="unexpected-event"'
+expect_fail_with "an unknown event was treated as outside the lane" \
+  "reported release_lane=false, expected true"
+
+reset
+python3 - "${root}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+out: list[str] = []
+for line in lines:
+    if line.rstrip("\n") == "      - name: Decide the promotion-hygiene lane for the base branch":
+        out.append("      - name: Classify the base branch first\n")
+        out.append("        if: github.event_name == 'pull_request_review'\n")
+        out.append("        shell: bash\n")
+        out.append("        run: |\n")
+        out.append("          echo classify\n")
+    out.append(line)
+path.write_text("".join(out), encoding="utf-8")
+PY
+expect_fail_with "a judging step was placed ahead of the base-branch decision" \
+  "runs before the base-branch decision"
 
 # --- REL-1: the eligible review event ------------------------------------
 reset

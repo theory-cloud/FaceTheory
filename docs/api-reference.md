@@ -14,7 +14,7 @@ Package:
 
 Runtime:
 
-- Node.js `>=22`
+- Node.js `>=22`. Which lines are tested, which is deprecated, and which release carries each row is [Runtime Support](/runtimes/support/); this page does not restate that matrix, and the `v5.2.0` asset installed below predates the newest row it lists.
 
 Primary package exports are defined in `ts/package.json`. The repository also includes a local SSG CLI entrypoint used by `npm run ssg`.
 
@@ -23,7 +23,7 @@ Primary package exports are defined in `ts/package.json`. The repository also in
 Install the exact release asset before wiring one of the adapter surfaces into your application:
 
 ```bash
-export FACETHEORY_VERSION=5.2.0-rc # x-release-please-version
+export FACETHEORY_VERSION=5.2.0 # x-release-please-version
 npm install --save-exact \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz"
 ```

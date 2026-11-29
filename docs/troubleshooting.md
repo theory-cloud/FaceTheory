@@ -10,7 +10,7 @@ Use this guide for recurring setup, build, and runtime failures that already hav
 
 | Symptom                                                               | Likely cause                                                                                  | Where to look                                                            |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `npm ci` or scripts fail early                                        | Node.js is below the required baseline                                                        | `ts/package.json` (`engines.node: >=22`)                                 |
+| `npm ci` or scripts fail early                                        | Node.js is below the required baseline                                                        | the installed release's `package.json` (`engines.node`)                  |
 | `npm run ssg` exits with usage errors                                 | Missing or invalid CLI flags                                                                  | `docs/api-reference.md` and `ts/src/ssg-cli.ts`                          |
 | SSG build fails during page generation                                | Network access was attempted without opting in                                                | `buildSsgSite()` and SSG fetch guard behavior                            |
 | SSG build fails with dot-segment output errors                        | `generateStaticParams()` returned `.` / `..` path segments                                    | `ts/src/ssg.ts` path validation and route params                         |
@@ -63,12 +63,12 @@ For AppTheory/TableTheory alignment, make the app's `package.json` use the same 
 ```json
 {
   "dependencies": {
-    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.4.0/theory-cloud-apptheory-7.4.0.tgz",
-    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v6.5.1/theory-cloud-tabletheory-ts-6.5.1.tgz"
+    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.6.0/theory-cloud-apptheory-7.6.0.tgz",
+    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz"
   },
   "overrides": {
     "@theory-cloud/apptheory": {
-      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v6.5.1/theory-cloud-tabletheory-ts-6.5.1.tgz"
+      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz"
     }
   }
 }
@@ -88,14 +88,27 @@ Symptoms:
 
 Cause:
 
-- FaceTheory requires Node.js `>=22`. The floor moved from 20 to 22 when Node 20 reached end of life in April 2026.
+- The installed package declares an `engines.node` floor, and a host below **that** floor is unsupported: with default
+  settings `npm ci` prints an `EBADENGINE` warning and continues, and it fails only when `engine-strict=true` is set.
+  `facetheory doctor` reports the mismatch either way. The floor that matters is the one the tarball you installed
+  declares, so read `engines.node` from its own `package.json` rather than from this page, or let `facetheory doctor`
+  read it for you. Releases published today declare `>=22`; a release published earlier declares the floor it shipped
+  with, which is not necessarily that one, and [Runtime Support](/runtimes/support/) tables each release line's floor
+  with the record that proves it.
+- Which lines are tested, which one is deprecated, and which release carries each row are
+  [Runtime Support](/runtimes/support/)'s, not this page's. The floor is what `facetheory doctor` checks, so a host on
+  a line your installed release supports is not what this error means, deprecation status notwithstanding.
+- Move to a line that page lists for the FaceTheory version you have installed — not to the newest line in the
+  repository. A release you pinned predates any row added after it, so the newest major may not be part of your release's
+  verified set.
 
 Solution:
 
 ```bash
 node --version
 
-# switch to a supported version, then rerun:
+# switch to a Node line your installed FaceTheory release verifies
+# (Runtime Support names the lines per release), then rerun:
 cd ts
 npm ci
 npm run typecheck

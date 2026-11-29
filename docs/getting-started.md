@@ -10,8 +10,10 @@ FaceTheory is a TypeScript runtime for SSR, SSG, and blocking ISR on Node.js `>=
 
 Required:
 
-- Node.js `>=22` (Node 20 reached end of life in April 2026; the floor moved from 20 to 22)
+- Node.js `>=22` — see [Runtime Support](/runtimes/support/) for the tested lines, the deprecated line, and which release carries each row
 - npm
+
+The tarball you install below is `v5.2.0`, the latest published release. [Runtime Support](/runtimes/support/) states which Node lines that release is verified on and which line the release after `v5.2.0` adds; do not assume the newest line in the repository is available in the release you pin.
 
 Optional:
 
@@ -23,7 +25,7 @@ Optional:
 Use the CLI from the pinned GitHub Release tarball to create an adapter-specific starter before hand-writing any hydration code:
 
 ```bash
-export FACETHEORY_VERSION=5.2.0-rc # x-release-please-version
+export FACETHEORY_VERSION=5.2.0 # x-release-please-version
 npx --package \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz" \
   facetheory create my-app --adapter react
@@ -55,7 +57,7 @@ Use the exact GitHub release asset so your application stays pinned to the publi
 ### Step 1: Install FaceTheory
 
 ```bash
-export FACETHEORY_VERSION=5.2.0-rc # x-release-please-version
+export FACETHEORY_VERSION=5.2.0 # x-release-please-version
 npm install --save-exact \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz"
 ```
@@ -81,10 +83,10 @@ These are only required if your application uses the corresponding integration s
 
 ```bash
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.4.0/theory-cloud-apptheory-7.4.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.6.0/theory-cloud-apptheory-7.6.0.tgz
 
 npm install --save-exact \
-  https://github.com/theory-cloud/TableTheory/releases/download/v6.5.1/theory-cloud-tabletheory-ts-6.5.1.tgz
+  https://github.com/theory-cloud/TableTheory/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz
 ```
 
 Use AppTheory when you want its Lambda Function URL runtime as the AWS entrypoint. Use TableTheory when you want the documented production ISR metadata store adapter.
@@ -638,7 +640,7 @@ Important ISR default:
 
 ## Reference Bundle
 
-The `v5.2.0-rc` GitHub release includes the matching `facetheory-reference-${FACETHEORY_VERSION}.tar.gz` bundle. It contains: <!-- x-release-please-version -->
+The `v5.2.0` GitHub release includes the matching `facetheory-reference-${FACETHEORY_VERSION}.tar.gz` bundle. It contains: <!-- x-release-please-version -->
 
 - `docs/` canonical consumer and operator docs
 - `ts/examples/` runnable React, Vue, Svelte, and SSG examples
@@ -669,8 +671,8 @@ It installs the released runner pinned in `scripts/local/examples-local.json`;
 the same install can be run on its own:
 
 ```bash
-GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.4.0/bin" \
-  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.4.0
+GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.6.0/bin" \
+  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.6.0
 make examples-local
 ```
 
