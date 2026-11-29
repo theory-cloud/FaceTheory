@@ -33,6 +33,26 @@ name: Promotion hygiene
 #   exactly as a `pull_request` run does), needs no credential, and adds no
 #   human step beyond the approval the ruleset demands anyway. The head rule
 #   reads the reviewed pull request through `github.event.pull_request.*`.
+#   That event is NOT branch-filtered: GitHub applies a `branches:` filter to
+#   `pull_request`, `pull_request_target`, `workflow_run`, `push` and
+#   `merge_group`, but not to `pull_request_review`, so a submitted review on
+#   any pull request starts this run. (actionlint reports the same thing as an
+#   event error on that trigger.)
+#
+# The base branch therefore decides, inside the job, whether this run is in the
+# lane at all. A pull request whose base is neither premain nor main is not this
+# workflow's business, so its run is a clean no-op that names the base it
+# declined to verify and reports this context green -- not a skip, because a
+# skipped check proves nothing about the tree and this job id is a required
+# context on the release bases. Such a run used to fail on "unexpected base
+# branch 'staging'" for every review submitted on a staging pull request, which
+# is a red check that gates nothing and teaches the reader to ignore this one.
+# Every premain/main base and every dispatched run proceeds to exactly the
+# checks it ran before, and an event it does not recognise, or a
+# pull_request-family event whose base cannot be read, keeps the lane and stays
+# fail-closed: no proof of "outside the lane" is not proof of anything.
+# scripts/verify-ci-trigger-parity.sh executes that decision step out of this
+# file against event/base fixtures and fails if any step after it is ungated.
 #
 #   workflow_dispatch. The release lane's early, head-bound verdict
 #   (scripts/sync-release-pr-checks.sh, run by prerelease-pr.yml and
@@ -48,6 +68,11 @@ name: Promotion hygiene
 on:
   pull_request:
     branches: ["premain", "main"]
+  # The two bases this lane serves. The `branches:` list is documentary for this
+  # event -- GitHub does not branch-filter `pull_request_review` -- and the
+  # decision is made in the job instead, by the base-branch step below. The list
+  # is kept because it states the intent at the trigger and
+  # scripts/verify-release-pr-check-lane.sh pins it per base.
   pull_request_review:
     types: [submitted]
     branches: [premain, main]
@@ -137,7 +162,67 @@ jobs:
               handle.write(f"head_branch={head_ref}\n")
           PY
 
+      - name: Decide the promotion-hygiene lane for the base branch
+        id: lane
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          BOUND_BASE_BRANCH: ${{ steps.bound.outputs.base_branch }}
+        run: |
+          set -euo pipefail
+
+          # This workflow gates a PROMOTION pull request into premain or main, and
+          # the `branches:` filters on its triggers cannot carry that decision on
+          # their own: GitHub applies them to `pull_request` but not to
+          # `pull_request_review` -- the event the release rulesets require so
+          # that a code-owner approval registers a check at all -- so a submitted
+          # review on ANY pull request starts this workflow. That is how a
+          # `staging` pull request reached the head rule and failed on
+          # "unexpected base branch 'staging'" for every review submitted on it.
+          #
+          # So the base branch decides, explicitly, and in one direction only. A
+          # base that is neither premain nor main is not this workflow's
+          # business: the run becomes a clean no-op with a notice, and it reports
+          # this context green instead of skipping the job, because a skipped
+          # check proves nothing about the tree and this job id is a required
+          # context on the release bases. A base that is premain or main, and
+          # every dispatched run, proceeds to exactly the checks it ran before,
+          # and those checks stay exactly as fail-closed as they were.
+          #
+          # The only thing this step can do is take work away, and it does that
+          # only for a base it can positively identify as outside the lane. An
+          # event it does not recognise, or a pull_request-family event whose
+          # base cannot be read, keeps the lane: no proof of "outside the lane"
+          # is not proof of anything, and the head rule below then fails closed.
+          case "${EVENT_NAME}" in
+            pull_request | pull_request_review)
+              base_branch="${PR_BASE_BRANCH:-}"
+              ;;
+            workflow_dispatch)
+              base_branch="${BOUND_BASE_BRANCH:-}"
+              ;;
+            *)
+              base_branch=""
+              ;;
+          esac
+
+          release_lane=true
+          case "${base_branch}" in
+            premain | main)
+              ;;
+            "")
+              echo "promotion-hygiene: no base branch is readable for event '${EVENT_NAME:-<empty>}', so the release-lane checks run rather than assume this run is outside the lane"
+              ;;
+            *)
+              release_lane=false
+              echo "promotion-hygiene: no-op (base branch '${base_branch}' is not a release base (premain, main), so this run verifies nothing; the release-lane checks apply to promotion pull requests and dispatched runs only)"
+              ;;
+          esac
+          echo "release_lane=${release_lane}" >>"${GITHUB_OUTPUT}"
+
       - name: Require an accepted head branch from this repository
+        if: steps.lane.outputs.release_lane == 'true'
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}

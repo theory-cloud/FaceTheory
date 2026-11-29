@@ -15,6 +15,14 @@
 #          on the eligible `pull_request_review` event, because a dispatched
 #          check run never satisfies a required status check; the per-base
 #          eligible path is proved by scripts/verify-release-pr-check-lane.sh.
+#          GitHub does not branch-filter that event, so the base branch decides
+#          inside the job whether the run is in the release lane at all. That
+#          decision is not checked by reading the file: the shipped step is
+#          extracted and executed against event/base fixtures, and every step
+#          after it must gate on its output, so a non-release base is a clean
+#          no-op instead of the red run a review on a staging pull request used
+#          to produce, while an unreadable base and an unknown event stay
+#          fail-closed.
 #
 # A shape this checker does not model fails closed rather than passing by
 # omission: an unlisted push-triggered workflow, an unknown verify entry point,
@@ -31,8 +39,12 @@ fi
 
 python3 <<'PY'
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
+import textwrap
 from pathlib import Path
 
 CI_PATH = ".github/workflows/ci.yml"
@@ -485,6 +497,144 @@ else:
         fail(
             f"{HYGIENE_PATH}: exactly one step (the dispatch binding) may call gh, found {gh_steps}"
         )
+
+    # --- REL-1: the base-branch decision, executed --------------------------
+    # Everything above judges this workflow by reading it, and every one of those
+    # checks passes on the shape that failed: GitHub applies a `branches:` filter
+    # to `pull_request` but not to `pull_request_review`, so a submitted review on
+    # a staging pull request started this workflow, ran the head rule and failed
+    # on "unexpected base branch 'staging'". That is a control-flow defect, so the
+    # shipped decision step is extracted from this file and executed against
+    # event/base fixtures, and every step after it must gate on its output.
+    lane_step_name = "Decide the promotion-hygiene lane for the base branch"
+    lane_gate = "steps.lane.outputs.release_lane == 'true'"
+    hygiene_step_list = hygiene_steps(hygiene["text"])
+    lane_index = None
+    for index, step in enumerate(hygiene_step_list):
+        if re.match(r"^      - name:\s*" + re.escape(lane_step_name) + r"\s*$", step.splitlines()[0]):
+            lane_index = index
+            break
+
+    if lane_index is None:
+        fail(
+            f"{HYGIENE_PATH}: has no {lane_step_name!r} step. Without it a review on a pull "
+            "request whose base is not a release base runs the head rule and fails on a base "
+            "this gate does not serve"
+        )
+    else:
+        lane_step = hygiene_step_list[lane_index]
+        if not re.search(r"^        id:\s*lane\s*$", lane_step, re.MULTILINE):
+            fail(
+                f"{HYGIENE_PATH}: the {lane_step_name!r} step must declare `id: lane`, because "
+                "every step after it gates on that step's release_lane output"
+            )
+        # Nothing that can judge a base may run before the decision: the only
+        # step that belongs ahead of it is the dispatch binding, which cannot run
+        # on a pull_request-family event at all. A decision placed after the head
+        # rule would leave the false failure exactly where it was.
+        for step in hygiene_step_list[:lane_index]:
+            if not re.search(
+                r"^        if:\s*github\.event_name == 'workflow_dispatch'\s*$", step, re.MULTILINE
+            ):
+                fail(
+                    f"{HYGIENE_PATH}: step {step.splitlines()[0].strip()!r} runs before the "
+                    "base-branch decision and is not the workflow_dispatch binding; only that "
+                    "binding may precede the decision that makes a non-release base a no-op"
+                )
+        for step in hygiene_step_list[lane_index + 1 :]:
+            if not re.search(r"^        if:.*" + re.escape(lane_gate), step, re.MULTILINE):
+                fail(
+                    f"{HYGIENE_PATH}: step {step.splitlines()[0].strip()!r} runs after the "
+                    f"base-branch decision without gating on `{lane_gate}`; an ungated step "
+                    "reintroduces the false failure on a base this gate does not serve"
+                )
+
+        lane_bodies = run_bodies(lane_step)
+        if len(lane_bodies) != 1:
+            fail(
+                f"{HYGIENE_PATH}: the {lane_step_name!r} step must be exactly one run body, "
+                f"found {len(lane_bodies)}"
+            )
+        else:
+            lane_script = textwrap.dedent(lane_bodies[0])
+
+            def run_lane_decision(event_name, base_ref, bound_base_ref):
+                """Execute the shipped decision step, exactly as CI would."""
+                with tempfile.TemporaryDirectory() as scratch:
+                    script = Path(scratch) / "lane.sh"
+                    script.write_text(lane_script + "\n", encoding="utf-8")
+                    step_output = Path(scratch) / "github-output"
+                    step_output.write_text("", encoding="utf-8")
+                    environment = {
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        "EVENT_NAME": event_name,
+                        "PR_BASE_BRANCH": base_ref,
+                        "BOUND_BASE_BRANCH": bound_base_ref,
+                        "GITHUB_OUTPUT": str(step_output),
+                    }
+                    completed = subprocess.run(
+                        ["bash", str(script)],
+                        env=environment,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    lane = ""
+                    for line in step_output.read_text(encoding="utf-8").splitlines():
+                        if line.startswith("release_lane="):
+                            lane = line.split("=", 1)[1].strip()
+                    return completed.returncode, lane, completed.stdout + completed.stderr
+
+            # event, base, dispatched binding, expected release_lane, expected notice
+            #
+            # The staging review and the feature-branch review are the reported
+            # defect: a base this gate does not serve is a clean no-op that names
+            # the base it declined. A release base and a dispatched run keep the
+            # lane and say nothing about declining work. An unreadable base and an
+            # unknown event keep the lane, because the absence of a base is not
+            # evidence of being outside the lane; the head rule below then fails
+            # closed on both.
+            lane_probes = (
+                ("pull_request_review", STAGING, "", "false", f"base branch '{STAGING}' is not a release base (premain, main)"),
+                ("pull_request_review", "fix/ci-gates-20261128", "", "false", "is not a release base (premain, main)"),
+                ("pull_request", STAGING, "", "false", "is not a release base (premain, main)"),
+                ("pull_request_review", RELEASE_BRANCH, "", "true", ""),
+                ("pull_request_review", MAIN_BRANCH, "", "true", ""),
+                ("pull_request", RELEASE_BRANCH, "", "true", ""),
+                ("pull_request", MAIN_BRANCH, "", "true", ""),
+                ("workflow_dispatch", "", RELEASE_BRANCH, "true", ""),
+                ("workflow_dispatch", "", MAIN_BRANCH, "true", ""),
+                ("pull_request_review", "", "", "true", "no base branch is readable"),
+                ("", "", "", "true", "no base branch is readable"),
+            )
+            for event_name, base_ref, bound_base_ref, expected_lane, expected_notice in lane_probes:
+                label = (
+                    f"{HYGIENE_PATH}: the base-branch decision for event "
+                    f"{event_name or '<empty>'} on base {base_ref or '<empty>'}"
+                    + (f" (dispatched as {bound_base_ref})" if bound_base_ref else "")
+                )
+                status, lane, output = run_lane_decision(event_name, base_ref, bound_base_ref)
+                if status != 0:
+                    fail(
+                        f"{label} failed the run (exit {status}); the decision may only ever "
+                        f"take work away, never fail: {output.strip()}"
+                    )
+                    continue
+                if lane != expected_lane:
+                    fail(
+                        f"{label} reported release_lane={lane or '<empty>'}, expected "
+                        f"{expected_lane}: {output.strip()}"
+                    )
+                    continue
+                if expected_notice:
+                    if expected_notice not in output:
+                        fail(f"{label} must report {expected_notice!r}; got: {output.strip()}")
+                elif "no-op" in output:
+                    fail(
+                        f"{label} must keep the release lane and decline nothing; got: "
+                        f"{output.strip()}"
+                    )
+
 
 if failures:
     print("ci-trigger-parity: FAIL")
