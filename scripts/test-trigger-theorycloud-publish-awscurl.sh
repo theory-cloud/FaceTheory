@@ -97,7 +97,7 @@ success_output="$(
     --source-revision abc123def456 \
     --idempotency-key stub-success
 )"
-assert_contains "${success_output}" 'trigger-theorycloud-publish: PASS (url=https://l0lw87lsp1.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud)'
+assert_contains "${success_output}" 'trigger-theorycloud-publish: PASS (url=https://605avngua8.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud)'
 assert_contains "${success_output}" '{"job_id":"job-123","status":"enqueued"}'
 
 set +e
@@ -116,6 +116,6 @@ if [[ "${failure_status}" -eq 0 ]]; then
   fail "expected failure when awscurl returns a non-zero status"
 fi
 
-assert_contains "${failure_output}" 'trigger-theorycloud-publish: FAIL (awscurl invocation failed for https://at3k47vix3.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud (exit 7): {"error":"publish failed"})'
+assert_contains "${failure_output}" 'trigger-theorycloud-publish: FAIL (awscurl invocation failed for https://6zx3v8djde.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud (exit 7): {"error":"publish failed"})'
 
 echo 'test-trigger-theorycloud-publish-awscurl: PASS'

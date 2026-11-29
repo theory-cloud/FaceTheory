@@ -55,13 +55,13 @@ jobs:
             premain)
               {
                 printf 'THEORYCLOUD_STAGE=lab\n'
-                printf 'AWS_ROLE_ARN=%s\n' 'arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-lab-Publisher'
+                printf 'AWS_ROLE_ARN=%s\n' 'arn:aws:iam::191637461429:role/knowledge-theory-lab-theorycloud-facetheory-publisher'
               } >> "${GITHUB_ENV}"
               ;;
             main)
               {
                 printf 'THEORYCLOUD_STAGE=live\n'
-                printf 'AWS_ROLE_ARN=%s\n' 'arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-live-Publisher'
+                printf 'AWS_ROLE_ARN=%s\n' 'arn:aws:iam::634809048990:role/knowledge-theory-live-theorycloud-facetheory-publisher'
               } >> "${GITHUB_ENV}"
               ;;
             *)
@@ -89,8 +89,8 @@ jobs:
           esac
 
           case "${THEORYCLOUD_STAGE}:${AWS_ROLE_ARN}" in
-            lab:arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-lab-Publisher) ;;
-            live:arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-live-Publisher) ;;
+            lab:arn:aws:iam::191637461429:role/knowledge-theory-lab-theorycloud-facetheory-publisher) ;;
+            live:arn:aws:iam::634809048990:role/knowledge-theory-live-theorycloud-facetheory-publisher) ;;
             *)
               echo "unexpected role binding for stage ${THEORYCLOUD_STAGE}: ${AWS_ROLE_ARN}" >&2
               exit 1
