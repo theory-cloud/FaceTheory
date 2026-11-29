@@ -7,9 +7,9 @@ This file records the currently pinned versions and the exact install strings we
 
 ## Pins
 
-- AppTheory (TypeScript): `v7.5.0`
-- AppTheory (CDK): `v7.5.0`
-- TableTheory (TypeScript): `v6.5.3`
+- AppTheory (TypeScript): `v7.6.0`
+- AppTheory (CDK): `v7.6.0`
+- TableTheory (TypeScript): `v7.0.0`
 - Go toolchain (`.go-version`): `1.27.4` — the floor the pinned AppTheory release declares in its `go.mod`
 
 These are resolved at use time, not remembered: read `gh api repos/theory-cloud/<repo>/releases/latest`,
@@ -17,11 +17,105 @@ require `"immutable": true`, pin the exact tag, take the asset names from that t
 asset against the release's own `SHA256SUMS.txt` (AppTheory) or `tabletheory-SHA256SUMS.txt`
 (TableTheory) before recording the integrity.
 
-## 7.5.0 Compatibility Impact
+## 7.6.0 / 7.0.0 Compatibility Impact
 
-AppTheory `v7.5.0` is a minor release on the v7 line; both release assets are immutable and it is the release the
-repository currently pins. The declaration surface FaceTheory imports did not change. Every other upstream fact that
-reaches this repository is recorded below; nothing is a hidden behaviour change.
+AppTheory `v7.6.0` is a minor release on the v7 line; TableTheory `v7.0.0` is a **major**. Both releases are immutable,
+and they are the releases this repository currently pins. TableTheory's one breaking item is Go-only and does not reach
+this repository; the one breaking AppTheory declaration change is in the CDK package's request-metric dimensions, which
+FaceTheory does not reference. **No FaceTheory source, test, example or template adaptation was required**, and this
+pin move carries no FaceTheory public-API change.
+
+### Declaration-file diff, the surface FaceTheory compiles against
+
+Both published assets were downloaded from their GitHub Releases and verified against the release `SHA256SUMS.txt` /
+`tabletheory-SHA256SUMS.txt` before the diff (see §Release Asset SHA-256).
+
+`@theory-cloud/apptheory` `dist` — **no declaration was removed**; every `.d.ts` change is additive:
+
+- `app.d.ts` — `recordRefusal(operation, reason)` on `App` and on the secure facade. A no-op when no metric hook is
+  configured, so it cannot change an emitted response.
+- `emf.d.ts` — `encodeRefusalMetric`, which bounds the refusal dimension tuple to service/operation/reason.
+- `internal/refusal-metric.*` — new module behind that recorder.
+- `naming.d.ts` — `HOSTED_NAMESPACE_MAX`, `validateHostedNamespace`, `namespacedContext`, `dashStem`, `pathStem`,
+  `hostedPinLead`, `namingScope`, `synthCheck`, `NameEntry`, `DerivedName`, and an optional `hosted` on
+  `NamingContext`. The r5 hosted-namespace rule is described below.
+- `oauth/provider.d.ts` — `UpstreamFetchTimeoutReporter`, which `AutheoryProvider` now also implements.
+- `mcpfacade.d.ts` — doc-only (`route refresh telemetry` comment).
+
+`@theory-cloud/apptheory-cdk` `lib` — `index.d.ts` gains two exports (`./refusal-alarm`, `./web-function`) and loses
+nothing. The package's only removed declarations are the three the changelog marks breaking:
+
+- `AppTheoryRequestMetricDimensions.path` -> `route` (the registered route template, or `unmatched`),
+- `AppTheoryRequestMetricDimensions.status` -> `status_class` (`1xx`..`5xx`, or `unknown`),
+- `AppTheoryRequestMetricDimensions.tenantId` — removed, because the emitted tuple is exactly `service`, `method`,
+  `route`, `status_class`, `error_code` and a Metrics Insights `FROM SCHEMA(...)` matches only an exact dimension set.
+
+**No adaptation was needed for that break:** `AppTheoryRequestMetricDimensions`, `AppTheoryFunctionAlarms`, and the
+`status_class` label are referenced nowhere in `ts/` or `infra/`. FaceTheory's own `FaceObservabilityHooks` is its own
+type and is unrelated. The reference stacks import `AppTheoryResourceNaming`, `AppTheoryBucket`,
+`AppTheoryNamingProfile`, `AppTheorySsrSite`, and the naming-context types, none of which changed shape.
+
+### The naming contract's hosted rule does not move a reference name
+
+`physicalResourceName` and `logGroupName` now validate the naming context first, and `namespacedContext()` is true for
+a hosted deployment or **any namespace other than the reserved platform one**. Both reference stacks bind
+`namespace: 'theorycloud'` in `src/stage-config.ts`, which is the reserved platform namespace, so `namespacedContext()`
+is false and every derived name keeps the compatibility form byte for byte. The regenerated snapshots confirm it: the
+only property that moved in either template is `Code.S3Key` (the bundled handler hash — see §Infra Lockfile Note).
+
+### TableTheory `v7.0.0`: nothing breaking reaches TypeScript
+
+`docs/migration/v7.md` names one breaking change and it is Go-only: a `time.Time` field named `CreatedAt`/`UpdatedAt`
+that carries no timestamp tag is no longer a managed lifecycle timestamp. This repository has no Go module and no Go
+model (`git ls-files '*go.mod'` is empty), and the TypeScript runtime never inferred a lifecycle role from a field name
+(`roles: ['created_at']` is the opt-in), so the break is unreachable here.
+
+The all-runtimes behaviour change in the same release — `created_at` is written once instead of restamped on every put
+— costs the FaceTheory ISR tables nothing. `resolveStoredCreatedAt` returns before issuing any request when the model
+declares no `createdAt` role, and both FaceTheory ISR models (`FaceTheoryIsrMeta` and the lease model) declare only
+`pk`, `sk` and `ttl` roles, so no ISR write gains a read. The new `assertKnownAttributes` check runs ahead of every put
+path; the adapter passes exactly the declared fields (`cacheKey`, `htmlPointer`, `generatedAtMs`, `revalidateSeconds`,
+`etag`, the lease trio), so no ISR write is refused.
+
+The declaration surface moved only additively: `index.d.ts` re-exports the new `./atomic.js` (`increment`, `advance`),
+`marshal.d.ts` gains `createdAtAttribute`, `applyLifecycleAttributes` and `assertKnownAttributes`, `client.d.ts` gains
+`increment`/`advance` on both the model-scoped and name-scoped clients, and `lifecycle.js` is new. The three subpaths
+FaceTheory imports — `./facetheory`, `./lease`, `./release-state` — are byte-identical between `v6.5.3` and `v7.0.0`,
+and `dist/facetheory-isr.js` is byte-identical too, so the adapter's TypeScript compiles against the same declarations
+it did before. At the module level the Go path moves `github.com/theory-cloud/tabletheory/v6` ->
+`github.com/theory-cloud/tabletheory/v7` and the tag declares `go 1.27` with `toolchain go1.27.4`.
+
+### One upstream declaration, one pin
+
+`@theory-cloud/apptheory` `v7.6.0` declares `@theory-cloud/tabletheory-ts` `v7.0.0` as the pinned tarball URL
+(`…/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz#sha512-0gjZPfhDQ1SSA7Wvam6yucCLJos/XAGB5khyXE74bbrAW4arxSMU+Q3r5mD2FlccnBXvTe1BBhoaQG5yMLu2lw==`),
+and its `go.mod` requires `github.com/theory-cloud/tabletheory/v7` `v7.0.0`. FaceTheory's direct dependency, the
+`@theory-cloud/apptheory` -> `@theory-cloud/tabletheory-ts` override, and AppTheory's own declaration all name one
+release, so all three lockfiles resolve a single top-level `7.0.0` node with no second TableTheory copy.
+
+### The AWS SDK graph does not move
+
+`@theory-cloud/apptheory` `v7.6.0` keeps the `^3.1177.0` `@aws-sdk/*` floor `v7.5.0` raised, and
+`@theory-cloud/tabletheory-ts` `v7.0.0` keeps its `^3.1092.0` peers. Nothing required the peer-only
+`client-dynamodb`/`client-kms`/`client-sts` and `dynamodb-codec` nodes to move, so they were restored from the prior
+lock as §Infra Lockfile Note requires: each lockfile diff is 13 changed lines, all of them `@theory-cloud` pin nodes.
+
+`@theory-cloud/apptheory-cdk` `v7.6.0` keeps its exact `aws-cdk-lib` peer at `2.278.0` (with `constructs ^10.8.1`), so
+the bundled toolchain and the §Known Audit Exceptions posture are unchanged; `aws-cdk` (the CLI) stays `2.1149.0`. The
+Go floor does not move either: `github.com/theory-cloud/apptheory/v7` at `v7.6.0` declares `go 1.27.4`, exactly what
+`.go-version` pins. The local runner follows the tag: `scripts/local/examples-local.json` installs `apptheory-local`
+`v7.6.0`.
+
+Both infra snapshots were regenerated and only their `Code.S3Key` values moved, for the reason §Infra Lockfile Note
+records: the stacks bundle the pinned `@theory-cloud/apptheory` release, so a changed `dist` and package version are
+inside the esbuild output even though the reference handlers never call the changed module.
+
+## 7.5.0 Compatibility Impact (history)
+
+AppTheory `v7.5.0` is a minor release on the v7 line; both release assets are immutable. It was the repository's pin
+before the `v7.6.0` / `v7.0.0` move above, and it is retained here as history. The declaration surface FaceTheory
+imports did not change. Every other upstream fact that reaches this repository is recorded below; nothing is a hidden
+behaviour change.
 
 ### Declaration-file diff, `v7.4.0` -> `v7.5.0`
 
@@ -288,7 +382,7 @@ Adopting TableTheory `6.4.0` is not part of this move. `aws-cdk-lib` stays `2.27
 
 The `v7.0.0` major moved the Go module path to `github.com/theory-cloud/apptheory/v7` and shipped thirteen breaking
 commits in the 2026-10-30 security wave. That analysis is retained because it explains why the v7 line is safe for this
-repository; the current pin is `v7.5.0`. Each v7 break remains unreachable from FaceTheory:
+repository; the current pin is `v7.6.0`. Each v7 break remains unreachable from FaceTheory:
 
 - **Go `/v7` module path** — no Go code or module in this repo.
 - **CDK MCP front door `LOCKED`/`DISABLED` enforcement** — no `AppTheoryMcpServer`, `McpServer` or `mcpfacade` reference
@@ -342,14 +436,14 @@ Each hash below is the SHA-256 of the downloaded GitHub Release asset, cross-che
 AppTheory `SHA256SUMS.txt` (runtime + CDK) and TableTheory `tabletheory-SHA256SUMS.txt` (all matched; a mismatch is a
 release-asset integrity stop condition).
 
-- AppTheory runtime tarball: `096456758d0d08c022213903e14cf03c95619fdb924f5f1ded19025496cf1bae`
-- AppTheory CDK tarball: `4936e47ab18b9fdf7ee5a2a48e8634c0e832106cf13de36df9305362cd08fc39`
-- TableTheory TypeScript tarball: `7c26c7760f369bc51bf3b96314e239155fec57a932b4446abfe5993eff125853`
+- AppTheory runtime tarball: `7bf621c5dbc914710101915ccd78af2659495119c070fdb3e56e50c001db9139`
+- AppTheory CDK tarball: `64ff55b9c8222cee09a74f9f260479f641ddca4ec991392c20b6b02dad566d9d`
+- TableTheory TypeScript tarball: `0e94fa3485292193b183ddb9db513c38b0549151bae9e6038bef4faffd2fe622`
 
 The matching SHA-512 lockfile integrities are
-`sha512-PRc4PQ+eYuLqhzgPizRD7u0ocexOVMLCaRJulz2eF6x9JhnxIT+BiV05sprgqbbGjotyLBg4c+FR3GxETqBA2A==`,
-`sha512-hwzg7maoZnd9sYQQgSQJnaX03gfRJXGxNy45EUt7w0TcYBi/aLepcMBvmvvp1zOnIpcfWh/SdOuCDvzQ9lr1SA==`
-and `sha512-Up6C1FwuVS5YHl4J1rp3MspC/HXF82eO97DONd4XT9powu97mApBsaPDt4OI9WRvzjsE7PuVuREOjzhL20wmJA==`.
+`sha512-ogKgt8vXwbjiFt1cxyn+5n65Mp/GiS4X/6qItQU8hP9iN3yORHRqmdhSpMB4MnC0/FlnsMIQnJ7NTEnwLnO6LA==`,
+`sha512-r8zEZDCbGZIR7wp6npmQM+RwDr7fu6C4P4gBfLtEOcvAXjHCBR2hpbEsHGeFyYwi1MstcUCiqPYw1S/iWnkSyQ==`
+and `sha512-0gjZPfhDQ1SSA7Wvam6yucCLJos/XAGB5khyXE74bbrAW4arxSMU+Q3r5mD2FlccnBXvTe1BBhoaQG5yMLu2lw==`.
 
 ## Known Audit Exceptions
 
@@ -445,15 +539,15 @@ no stack shape, resource or property moved. A future pin move must regenerate bo
 ```bash
   # AppTheory (TS)
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.5.0/theory-cloud-apptheory-7.5.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.6.0/theory-cloud-apptheory-7.6.0.tgz
 
   # TableTheory (TS)
 npm install --save-exact \
-  https://github.com/theory-cloud/TableTheory/releases/download/v6.5.3/theory-cloud-tabletheory-ts-6.5.3.tgz
+  https://github.com/theory-cloud/TableTheory/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz
 
   # AppTheory CDK (only for infra projects)
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.5.0/theory-cloud-apptheory-cdk-7.5.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.6.0/theory-cloud-apptheory-cdk-7.6.0.tgz
 ```
 
 ## package.json Snippet (Pinned)
@@ -464,18 +558,18 @@ registry installs:
 ```json
 {
   "devDependencies": {
-    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.5.0/theory-cloud-apptheory-7.5.0.tgz",
-    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v6.5.3/theory-cloud-tabletheory-ts-6.5.3.tgz"
+    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.6.0/theory-cloud-apptheory-7.6.0.tgz",
+    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz"
   },
   "overrides": {
     "@theory-cloud/apptheory": {
-      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v6.5.3/theory-cloud-tabletheory-ts-6.5.3.tgz"
+      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz"
     }
   }
 }
 ```
 
-Note: AppTheory `v7.5.0` declares `@theory-cloud/tabletheory-ts` `v6.5.3` transitively, as the same pinned GitHub Release tarball URL carrying its own integrity (`…/releases/download/v6.5.3/theory-cloud-tabletheory-ts-6.5.3.tgz#sha512-Up6C1FwuVS5YHl4J1rp3MspC/HXF82eO97DONd4XT9powu97mApBsaPDt4OI9WRvzjsE7PuVuREOjzhL20wmJA==`), and the same tag's Go module requires `github.com/theory-cloud/tabletheory/v6` `v6.5.3`. FaceTheory pins that identical release, so the direct dependency, the `overrides` block above and AppTheory's own declaration name one TableTheory release: all three lockfiles resolve a single top-level `6.5.3` node and carry no second TableTheory copy. The `overrides` block is kept even though it no longer changes the resolved version, so the single-path resolution stays explicit instead of incidental; the `ts`, `ts-pack` and `examples-local` records prove the combination.
+Note: AppTheory `v7.6.0` declares `@theory-cloud/tabletheory-ts` `v7.0.0` transitively, as the same pinned GitHub Release tarball URL carrying its own integrity (`…/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz#sha512-0gjZPfhDQ1SSA7Wvam6yucCLJos/XAGB5khyXE74bbrAW4arxSMU+Q3r5mD2FlccnBXvTe1BBhoaQG5yMLu2lw==`), and the same tag's Go module requires `github.com/theory-cloud/tabletheory/v7` `v7.0.0`. FaceTheory pins that identical release, so the direct dependency, the `overrides` block above and AppTheory's own declaration name one TableTheory release: all three lockfiles resolve a single top-level `7.0.0` node and carry no second TableTheory copy. The `overrides` block is kept even though it no longer changes the resolved version, so the single-path resolution stays explicit instead of incidental; the `ts`, `ts-pack` and `examples-local` records prove the combination.
 
 `facetheory create` and `facetheory doctor` carry no version constants: the create CLI derives the AppTheory, CDK, and
 TableTheory tarball URLs from `ts/package.json` at runtime, and the doctor CLI checks the generated project's override
