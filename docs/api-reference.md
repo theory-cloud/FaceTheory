@@ -521,6 +521,10 @@ Relevant helpers:
 - `blockingIsrCacheControl(input)`
 - `isFresh(record, nowMs)`
 
+Custom metadata stores and clocks:
+
+- ISR drives one clock. `FaceIsrOptions.now` is read for freshness, for `TryAcquireIsrLeaseInput.nowMs` when the lease is acquired, and for `CommitIsrGenerationInput.nowMs` when the generation is committed. A store that refuses a commit whose lease window has already closed must compare against `CommitIsrGenerationInput.nowMs` rather than reading a clock of its own, so a lease acquired on the ISR clock is closed on that same clock. `InMemoryIsrMetaStore` and `createTableTheoryIsrMetaStore` both satisfy this; an app that leaves `now` unset reads the wall clock everywhere and is unaffected.
+
 Default ISR partitioning:
 
 - `defaultIsrCacheKey(input)` includes sorted route params, sorted query-string keys/values, and hashed request-identity partitions for cookies and common auth headers (`Authorization`, `Proxy-Authorization`, `X-API-Key`, `X-Amz-Security-Token`). Raw cookie and auth values are not written to cache keys.
