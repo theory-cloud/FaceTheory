@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.3.1](https://github.com/theory-cloud/FaceTheory/compare/v5.3.0...v5.3.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** move to AppTheory 7.7.0 ([cf41ceb](https://github.com/theory-cloud/FaceTheory/commit/cf41ceb4a844468aa239a27fcba922efb85fd065))
+* **deps:** move to TableTheory 7.0.1 ([10cc495](https://github.com/theory-cloud/FaceTheory/commit/10cc4950568be1282d8abf93edb2cb28906f4449))
+* **deps:** move to TableTheory 7.0.1 and AppTheory 7.7.0 ([0173853](https://github.com/theory-cloud/FaceTheory/commit/0173853bdedcaa2c25a87014cb7486ee9cc917c0))
+* **evidence:** re-collect the six records the 5.3.0 back-merge stales ([4325901](https://github.com/theory-cloud/FaceTheory/commit/43259014f4337826a30033f21b05b0c121f543a7))
+* **evidence:** re-collect the six records the KT publish-pin move stales ([3f1b06f](https://github.com/theory-cloud/FaceTheory/commit/3f1b06f8338c9a89d0bf81f4cedb41f541bba7d4))
+* **evidence:** re-collect the ten records the pin move stales ([299085d](https://github.com/theory-cloud/FaceTheory/commit/299085dd6da89c4bcd4626875be95cad13ad4289))
+* **evidence:** re-collect the ten records the pin move stales ([ef8b5e4](https://github.com/theory-cloud/FaceTheory/commit/ef8b5e4f7809a8e17a472e09bd07c363da2c2138))
+* **release:** back-merge main 5.3.0 into staging ([54ee394](https://github.com/theory-cloud/FaceTheory/commit/54ee3941d98ee010d4b4886420bc7ec055e85a0a))
+* **release:** back-merge published 5.3.0 into staging ([59bb8ca](https://github.com/theory-cloud/FaceTheory/commit/59bb8cab2908d8d94c8c51fa1434ce67f27e1733))
+* **release:** promote premain to main for the 5.3.1 stable release ([6397efa](https://github.com/theory-cloud/FaceTheory/commit/6397efa2435dc471623d6b09f098329397291508))
+* **release:** promote the subtree-publish pins, TableTheory 7.0.1 and AppTheory 7.7.0 to premain ([e287f3a](https://github.com/theory-cloud/FaceTheory/commit/e287f3ab71657afd469783c6f52d2546024d175f))
+* **theorycloud:** repoint subtree publish pins at migrated KT accounts ([91bf453](https://github.com/theory-cloud/FaceTheory/commit/91bf4539ab6f8095c8b826a63cde8e0eab10da40))
+* **theorycloud:** repoint subtree publish pins at migrated KT accounts ([865dac6](https://github.com/theory-cloud/FaceTheory/commit/865dac68d8b0e1aaf89d81163a9efb1bb9df9664))
+
 ## [5.3.0](https://github.com/theory-cloud/FaceTheory/compare/v5.2.0...v5.3.0) (2026-11-29)
 
 
