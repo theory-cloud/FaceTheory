@@ -36,8 +36,8 @@ This document is contract-only.
 - Approved merges are enforced by repository protections on `premain` and `main`; the workflow intentionally runs on post-merge `push`, not `pull_request.closed`.
 - Stage mapping is fixed: `premain -> lab` and `main -> live`.
 - No GitHub repo variables are required for normal publish operation. The workflow binds the stage-scoped publisher roles directly:
-  - `premain -> arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-lab-Publisher`
-  - `main -> arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-FaceTheory-live-Publisher`
+  - `premain -> arn:aws:iam::191637461429:role/knowledge-theory-lab-theorycloud-facetheory-publisher`
+  - `main -> arn:aws:iam::634809048990:role/knowledge-theory-live-theorycloud-facetheory-publisher`
 - The workflow uses a literal `AWS_REGION=us-east-1`.
 - The workflow and helper scripts are the source of truth for the FaceTheory shared-subtree path. The generic KnowledgeTheory workflow/template docs are not authoritative here because they still describe the older `<prefix>/docs/` publish shape.
 - FaceTheory syncs only `theorycloud/facetheory/` with docs-root-relative content and a subtree `source-manifest.json`; it must never upload `theorycloud/facetheory/docs/...`.
