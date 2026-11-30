@@ -191,6 +191,17 @@ and no source adaptation was needed.** `aws-cdk-lib` stays `2.278.0`, the Go flo
 `apptheory-local` runner follows the tag to `v7.6.0`. The reference infra snapshots are regenerated because the bundled
 handler hash changes, and nothing else in either template moves.
 
+The TableTheory pin then moves from `v7.0.0` to `v7.0.1`, a patch on the same line. Three fixes land and nothing is
+removed: managed `created_at`/`updated_at` values are always written in UTC instead of following the writer's local
+zone, a transaction's creation-time pre-reads run as one `BatchGetItem` per 100 keys inside the execute context
+(the Go `ctx`, the TypeScript abort signal) with canonical-key matching and deduplication, and TableTheory's own
+subtree-publish pins move. Neither fix is reachable from FaceTheory — there is no Go module here, the FaceTheory ISR
+models declare only `pk`/`sk`/`ttl` roles so no managed lifecycle write happens, and FaceTheory issues no transactions
+— and the `./facetheory`, `./lease` and `./release-state` subpaths are byte-identical between the two tags.
+**FaceTheory's API does not change, no source adaptation was needed, and no workaround became redundant.** If your own
+application stores a lifecycle timestamp through TableTheory on a non-UTC host, or relies on per-put read counts inside
+a transaction, that behaviour is what changes for you.
+
 Validation:
 
 ```bash
