@@ -169,6 +169,15 @@ export interface CommitIsrGenerationInput {
   contentSecurityPolicy?: string | null;
   strictCspPolicy?: IsrCachedStrictCspPolicy | null;
   etag?: string | null;
+  /**
+   * Reading of the ISR clock (`FaceIsrOptions.now`) at commit time. This is the same
+   * clock the lease was acquired with (`TryAcquireIsrLeaseInput.nowMs`), so a store
+   * that refuses a commit whose lease window has already closed must compare against
+   * this value rather than re-reading a clock of its own: one lease is acquired and
+   * committed on one clock. Stores that do not evaluate lease expiry at commit time
+   * may ignore it.
+   */
+  nowMs?: number;
 }
 
 /**
@@ -1055,6 +1064,7 @@ async function regenerateAndCommit(
       revalidateSeconds,
       status: prepared.status,
       contentType: prepared.contentType,
+      nowMs: runtimeOptions.now(),
       ...(prepared.contentSecurityPolicy !== null
         ? { contentSecurityPolicy: prepared.contentSecurityPolicy }
         : {}),
