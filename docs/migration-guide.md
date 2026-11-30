@@ -202,6 +202,19 @@ models declare only `pk`/`sk`/`ttl` roles so no managed lifecycle write happens,
 application stores a lifecycle timestamp through TableTheory on a non-UTC host, or relies on per-put read counts inside
 a transaction, that behaviour is what changes for you.
 
+The AppTheory pin then moves from `v7.6.0` to `v7.7.0`, a patch on the same line; resolve the current tags as
+`docs/UPSTREAM_RELEASE_PINS.md` describes rather than reading this paragraph as the pin. Nothing the framework
+publishes changes: the runtime's whole `dist` tree and all 78 `.d.ts` declarations are byte-identical between the two
+tags, and the CDK package differs only in its JSII runtime-type version stamp and `.jsii` fingerprint. What does move
+is internal to AppTheory — subtree-publish pins, a CI guard binding each publish stage to one account, TableTheory
+`v7.0.1` in its Go, TypeScript, Python and CDK artifacts, and the regenerated CDK build output. For consumers, the
+useful consequence is that AppTheory now declares TableTheory `v7.0.1` directly, so the documented
+`@theory-cloud/apptheory` -> `@theory-cloud/tabletheory-ts` override no longer changes the resolved version (keep it, as
+`ts/package.json` does, so the single-path resolution stays explicit). **FaceTheory's API does not change, no source
+adaptation was needed, and no configuration key is removed.** `aws-cdk-lib` stays `2.278.0`, the Go floor stays
+`1.27.4`, the local `apptheory-local` runner follows the tag to `v7.7.0`, and the reference infra snapshots are
+unchanged because the bundled runtime code is unchanged.
+
 Validation:
 
 ```bash
