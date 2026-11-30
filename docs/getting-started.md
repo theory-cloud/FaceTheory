@@ -83,10 +83,10 @@ These are only required if your application uses the corresponding integration s
 
 ```bash
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.6.0/theory-cloud-apptheory-7.6.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.7.0/theory-cloud-apptheory-7.7.0.tgz
 
 npm install --save-exact \
-  https://github.com/theory-cloud/TableTheory/releases/download/v7.0.0/theory-cloud-tabletheory-ts-7.0.0.tgz
+  https://github.com/theory-cloud/TableTheory/releases/download/v7.0.1/theory-cloud-tabletheory-ts-7.0.1.tgz
 ```
 
 Use AppTheory when you want its Lambda Function URL runtime as the AWS entrypoint. Use TableTheory when you want the documented production ISR metadata store adapter.
@@ -671,8 +671,8 @@ It installs the released runner pinned in `scripts/local/examples-local.json`;
 the same install can be run on its own:
 
 ```bash
-GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.6.0/bin" \
-  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.6.0
+GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.7.0/bin" \
+  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.7.0
 make examples-local
 ```
 
