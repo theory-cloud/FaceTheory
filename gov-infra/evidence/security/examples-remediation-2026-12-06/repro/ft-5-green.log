@@ -1,0 +1,15 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_5_isr_tenant_boundary.test.ts
+# state: fixed
+✔ repro_FT-5: an unconfigured x-tenant-id is refused with 400, not 500 (1.113ms)
+✔ repro_FT-5: an unconfigured x-facetheory-tenant is refused with 400 (0.133916ms)
+✔ repro_FT-5: the refusal does not poison or populate the cache (5.182917ms)
+✔ repro_FT-5: the trusted-header stripping contract stays documented (2.077541ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 162.221875
+EXIT=0
