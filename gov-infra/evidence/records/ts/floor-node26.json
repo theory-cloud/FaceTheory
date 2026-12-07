@@ -5,32 +5,32 @@
         "bash",
         "scripts/verify-ts-suite.sh"
       ],
-      "durationSeconds": 179.942,
+      "durationSeconds": 227.635,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-07T20:03:22Z",
+      "finishedAt": "2026-12-07T21:00:46Z",
       "id": "ts-suite",
-      "inputsDigest": "sha256:253db82d922766e9c25cc34685512f6851dc9bcff18ebcfea75cb487841ef606",
-      "logDigest": "sha256:ea55724aeb72e951d31ae70369fd002b1ec921013fe67bdff2ab6a177911a38a",
-      "logRef": "gov-infra/evidence/local/ts-ts-suite-20261207T200022Z-18.log",
+      "inputsDigest": "sha256:8f44510ad164e4632590264000b9f1fe680d6741e05699b929cda23d0238180f",
+      "logDigest": "sha256:995a9414cb15cba49143ddcefbc00214b481e19074d2aaac850b8ef5a9f98787",
+      "logRef": "gov-infra/evidence/local/ts-ts-suite-20261207T205658Z-17.log",
       "reused": false,
-      "startedAt": "2026-12-07T20:00:22Z"
+      "startedAt": "2026-12-07T20:56:58Z"
     },
     {
       "argv": [
         "bash",
         "scripts/verify-consumer-install.sh"
       ],
-      "durationSeconds": 11.895,
+      "durationSeconds": 14.134,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-07T20:03:34Z",
+      "finishedAt": "2026-12-07T21:01:00Z",
       "id": "consumer-install",
-      "inputsDigest": "sha256:11de79278129b3f91e74394f82e25123b83c5f9ecd320ec1d307a5e83b2b5a9a",
-      "logDigest": "sha256:a126465a02c78e9a361adea6b21c66596c9ca2c027ba7bd118f0d853d067ce11",
-      "logRef": "gov-infra/evidence/local/ts-consumer-install-20261207T200322Z-18.log",
+      "inputsDigest": "sha256:e86572d1adce1d7f3e891e9341f32caf7f5a4011bcbb610c951cdcb79ba358d5",
+      "logDigest": "sha256:3a169a7b83d2e7272bbf96eb0cf75f86d4add1c14e30864aa8676b5f3e1e94c5",
+      "logRef": "gov-infra/evidence/local/ts-consumer-install-20261207T210046Z-17.log",
       "reused": false,
-      "startedAt": "2026-12-07T20:03:22Z"
+      "startedAt": "2026-12-07T21:00:46Z"
     }
   ],
   "consumed": [],
@@ -52,17 +52,17 @@
   },
   "profile": "floor-node26",
   "reason": "",
-  "recordedAt": "2026-12-07T20:03:34Z",
+  "recordedAt": "2026-12-07T21:01:00Z",
   "releaseOnly": {
-    "digest": "sha256:80e53eba658c24effd162f536bef2fefb20a6ecafa7d01714378e1baf543811f",
+    "digest": "sha256:e4275331642cbabaf5154f14446ada5d6b13af9409145edf427a5d51d84c6616",
     "fileCount": 16,
-    "normalizedDigest": "sha256:63a58dd29c23cb611fc53b993581b1412607f6c9738f136a4dbca6f9e12643cc",
+    "normalizedDigest": "sha256:328a49b2e689843ae4a26bf13be37cb5098521f34972d1a81398b87a610c4688",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:7869347c6a839d788c7d1f6636f61fadd751b8a387cc77dd1820b3d18452cae8",
+    "digest": "sha256:30e88a1efa7b75f9b6a5630ceab423ec9c2a72de746dd684d935d81df9aa9c0d",
     "fileCount": 661,
     "paths": [
       "ts/",
@@ -89,7 +89,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:6d0e223665962e11648b4a174b5b494f1f1cd9b126d13df711e94e239eb781d9",
+    "digest": "sha256:64c49766a94b3acc7e4ba90772d821e5f909ef253fb945642edf07fb42e50e94",
     "fileCount": 847
   },
   "verdict": "PASS"
