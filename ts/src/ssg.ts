@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { createFaceApp } from './app.js';
@@ -136,6 +144,132 @@ export class SsgBuildFailedError extends Error {
   }
 }
 
+/**
+ * Raised before a clean SSG build deletes anything, when the resolved output
+ * directory is not a bounded build destination. `buildSsgSite({clean:true})`
+ * recursively removes `outDir`, so an empty, root, home, working-directory,
+ * ancestor, symlinked or checkout-root value is refused with an actionable
+ * error instead of being deleted.
+ */
+export class SsgUnsafeOutDirError extends Error {
+  /** The value the caller configured, before resolution. */
+  readonly outDir: string;
+  /** The absolute target that the refusal protected, when it was resolvable. */
+  readonly resolvedOutDir?: string;
+
+  constructor(outDir: string, reason: string, resolvedOutDir?: string) {
+    const target =
+      resolvedOutDir !== undefined && resolvedOutDir !== outDir
+        ? `${JSON.stringify(outDir)} (resolved to ${JSON.stringify(resolvedOutDir)})`
+        : JSON.stringify(outDir);
+    super(`refusing to clean the SSG output directory ${target}: ${reason}`);
+    this.name = 'SsgUnsafeOutDirError';
+    this.outDir = outDir;
+    if (resolvedOutDir !== undefined) {
+      this.resolvedOutDir = resolvedOutDir;
+    }
+  }
+}
+
+const SSG_OUT_DIR_REFUSALS = {
+  empty: 'the configured output directory is empty',
+  root: 'the filesystem root cannot be an SSG output directory',
+  home: 'the home directory cannot be an SSG output directory',
+  workingDirectory:
+    'the process working directory cannot be an SSG output directory',
+  ancestor:
+    'an ancestor of the process working directory cannot be an SSG output directory',
+  checkout: 'a Git checkout root cannot be an SSG output directory',
+  symlink: 'a symlinked output directory is ambiguous',
+  notDirectory: 'the output path exists and is not a directory',
+} as const;
+
+async function lstatOrNull(
+  candidate: string,
+): Promise<Awaited<ReturnType<typeof lstat>> | null> {
+  try {
+    return await lstat(candidate);
+  } catch {
+    return null;
+  }
+}
+
+function protectedOutDirReason(candidate: string): string | null {
+  if (candidate === path.parse(candidate).root) {
+    return SSG_OUT_DIR_REFUSALS.root;
+  }
+  if (candidate === path.resolve(os.homedir())) {
+    return SSG_OUT_DIR_REFUSALS.home;
+  }
+  const workingDirectory = path.resolve(process.cwd());
+  if (candidate === workingDirectory) {
+    return SSG_OUT_DIR_REFUSALS.workingDirectory;
+  }
+  const relativeFromCandidate = path.relative(candidate, workingDirectory);
+  if (
+    relativeFromCandidate !== '' &&
+    !relativeFromCandidate.startsWith('..') &&
+    !path.isAbsolute(relativeFromCandidate)
+  ) {
+    return SSG_OUT_DIR_REFUSALS.ancestor;
+  }
+  return null;
+}
+
+/**
+ * Fail closed unless `outDir` is a build destination a clean build may delete.
+ *
+ * The target is resolved, and its real target when it already exists, before
+ * anything is removed: neither form may be the filesystem root, the home
+ * directory, the working directory, an ancestor of the working directory, or a
+ * Git checkout root, and the leaf may not be a symlink or a non-directory.
+ */
+async function assertSafeSsgOutDir(rawOutDir: unknown): Promise<string> {
+  const configured =
+    typeof rawOutDir === 'string' ? rawOutDir : String(rawOutDir);
+  if (typeof rawOutDir !== 'string' || rawOutDir.trim() === '') {
+    throw new SsgUnsafeOutDirError(configured, SSG_OUT_DIR_REFUSALS.empty);
+  }
+  const resolved = path.resolve(rawOutDir);
+  const candidates = new Set([resolved]);
+  try {
+    candidates.add(await realpath(resolved));
+  } catch {
+    // A destination that does not exist yet has no real target to compare.
+  }
+  for (const candidate of candidates) {
+    const reason = protectedOutDirReason(candidate);
+    if (reason !== null) {
+      throw new SsgUnsafeOutDirError(configured, reason, resolved);
+    }
+  }
+  const stats = await lstatOrNull(resolved);
+  if (stats !== null) {
+    if (stats.isSymbolicLink()) {
+      throw new SsgUnsafeOutDirError(
+        configured,
+        SSG_OUT_DIR_REFUSALS.symlink,
+        resolved,
+      );
+    }
+    if (!stats.isDirectory()) {
+      throw new SsgUnsafeOutDirError(
+        configured,
+        SSG_OUT_DIR_REFUSALS.notDirectory,
+        resolved,
+      );
+    }
+    if ((await lstatOrNull(path.join(resolved, '.git'))) !== null) {
+      throw new SsgUnsafeOutDirError(
+        configured,
+        SSG_OUT_DIR_REFUSALS.checkout,
+        resolved,
+      );
+    }
+  }
+  return resolved;
+}
+
 const DEFAULT_ASSET_MANIFEST_PATH = '.vite/manifest.json';
 const SSG_MANIFEST_FILE = '.facetheory/ssg-manifest.json';
 const DEFAULT_404_HTML = renderHTMLDocument({
@@ -146,9 +280,11 @@ const DEFAULT_404_HTML = renderHTMLDocument({
 export async function buildSsgSite(
   options: BuildSsgSiteOptions,
 ): Promise<BuildSsgSiteResult> {
-  const outDir = path.resolve(options.outDir);
   const incremental = options.incremental ?? false;
   const clean = incremental ? false : (options.clean ?? true);
+  const outDir = clean
+    ? await assertSafeSsgOutDir(options.outDir)
+    : path.resolve(options.outDir);
   const trailingSlash = options.trailingSlash ?? 'always';
   const write404Fallback = options.write404Fallback ?? true;
   const emitHydrationData = options.emitHydrationData ?? false;

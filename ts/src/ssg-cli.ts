@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import {
   buildSsgSite,
   SsgBuildFailedError,
+  SsgUnsafeOutDirError,
   type BuildSsgSiteOptions,
   type SsgTrailingSlashPolicy,
 } from './ssg.js';
@@ -60,6 +61,10 @@ export async function runSsgCli(argv: string[] = process.argv.slice(2)): Promise
   } catch (error) {
     if (error instanceof SsgBuildFailedError) {
       printSsgBuildFailure(error);
+      return 1;
+    }
+    if (error instanceof SsgUnsafeOutDirError) {
+      console.error(error.message);
       return 1;
     }
     throw error;

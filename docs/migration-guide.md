@@ -30,6 +30,7 @@ Use this index to find the migration path by release line. Release Please update
 | Invalid 3.x Face contracts                         | v4.0.0                | [Migration 10](#migration-10-v4-face-contract-construction-errors)                        | ISR Faces must set `revalidateSeconds` and parameterized SSG Faces must set `generateStaticParams()` before `createFaceApp()`.           |
 | `nodejs20.x` Lambda stacks                         | `nodejs24.x`          | [Migration 11](#migration-11-node-20-to-node-24-lambda-runtime)                           | Support-contract update, not a breaking API change: regenerate or edit the one runtime line and redeploy before the AWS creation cutoff. |
 | Reference-stack deployments before resource naming | Next release line     | [Migration 12](#migration-12-adopt-the-resource-naming-contract-in-a-reference-stack)     | Buckets, the ISR table and CloudFront log destination are named by `theorycloud_resource_naming.v0.1`; the first deploy replaces them.   |
+| SSG builds with an unsafe output directory         | Next release line     | [Migration 14](#migration-14-ssg-clean-builds-refuse-an-unsafe-output-directory)          | A clean SSG build refuses an empty, root, home, working-directory, ancestor, symlinked or checkout-root `outDir` instead of deleting it. |
 
 ## Scope Guardrails
 
@@ -613,6 +614,30 @@ Rollback:
 
 - stay on the prior pinned tarball and Node 22 until the floor-raise major is verified against your Faces; the floor does
   not move under an existing pin.
+
+## Migration 14: SSG Clean Builds Refuse An Unsafe Output Directory
+
+`buildSsgSite()` deletes its output directory recursively before a clean build. It now refuses, before deleting anything, an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a symlink, or an existing non-directory path, and rejects with `SsgUnsafeOutDirError`. The repository CLI (`npm run ssg -- --out <dir>`) reports the refusal and exits non-zero.
+
+What to do:
+
+1. Point `outDir` (or `--out`) at a dedicated build directory — `./dist-static`, `./dist`, or an equivalent sibling of your source tree.
+2. If CI computes the output directory from a variable, make sure it cannot expand to an empty value: an empty `outDir` previously resolved to the working directory and deleted it, and it is now refused.
+3. Rendering, the manifest, incremental mode, trailing-slash policy, and every other SSG behaviour are unchanged. Only an output directory a clean build must not delete is rejected, and an incremental build never deletes.
+
+Validation:
+
+```bash
+cd ts
+npm run example:ssg:build     # a bounded output directory still builds
+npm run ssg -- --entry ./examples/ssg-basic/faces.ts --out .
+```
+
+The second command is expected to exit non-zero with `the process working directory cannot be an SSG output directory` instead of clearing the repository.
+
+Rollback:
+
+- pass a bounded output directory and rebuild; no recorded state or asset changes, because the refusal happens before the first byte is written.
 
 ## Rollback Notes
 
