@@ -40,21 +40,49 @@ physical_path() {
   )
 }
 
+# Strip the spellings of "this same directory" that hide a symlinked leaf from
+# `[[ -L ]]`: trailing slashes and trailing `/.` segments. `rm -rf link`,
+# `rm -rf link/`, `rm -rf link//` and `rm -rf link/.` all resolve through the
+# link, so the symlink check has to look at the same leaf the delete acts on.
+# The root is returned unchanged, because stripping it would leave an empty
+# value that resolves to the root again by a different route.
+normalize_leaf() {
+  local leaf="$1"
+  while [[ "${leaf}" != "/" ]]; do
+    case "${leaf}" in
+      */)
+        leaf="${leaf%/}"
+        ;;
+      */.)
+        leaf="${leaf%/.}"
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+  printf '%s\n' "${leaf}"
+}
+
 # The `rm -rf "${OUTPUT_DIR}"` below is this script's only destructive step and
 # the directory is caller-supplied (the Makefile passes `dist`). Refuse, before
 # the first byte is removed, anything a clean build must not recursively delete:
-# an empty value, a symlink, the filesystem root, the home directory, the
-# current directory or this checkout, an ancestor of either, and an existing
-# non-directory.
+# an empty value, a symlink (in any spelling), the filesystem root, the home
+# directory, the current directory or this checkout, an ancestor of either, and
+# an existing non-directory.
 guard_output_dir() {
-  local raw="$1" resolved candidate
+  local raw="$1" leaf resolved candidate
   if [[ -z "${raw//[[:space:]]/}" ]]; then
     fail "the output directory is empty"
   fi
-  if [[ -L "${raw}" ]]; then
+  leaf="$(normalize_leaf "${raw}")"
+  if [[ -z "${leaf}" ]]; then
+    fail "the output directory is empty"
+  fi
+  if [[ -L "${leaf}" ]]; then
     fail "the output directory is a symlink: ${raw}"
   fi
-  resolved="$(physical_path "${raw}")"
+  resolved="$(physical_path "${leaf}")"
   if [[ -z "${resolved}" ]]; then
     fail "the output directory could not be resolved: ${raw}"
   fi

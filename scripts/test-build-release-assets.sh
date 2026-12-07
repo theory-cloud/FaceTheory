@@ -189,6 +189,26 @@ expect_output_dir_refusal "symlinked output directory" "${safety_work}" \
   "${safety_root}/symlink-out" "is a symlink"
 expect_survivor "symlinked output directory" "${symlink_victim}/survivor.txt"
 
+# `link/`, `link//` and `link/.` resolve through the link, so `rm -rf` on any of
+# those spellings deletes the physical target rather than the link. `[[ -L ]]`
+# is false for all three, so the guard normalizes the raw leaf first; every
+# spelling has to be refused and the target has to survive each one.
+expect_output_dir_refusal "symlinked output with trailing slash" "${safety_work}" \
+  "${safety_root}/symlink-out/" "is a symlink"
+expect_survivor "symlinked output with trailing slash" "${symlink_victim}/survivor.txt"
+
+expect_output_dir_refusal "symlinked output with double slash" "${safety_work}" \
+  "${safety_root}/symlink-out//" "is a symlink"
+expect_survivor "symlinked output with double slash" "${symlink_victim}/survivor.txt"
+
+expect_output_dir_refusal "symlinked output with dot suffix" "${safety_work}" \
+  "${safety_root}/symlink-out/." "is a symlink"
+expect_survivor "symlinked output with dot suffix" "${symlink_victim}/survivor.txt"
+
+expect_output_dir_refusal "symlinked output with slash and dot suffix" "${safety_work}" \
+  "${safety_root}/symlink-out/./" "is a symlink"
+expect_survivor "symlinked output with slash and dot suffix" "${symlink_victim}/survivor.txt"
+
 printf 'not a directory\n' > "${safety_root}/plain-file"
 expect_output_dir_refusal "existing non-directory" "${safety_work}" \
   "${safety_root}/plain-file" "exists and is not a directory"
@@ -218,6 +238,21 @@ fi
   || fail "the relative build produced no package tarball"
 [[ ! -f "${relative_fixture}/dist/stale.txt" ]] \
   || fail "the relative build did not clean the bounded output directory"
+
+# A trailing slash on a bounded destination is the same directory, not a
+# different one: leaf normalization must not turn the documented `dist` form
+# into a refusal.
+printf 'stale asset\n' > "${relative_fixture}/dist/stale.txt"
+if ! ( cd "${relative_fixture}" && PATH="${bin_dir}:${PATH}" HOME="${safety_home}" \
+  bash "${relative_fixture}/scripts/build-release-assets.sh" "1.2.3" dist/ ) \
+  >"${safety_root}/relative-slash.log" 2>&1; then
+  cat "${safety_root}/relative-slash.log" >&2
+  fail "a bounded relative output directory with a trailing slash was refused"
+fi
+[[ -f "${relative_fixture}/dist/theory-cloud-facetheory-1.2.3.tgz" ]] \
+  || fail "the trailing-slash relative build produced no package tarball"
+[[ ! -f "${relative_fixture}/dist/stale.txt" ]] \
+  || fail "the trailing-slash relative build did not clean the bounded output directory"
 
 if [[ "$(cat "${safety_sentinel}")" != "outside every intended deletion root" ]]; then
   fail "the sentinel outside every intended deletion root was damaged"
