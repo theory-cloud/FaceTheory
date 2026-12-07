@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -313,6 +314,81 @@ test('ssg outDir safety: a directory that contains the enclosing checkout is ref
       await readFile(path.resolve(checkoutRoot, 'survivor.txt'), 'utf8'),
       'checkout state\n',
     );
+    await assertSentinelIntact(sandbox);
+  });
+});
+
+test('ssg outDir safety: an empty configured home is refused instead of collapsing into the working directory', async () => {
+  await withSandbox(async (sandbox) => {
+    const outDir = path.resolve(sandbox.work, 'out');
+    const stale = path.resolve(outDir, 'stale.txt');
+    await mkdir(outDir, { recursive: true });
+    await writeFile(stale, 'stale build output\n');
+    process.chdir(sandbox.work);
+
+    // `HOME=` is not the same environment as an unset `HOME`: `os.homedir()`
+    // returns the empty value verbatim, and resolving it produced the working
+    // directory, so the home comparisons protected nothing. The build refuses
+    // instead of deleting a destination it cannot prove is bounded.
+    process.env.HOME = '';
+    try {
+      await expectRefusal(
+        outDir,
+        /the home directory could not be resolved, so the output directory cannot be proven safe/,
+      );
+      assert.equal(await readFile(stale, 'utf8'), 'stale build output\n');
+      assert.ok((await lstat(outDir)).isDirectory());
+    } finally {
+      process.env.HOME = sandbox.home;
+    }
+
+    // A usable home restores the ordinary bounded build, and an unset `HOME` is
+    // not the ambiguous case: the platform still reports the account home.
+    assert.equal((await buildSsgSite({ faces, outDir })).pages.length, 1);
+    await assert.rejects(() => lstat(stale), /ENOENT/);
+
+    delete process.env.HOME;
+    try {
+      assert.equal((await buildSsgSite({ faces, outDir })).pages.length, 1);
+    } finally {
+      process.env.HOME = sandbox.home;
+    }
+    await assertSentinelIntact(sandbox);
+  });
+});
+
+test('ssg outDir safety: an uninspectable output path is refused instead of reading as absent', async (t) => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('a mode-0 directory does not deny access to root');
+    return;
+  }
+  await withSandbox(async (sandbox) => {
+    const locked = path.resolve(sandbox.root, 'locked');
+    const outDir = path.resolve(locked, 'out');
+    const stale = path.resolve(outDir, 'stale.txt');
+    await mkdir(outDir, { recursive: true });
+    await writeFile(stale, 'stale build output\n');
+    process.chdir(sandbox.work);
+
+    // `.git` cannot be inspected below a directory the process may not search.
+    // That is not evidence of "no checkout here": every `lstat` failure that is
+    // not `ENOENT`/`ENOTDIR` refuses the build instead of being read as absence.
+    // The enclosing-checkout walk uses the same probe for the ancestors of the
+    // working directory; that branch is not constructible from a live working
+    // directory, because a directory the process cannot search cannot be its
+    // working directory either.
+    await chmod(locked, 0o000);
+    try {
+      await expectRefusal(
+        outDir,
+        /the output directory could not be inspected for Git checkouts/,
+      );
+    } finally {
+      await chmod(locked, 0o700);
+    }
+
+    assert.equal(await readFile(stale, 'utf8'), 'stale build output\n');
+    assert.ok((await lstat(outDir)).isDirectory());
     await assertSentinelIntact(sandbox);
   });
 });

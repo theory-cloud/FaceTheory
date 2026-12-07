@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Dirent } from 'node:fs';
+import type { Dirent, Stats } from 'node:fs';
 import {
   lstat,
   mkdir,
@@ -178,6 +178,8 @@ const SSG_OUT_DIR_REFUSALS = {
   root: 'the filesystem root cannot be an SSG output directory',
   home: 'the home directory cannot be an SSG output directory',
   homeAncestor: 'the output directory contains the home directory',
+  homeUnresolved:
+    'the home directory could not be resolved, so the output directory cannot be proven safe',
   workingDirectory:
     'the process working directory cannot be an SSG output directory',
   ancestor:
@@ -190,14 +192,75 @@ const SSG_OUT_DIR_REFUSALS = {
   notDirectory: 'the output path exists and is not a directory',
 } as const;
 
-async function lstatOrNull(
-  candidate: string,
-): Promise<Awaited<ReturnType<typeof lstat>> | null> {
+/**
+ * The result of looking for a `.git` entry: present, absent, or impossible to
+ * determine. Absence is only `ENOENT`/`ENOTDIR`; every other failure - an
+ * unreadable parent, a loop, a device error - means the walk cannot prove what
+ * it is about to delete, so it is reported instead of collapsing into absence.
+ */
+type EntryProbe =
+  | { readonly kind: 'present'; readonly entry: Stats }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'uninspectable' };
+
+function isAbsentEntry(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+async function probeEntry(candidate: string): Promise<EntryProbe> {
   try {
-    return await lstat(candidate);
-  } catch {
-    return null;
+    return { kind: 'present', entry: await lstat(candidate) };
+  } catch (error) {
+    if (isAbsentEntry(error)) {
+      return { kind: 'absent' };
+    }
+    return { kind: 'uninspectable' };
   }
+}
+
+/**
+ * The home directories a clean build has to protect: the configured home and the
+ * account home the platform reports independently of `HOME`.
+ *
+ * `os.homedir()` returns `HOME` verbatim, so an empty `HOME` resolves to an empty
+ * string, and feeding that to `path.resolve()` silently produced the working
+ * directory: the home comparisons then only re-tested the working directory and
+ * the home directory was protected by nothing. An empty configured home is
+ * refused for that reason instead of collapsing, and the passwd home is protected
+ * as well, because a build started with a redirected `HOME` still must not delete
+ * the account's own home.
+ */
+function protectedHomeDirectories():
+  { readonly homes: string[] } | { readonly reason: string } {
+  const configured = process.env.HOME;
+  if (configured !== undefined && configured.trim() === '') {
+    return { reason: SSG_OUT_DIR_REFUSALS.homeUnresolved };
+  }
+  const homes = new Set<string>();
+  const add = (value: string | undefined): void => {
+    const trimmed = value?.trim();
+    if (trimmed === undefined || trimmed === '') {
+      return;
+    }
+    if (!path.isAbsolute(trimmed)) {
+      return;
+    }
+    if (path.parse(trimmed).root === trimmed) {
+      return;
+    }
+    homes.add(trimmed);
+  };
+  add(os.homedir());
+  try {
+    add(os.userInfo().homedir);
+  } catch {
+    // No account entry is available; the configured home is all there is.
+  }
+  if (homes.size === 0) {
+    return { reason: SSG_OUT_DIR_REFUSALS.homeUnresolved };
+  }
+  return { homes: [...homes] };
 }
 
 /**
@@ -225,20 +288,31 @@ function isStrictAncestorOf(outer: string, inner: string): boolean {
   );
 }
 
+type CheckoutProbe =
+  | { readonly kind: 'found'; readonly root: string }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'uninspectable'; readonly path: string };
+
 /**
  * The nearest ancestor of `start` (inclusive) that holds a `.git` entry, or
- * `null` when the process is not inside a checkout. A clean SSG build must never
- * delete the checkout it is building from, whichever directory it runs in.
+ * `none` when the process is not inside a checkout. A clean SSG build must never
+ * delete the checkout it is building from, whichever directory it runs in, so an
+ * ancestor that cannot be inspected fails the build rather than reading as "no
+ * checkout here".
  */
-async function enclosingCheckoutRoot(start: string): Promise<string | null> {
+async function enclosingCheckoutRoot(start: string): Promise<CheckoutProbe> {
   let current = path.resolve(start);
   for (;;) {
-    if ((await lstatOrNull(path.join(current, '.git'))) !== null) {
-      return current;
+    const probe = await probeEntry(path.join(current, '.git'));
+    if (probe.kind === 'present') {
+      return { kind: 'found', root: current };
+    }
+    if (probe.kind === 'uninspectable') {
+      return { kind: 'uninspectable', path: current };
     }
     const parent = path.dirname(current);
     if (parent === current) {
-      return null;
+      return { kind: 'none' };
     }
     current = parent;
   }
@@ -265,8 +339,12 @@ async function scanForNestedCheckout(
     if (directory === undefined) {
       return { kind: 'none' };
     }
-    if ((await lstatOrNull(path.join(directory, '.git'))) !== null) {
+    const probe = await probeEntry(path.join(directory, '.git'));
+    if (probe.kind === 'present') {
       return { kind: 'found', root: directory };
+    }
+    if (probe.kind === 'uninspectable') {
+      return { kind: 'uninspectable', path: directory };
     }
     let entries: Dirent[];
     try {
@@ -290,7 +368,9 @@ async function scanForNestedCheckout(
  * directory, the working directory, an ancestor of the working directory, a Git
  * checkout root, or a directory that contains the home directory, the working
  * directory or a Git checkout, and the target may not be a symlink or a
- * non-directory.
+ * non-directory. A home directory that cannot be named, and a `.git` inspection
+ * that cannot be completed, refuse the build too: neither is evidence that the
+ * destination is bounded.
  */
 async function assertSafeSsgOutDir(rawOutDir: unknown): Promise<string> {
   const configured =
@@ -302,14 +382,24 @@ async function assertSafeSsgOutDir(rawOutDir: unknown): Promise<string> {
   const candidates = await pathForms(resolved);
   const workingDirectory = path.resolve(process.cwd());
   const workingDirectoryForms = await pathForms(workingDirectory);
-  const homeForms = await pathForms(os.homedir());
-  const checkoutRoot = await enclosingCheckoutRoot(workingDirectory);
-  const checkoutForms =
-    checkoutRoot === null ? [] : await pathForms(checkoutRoot);
 
   const refuse = (reason: string): never => {
     throw new SsgUnsafeOutDirError(configured, reason, resolved);
   };
+
+  const homeResolution = protectedHomeDirectories();
+  if ('reason' in homeResolution) {
+    throw new SsgUnsafeOutDirError(configured, homeResolution.reason, resolved);
+  }
+  const homeForms = (
+    await Promise.all(homeResolution.homes.map((home) => pathForms(home)))
+  ).flat();
+  const checkoutProbe = await enclosingCheckoutRoot(workingDirectory);
+  if (checkoutProbe.kind === 'uninspectable') {
+    refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${checkoutProbe.path}`);
+  }
+  const checkoutForms =
+    checkoutProbe.kind === 'found' ? await pathForms(checkoutProbe.root) : [];
 
   for (const candidate of candidates) {
     if (candidate === path.parse(candidate).root) {
@@ -351,15 +441,23 @@ async function assertSafeSsgOutDir(rawOutDir: unknown): Promise<string> {
     }
   }
 
-  const stats = await lstatOrNull(resolved);
-  if (stats !== null) {
+  const statsProbe = await probeEntry(resolved);
+  if (statsProbe.kind === 'uninspectable') {
+    refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${resolved}`);
+  }
+  if (statsProbe.kind === 'present') {
+    const stats = statsProbe.entry;
     if (stats.isSymbolicLink()) {
       refuse(SSG_OUT_DIR_REFUSALS.symlink);
     }
     if (!stats.isDirectory()) {
       refuse(SSG_OUT_DIR_REFUSALS.notDirectory);
     }
-    if ((await lstatOrNull(path.join(resolved, '.git'))) !== null) {
+    const checkoutEntry = await probeEntry(path.join(resolved, '.git'));
+    if (checkoutEntry.kind === 'uninspectable') {
+      refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${resolved}`);
+    }
+    if (checkoutEntry.kind === 'present') {
       refuse(SSG_OUT_DIR_REFUSALS.checkout);
     }
     const scan = await scanForNestedCheckout(resolved);

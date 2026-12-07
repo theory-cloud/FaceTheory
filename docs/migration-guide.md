@@ -619,12 +619,15 @@ Rollback:
 
 `buildSsgSite()` deletes its output directory recursively before a clean build. It now refuses, before deleting anything, an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a directory that contains the home directory or the process working directory, a directory that contains a Git checkout (including a checkout nested below the destination), a symlink, or an existing non-directory path, and rejects with `SsgUnsafeOutDirError`. The repository CLI (`npm run ssg -- --out <dir>`) reports the refusal and exits non-zero.
 
+Two ambiguous conditions are refused rather than guessed at, because neither is evidence that the destination is bounded: an `HOME` that resolves to an empty value (`HOME=`), and a `.git` entry the build cannot inspect — an unreadable directory, as opposed to an `ENOENT`/`ENOTDIR` absence. An unset `HOME` is unaffected: the platform reports the account home, and that home is protected alongside the configured one.
+
 What to do:
 
 1. Point `outDir` (or `--out`) at a dedicated build directory — `./dist-static`, `./dist`, or an equivalent sibling of your source tree. The destination must not contain your home directory, and it must not contain a Git checkout: a clean build refuses both, because deleting the destination would delete them too.
 2. If CI computes the output directory from a variable, make sure it cannot expand to an empty value: an empty `outDir` previously resolved to the working directory and deleted it, and it is now refused.
-3. If a build destination legitimately holds a nested checkout, move that checkout out of the build tree instead of pointing `outDir` at the tree that contains it.
-4. Rendering, the manifest, incremental mode, trailing-slash policy, and every other SSG behaviour are unchanged. Only an output directory a clean build must not delete is rejected, and an incremental build never deletes.
+3. If CI runs the build with an empty `HOME`, export the real home (or leave `HOME` unset) instead of emptying it: an empty `HOME` is refused.
+4. If a build destination legitimately holds a nested checkout, move that checkout out of the build tree instead of pointing `outDir` at the tree that contains it.
+5. Rendering, the manifest, incremental mode, trailing-slash policy, and every other SSG behaviour are unchanged. Only an output directory a clean build must not delete is rejected, and an incremental build never deletes.
 
 Validation:
 

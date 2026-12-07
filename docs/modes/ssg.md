@@ -88,6 +88,8 @@ refusing to clean the SSG output directory "." (resolved to "/Users/me/app"): th
 
 Point `outDir` (or `--out`) at a dedicated build directory such as `./dist-static`, which holds no home directory and no checkout of its own. The check applies to a clean build only; an incremental build never deletes, so it is unaffected.
 
+Two conditions refuse the build instead of guessing. A home directory that cannot be named is not proof that the destination is bounded: `HOME` set to an empty value is refused, and the account's home directory from the account database is protected alongside the configured one, so a build started with a redirected `HOME` still cannot delete the account home. Likewise a `.git` entry that cannot be inspected — an unreadable directory rather than an `ENOENT`/`ENOTDIR` absence — refuses the build, because a checkout the walk cannot see is not evidence of a clean destination.
+
 ## Incremental builds
 
 Full clean output remains the default: `buildSsgSite` removes the output directory before writing so removed routes or stale assets do not linger.
