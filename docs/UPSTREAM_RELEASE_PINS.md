@@ -614,9 +614,22 @@ every dependency it names is itself allowed and it carries no advisory of its ow
 ### Non-bundled remediation
 
 Non-bundled copies are not eligible for an exception and are resolved by upgrade instead. The same advisory batch
-(2026-10-30) also published `GHSA-3g3m-2fjr-6pw4` against `glob` (patched `14.0.2`), so `ts/package.json` overrides
-`minimatch` to `11.0.9` and `glob` to `14.0.3`; `ts/package-lock.json` resolves every non-bundled `minimatch` to
-`11.0.9` and `glob` to `14.0.3`. No bundled node needs an exception after the `aws-cdk-lib@2.278.0` move.
+(2026-10-30) also published `GHSA-3g3m-2fjr-6pw4` against `glob` (patched `14.0.2`). A later advisory batch moved both
+overrides to the patched releases: `ts/package.json` overrides `minimatch` to `11.0.10` (`GHSA-3924-r96c-gp9w` affects
+`11.0.6`-`11.0.9`) and `glob` to `14.0.8` (`GHSA-qxr8-q827-836c` and `GHSA-c6wh-w8c3-cv3g` affect `<= 14.0.5`), and
+`ts/package-lock.json` resolves every non-bundled `minimatch` to `11.0.10` and `glob` to `14.0.8`. The same refresh
+resolves `cross-spawn` to `7.1.2` (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh` and `GHSA-w3gc-668g-rf8f`; every copy
+below `7.1.1` is affected) and `@typescript-eslint/*` to `8.74.0` inside the existing ranges, which also clears the
+`eslint`, `@eslint/config-array`, `c8` and `test-exclude` entries npm reports only because one of their dependencies
+was vulnerable.
+
+One bundled node is **not** cleared by that refresh. `aws-cdk-lib` `2.278.0` ships
+`node_modules/aws-cdk-lib/node_modules/minimatch` `11.0.9` inside its own published tarball, so
+`GHSA-3924-r96c-gp9w` still applies to that copy in all three audited projects. `2.278.0` is both the newest
+`aws-cdk-lib` release and the exact peer `@theory-cloud/apptheory-cdk` `v7.7.0` declares, and npm overrides do not
+reach bundled content, so the copy cannot be upgraded from this repository. It holds no allowlist entry, so
+`scripts/verify-npm-audit.sh` fails and SEC-1 stays red until an operator rules on an exception for it or an
+`aws-cdk-lib` release bundles a fixed `minimatch`.
 
 ### Recently cleared
 
