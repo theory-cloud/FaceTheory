@@ -1,5 +1,6 @@
 import http from 'node:http';
 
+import { mintExampleOperatorSession } from '../example-operator-session.js';
 import { createControlPlanePresetApp, type ControlPlanePresetDelivery, type ControlPlanePresetMode } from './render.js';
 
 function parseArgs(argv: string[]): {
@@ -67,6 +68,21 @@ async function main() {
   const port = Number(process.env.PORT ?? 4174);
   server.listen(port, '127.0.0.1', () => {
     console.log(`listening on http://localhost:${port}/ (${mode}/${delivery})`);
+    // The preset serves 401 to an anonymous caller. These example-only sessions
+    // are the positive controls a caller presents to reach the staff plane:
+    // `operator` is authorized, `viewer` is authenticated but not authorized.
+    // A real deployment never prints credentials; it verifies the ones its IdP
+    // issued, and this example key is a public in-tree constant by design.
+    const operator = mintExampleOperatorSession({
+      subject: 'operator_example_001',
+      role: 'operator',
+    });
+    const viewer = mintExampleOperatorSession({
+      subject: 'viewer_example_001',
+      role: 'viewer',
+    });
+    console.log(`example operator session cookie: ${operator.cookieHeader}`);
+    console.log(`example viewer session cookie: ${viewer.cookieHeader}`);
   });
 }
 

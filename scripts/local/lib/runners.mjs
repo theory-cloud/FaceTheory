@@ -10,6 +10,7 @@ import {
   assertMatch,
   assertNotIncludes,
   assertNotMatch,
+  readLog,
 } from './runtime.mjs';
 import {
   assertIncrementalStream,
@@ -62,6 +63,24 @@ const HANDLER_PROFILES = {
     refusal: '405',
   },
 };
+
+/**
+ * Reads the example-only session cookie a node example prints at startup. The
+ * examples never accept an unauthenticated control-plane request, so their rows
+ * need the positive-control credential the process reports.
+ */
+function exampleCookieFromLog(logPath, prefix) {
+  const line = readLog(logPath)
+    .split(String.fromCharCode(10))
+    .map((entry) => entry.trim())
+    .find((entry) => entry.startsWith(prefix));
+  if (!line) throw new RunError(`the runner log does not report "${prefix}"`);
+  const pair = line.slice(prefix.length).split(';')[0].trim();
+  if (!pair || !pair.includes('=')) {
+    throw new RunError(`the runner log reported an unusable cookie for "${prefix}"`);
+  }
+  return pair;
+}
 
 function html(response) {
   return response.body;
@@ -302,19 +321,38 @@ export const RUNNERS = {
     return { detail: `build-time Vue pages for / and /products/{slug}; served ${css}; missing route 404` };
   },
 
-  'operator-visibility-react': async ({ request }) => {
-    const response = await request('/');
+  'operator-visibility-react': async ({ request, logPath }) => {
+    const operatorCookie = exampleCookieFromLog(logPath, 'example operator session cookie: ');
+    const viewerCookie = exampleCookieFromLog(logPath, 'example viewer session cookie: ');
+
+    // FT-3: no anonymous caller may receive an authorized guard, and an
+    // authenticated-but-unauthorized principal is refused differently.
+    const anonymous = await request('/');
+    assertEqual(anonymous.status, 401, 'operator visibility anonymous status');
+    assertHeader(anonymous.headers, 'cache-control', 'no-store');
+    assertIncludes(anonymous.body, 'data-operator-guard-state="unauthorized"', 'operator visibility anonymous guard');
+    assertNotIncludes(anonymous.body, 'data-operator-guard-state="authorized"', 'operator visibility anonymous must not be authorized');
+    assertNotIncludes(anonymous.body, 'corr_example_visibility_001', 'operator visibility anonymous payload');
+
+    const viewer = await request('/', { headers: { cookie: viewerCookie } });
+    assertEqual(viewer.status, 403, 'operator visibility viewer status');
+    assertNotIncludes(viewer.body, 'corr_example_visibility_001', 'operator visibility viewer payload');
+
+    const response = await request('/', { headers: { cookie: operatorCookie } });
     const body = expectOk(response, 'operator visibility page');
     assertHeader(response.headers, 'cache-control', 'no-store');
     assertIncludes(body, 'data-example="operator-visibility-react"', 'operator visibility example marker');
     assertIncludes(body, 'data-source="facetheory-load"', 'operator visibility load source');
     assertIncludes(body, 'data-snapshot-at=', 'operator visibility snapshot');
+    assertIncludes(body, 'data-operator-guard-state="authorized"', 'operator visibility authorized guard');
     assertIncludes(body, 'matrix', 'operator visibility matrix');
     assertIncludes(body, 'guard', 'operator visibility guard');
     assertIncludes(body, 'authority', 'operator visibility authority');
     assertIncludes(body, 'confidence', 'operator visibility confidence');
-    expectNotFound(await request('/missing-route'), 'operator visibility missing route');
-    return { detail: 'deterministic dashboard from the real React Face; no-store header; route 404 refusal' };
+    expectNotFound(await request('/missing-route', { headers: { cookie: operatorCookie } }), 'operator visibility missing route');
+    return {
+      detail: 'anonymous 401 with an unauthorized guard and no operator payload, viewer 403, operator 200 deterministic dashboard from the real React Face; no-store header; route 404 refusal',
+    };
   },
 
   'spa-navigation': async ({ request }) => {
@@ -366,10 +404,28 @@ export const RUNNERS = {
     };
   },
 
-  'control-plane-preset': async ({ request, row }) => {
+  'control-plane-preset': async ({ request, row, logPath }) => {
     const mode = row.expect?.mode ?? 'relaxed';
     const delivery = row.expect?.delivery ?? 'client-fill';
-    const response = await request('/');
+    const operatorCookie = exampleCookieFromLog(logPath, 'example operator session cookie: ');
+    const viewerCookie = exampleCookieFromLog(logPath, 'example viewer session cookie: ');
+    const operatorHeaders = { cookie: operatorCookie };
+    const viewerHeaders = { cookie: viewerCookie };
+
+    // FT-2: the gate is the curriculum, so the row proves the refusal before it
+    // proves the journey. Anonymous: 401 and no section data. Authenticated but
+    // unauthorized (viewer): 403 and no section data.
+    const anonymous = await request('/');
+    assertEqual(anonymous.status, 401, `control-plane preset ${mode}/${delivery} anonymous status`);
+    assertNotIncludes(anonymous.body, 'bounded agents loaded', 'anonymous shell must not carry section data');
+    const anonymousSection = await request('/_facetheory/control-plane/sections/root-0/agents');
+    assertEqual(anonymousSection.status, 401, 'control-plane anonymous section status');
+    assertNotIncludes(anonymousSection.body, 'bounded agents loaded', 'anonymous section must not carry data');
+    const viewer = await request('/', { headers: viewerHeaders });
+    assertEqual(viewer.status, 403, 'control-plane viewer status');
+    assertNotIncludes(viewer.body, 'bounded agents loaded', 'viewer shell must not carry section data');
+
+    const response = await request('/', { headers: operatorHeaders });
     const body = expectOk(response, `control-plane preset ${mode}/${delivery}`);
     assertIncludes(body, 'Theory Cloud control-plane preset', 'control-plane preset shell');
     assertIncludes(body, 'data-facetheory-control-plane', 'control-plane body marker');
@@ -386,7 +442,9 @@ export const RUNNERS = {
 
     if (delivery === 'client-fill') {
       assertNotIncludes(body, 'bounded agents loaded', 'client-fill initial shell must not contain section data');
-      const section = await request('/_facetheory/control-plane/sections/root-0/agents');
+      const section = await request('/_facetheory/control-plane/sections/root-0/agents', {
+        headers: operatorHeaders,
+      });
       assertEqual(section.status, 200, 'control-plane section status');
       assertIncludes(section.body, 'bounded agents loaded', 'control-plane section payload');
     } else {
@@ -397,9 +455,11 @@ export const RUNNERS = {
     assertEqual(asset.status, 200, 'control-plane bootstrap HEAD status');
     assertHeader(asset.headers, 'content-type', 'text/javascript; charset=utf-8');
     assertHeader(asset.headers, 'x-content-type-options', 'nosniff');
-    expectNotFound(await request('/missing-route'), 'control-plane missing route');
+    expectNotFound(await request('/missing-route', { headers: operatorHeaders }), 'control-plane missing route');
     return {
-      detail: `${mode}/${delivery}: ${delivery === 'client-fill' ? 'section fetched' : 'section streamed'}, bootstrap HEAD served${mode === 'strict' ? ', strict CSP without inline sources' : ''}; 404 refusal`,
+      detail: `${mode}/${delivery}: anonymous 401, viewer 403, operator shell 200 with ${
+        delivery === 'client-fill' ? 'the section fetched' : 'the section streamed'
+      }${mode === 'strict' ? ', strict CSP without inline sources' : ''}; 404 refusal`,
     };
   },
 

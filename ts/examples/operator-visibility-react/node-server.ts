@@ -1,5 +1,6 @@
 import http from 'node:http';
 
+import { mintExampleOperatorSession } from '../example-operator-session.js';
 import { faceApp } from './handler.js';
 
 function toNodeHeaders(
@@ -53,6 +54,19 @@ async function main() {
   const port = Number(process.env.PORT ?? 4174);
   server.listen(port, '127.0.0.1', () => {
     console.log(`listening on http://localhost:${port}/`);
+    // Anonymous requests receive 401. These example-only sessions are the
+    // positive controls: `operator` is authorized, `viewer` is authenticated but
+    // not authorized. A real deployment never prints credentials.
+    const operator = mintExampleOperatorSession({
+      subject: 'operator_example_001',
+      role: 'operator',
+    });
+    const viewer = mintExampleOperatorSession({
+      subject: 'viewer_example_001',
+      role: 'viewer',
+    });
+    console.log(`example operator session cookie: ${operator.cookieHeader}`);
+    console.log(`example viewer session cookie: ${viewer.cookieHeader}`);
   });
 }
 

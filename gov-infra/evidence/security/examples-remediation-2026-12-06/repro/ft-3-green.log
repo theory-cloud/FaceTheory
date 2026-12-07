@@ -1,0 +1,15 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_3_operator_visibility_auth.test.ts
+# state: fixed
+✔ repro_FT-3: an anonymous caller gets no authorized guard and no operator data (4.298209ms)
+✔ repro_FT-3: an authenticated viewer is refused the operator surface (0.68625ms)
+✔ repro_FT-3: a tampered operator session is treated as anonymous (0.50625ms)
+✔ repro_FT-3: an accepted operator session keeps the intended journey (6.0895ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 476.250167
+EXIT=0

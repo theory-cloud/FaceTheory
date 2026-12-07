@@ -56,7 +56,7 @@ class CapturedResponseStream {
   }
 }
 
-const captured = { stream: null as CapturedResponseStream | null };
+let captured: CapturedResponseStream | null = null;
 
 const globalWithLambda = globalThis as typeof globalThis & {
   awslambda?: {
@@ -73,7 +73,7 @@ const globalWithLambda = globalThis as typeof globalThis & {
 globalWithLambda.awslambda = {
   streamifyResponse: (streamingHandler) => async (streamEvent, ctx) => {
     const stream = new CapturedResponseStream();
-    captured.stream = stream;
+    captured = stream;
     return streamingHandler(streamEvent, stream, ctx);
   },
 };
@@ -85,13 +85,18 @@ const exampleModule = (await import(
   '../../examples/apptheory-lambda-url-streaming/handler.js'
 )) as { handler: (event: unknown, ctx?: unknown) => Promise<unknown> };
 
+/** Reads the stream holder without inheriting the caller's null narrowing. */
+function takeStream(): CapturedResponseStream | null {
+  return captured;
+}
+
 async function invoke(path: string, requestId: string) {
-  captured.stream = null;
+  captured = null;
   const event = buildLambdaFunctionURLRequest('GET', path, {
     headers: { 'x-request-id': requestId },
   });
   await exampleModule.handler(event, {});
-  const stream = captured.stream;
+  const stream = takeStream();
   assert.ok(stream, 'expected the AppTheory handler to open a response stream');
   return stream;
 }
