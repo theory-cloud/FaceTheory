@@ -16,9 +16,9 @@ $ cd ts && npx tsx --test test/unit/repro_ft_4_strict_csp_sidecar_session.test.t
 test at test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts:66:1
 ✖ repro_FT-4: a sidecar token replayed without the session cookie is refused (382.930125ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 404
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts:120:12)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {

@@ -19,9 +19,9 @@ $ cd ts && npx tsx --test test/unit/repro_ft_2_control_plane_preset_auth.test.ts
 test at test/unit/repro_ft_2_control_plane_preset_auth.test.ts:49:1
 ✖ repro_FT-2: an anonymous caller is refused the staff shell (2.084917ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 401
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_2_control_plane_preset_auth.test.ts:53:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
@@ -36,9 +36,9 @@ test at test/unit/repro_ft_2_control_plane_preset_auth.test.ts:49:1
 test at test/unit/repro_ft_2_control_plane_preset_auth.test.ts:61:1
 ✖ repro_FT-2: an anonymous caller cannot read a staff section (0.366667ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 401
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_2_control_plane_preset_auth.test.ts:64:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
@@ -53,9 +53,9 @@ test at test/unit/repro_ft_2_control_plane_preset_auth.test.ts:61:1
 test at test/unit/repro_ft_2_control_plane_preset_auth.test.ts:69:1
 ✖ repro_FT-2: an authenticated viewer still cannot read the staff plane (0.230792ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 403
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_2_control_plane_preset_auth.test.ts:77:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
@@ -70,9 +70,9 @@ test at test/unit/repro_ft_2_control_plane_preset_auth.test.ts:69:1
 test at test/unit/repro_ft_2_control_plane_preset_auth.test.ts:113:1
 ✖ repro_FT-2: a tampered session cookie is refused (0.212959ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 401
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_2_control_plane_preset_auth.test.ts:122:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {

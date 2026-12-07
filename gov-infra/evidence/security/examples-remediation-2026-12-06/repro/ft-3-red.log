@@ -18,9 +18,9 @@ $ cd ts && npx tsx --test test/unit/repro_ft_3_operator_visibility_auth.test.ts
 test at test/unit/repro_ft_3_operator_visibility_auth.test.ts:43:1
 ✖ repro_FT-3: an anonymous caller gets no authorized guard and no operator data (7.275792ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 401
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_3_operator_visibility_auth.test.ts:47:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
@@ -35,9 +35,9 @@ test at test/unit/repro_ft_3_operator_visibility_auth.test.ts:43:1
 test at test/unit/repro_ft_3_operator_visibility_auth.test.ts:59:1
 ✖ repro_FT-3: an authenticated viewer is refused the operator surface (3.136541ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 403
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_3_operator_visibility_auth.test.ts:67:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
@@ -52,9 +52,9 @@ test at test/unit/repro_ft_3_operator_visibility_auth.test.ts:59:1
 test at test/unit/repro_ft_3_operator_visibility_auth.test.ts:74:1
 ✖ repro_FT-3: a tampered operator session is treated as anonymous (2.861334ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 401
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_3_operator_visibility_auth.test.ts:84:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {

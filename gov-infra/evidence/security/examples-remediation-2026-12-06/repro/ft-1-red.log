@@ -34,9 +34,9 @@ test at test/unit/repro_ft_1_lambda_url_path_markup.test.ts:96:1
 test at test/unit/repro_ft_1_lambda_url_path_markup.test.ts:124:1
 ✖ repro_FT-1: a benign path still renders and keeps the CSP header (1.6525ms)
   AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
-  
+
     assert.ok(html.includes('&quot;path&quot;: &quot;/reports/2026-q4&quot;'))
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_1_lambda_url_path_markup.test.ts:133:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
@@ -51,9 +51,9 @@ test at test/unit/repro_ft_1_lambda_url_path_markup.test.ts:124:1
 test at test/unit/repro_ft_1_lambda_url_path_markup.test.ts:139:1
 ✖ repro_FT-1: a control character in rawPath is refused with 400 (0.279083ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 400
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_1_lambda_url_path_markup.test.ts:145:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {

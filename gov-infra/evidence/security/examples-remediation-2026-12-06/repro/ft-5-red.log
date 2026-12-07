@@ -18,9 +18,9 @@ $ cd ts && npx tsx --test test/unit/repro_ft_5_isr_tenant_boundary.test.ts
 test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:31:1
 ✖ repro_FT-5: an unconfigured x-tenant-id is refused with 400, not 500 (1.374584ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   500 !== 400
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:36:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
@@ -35,9 +35,9 @@ test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:31:1
 test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:42:1
 ✖ repro_FT-5: an unconfigured x-facetheory-tenant is refused with 400 (0.171958ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   500 !== 400
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:50:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
@@ -52,9 +52,9 @@ test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:42:1
 test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:54:1
 ✖ repro_FT-5: the refusal does not poison or populate the cache (0.146416ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   500 !== 400
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:58:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
@@ -69,7 +69,7 @@ test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:54:1
 test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:66:1
 ✖ repro_FT-5: the trusted-header stripping contract stays documented (5.022917ms)
   AssertionError [ERR_ASSERTION]: The input did not match the regular expression /x-tenant-id/. Input:
-  
+
   '# Blocking ISR Example\n' +
     '\n' +
     '## Demonstrates\n' +
@@ -101,7 +101,7 @@ test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:66:1
     '- `docs/modes/isr.md` — blocking ISR local-development shape.\n' +
     '- `docs/getting-started.md` — ISR cache-key and tenant-partition defaults.\n' +
     '- Public package surface: core ISR stores and `handleLambdaUrlEvent` from `@theory-cloud/facetheory`.\n'
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:72:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
