@@ -14,6 +14,7 @@ import {
   createIsrRuntime,
   InMemoryHtmlStore,
   InMemoryIsrMetaStore,
+  IsrTenantBoundaryError,
   type FaceIsrOptions,
   type IsrRenderFreshOptions,
   type IsrRuntime,
@@ -177,6 +178,10 @@ export const DEFAULT_STRICT_CSP_STREAMING_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
 const SAFE_INTERNAL_ERROR_HTML = renderHTMLDocument({
   head: '<title>Internal Server Error</title>',
   body: '<h1>Internal Server Error</h1><template data-facetheory-error="true"></template>',
+});
+const SAFE_BAD_REQUEST_HTML = renderHTMLDocument({
+  head: '<title>Bad Request</title>',
+  body: '<h1>Bad Request</h1><template data-facetheory-error="isr_tenant_boundary_configuration"></template>',
 });
 const SAFE_PAYLOAD_TOO_LARGE_HTML = renderHTMLDocument({
   head: '<title>Payload Too Large</title>',
@@ -545,7 +550,9 @@ export class FaceApp {
       response =
         err instanceof StrictCspStreamBodyTooLargeError
           ? strictCspStreamBodyTooLargeResponse()
-          : internalErrorResponse();
+          : err instanceof IsrTenantBoundaryError
+            ? badRequestResponse()
+            : internalErrorResponse();
       return finishResponse(
         hooks,
         now,
@@ -1384,6 +1391,20 @@ function textResponse(
     headers,
     cookies: headers['set-cookie'] ?? [],
     body: utf8(body),
+    isBase64: false,
+  };
+}
+
+/**
+ * A refusal for input the request supplied, mirroring the safe internal-error
+ * page so no configuration detail reaches the client.
+ */
+function badRequestResponse(): FaceResponse {
+  return {
+    status: 400,
+    headers: { 'content-type': [HTML_CONTENT_TYPE] },
+    cookies: [],
+    body: utf8(SAFE_BAD_REQUEST_HTML),
     isBase64: false,
   };
 }

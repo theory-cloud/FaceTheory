@@ -31,12 +31,16 @@ Equivalent root wrappers after dependencies are installed:
 ```bash
 make ts-typecheck
 make ts-test
+make examples-lint
 ```
 
 Expected result:
 
 - Type checking completes with no errors.
 - The unit suite passes.
+- `examples-lint` reports `PASS (4 invariants)`: no unauthenticated mutation, no
+  ungated public test seam, no middleware-skipping route, and no hardcoded
+  authorized guard in the examples.
 
 ## Test Your Faces With `@theory-cloud/facetheory/testing`
 

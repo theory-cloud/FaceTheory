@@ -1,0 +1,345 @@
+#!/usr/bin/env node
+// examples-lint — the shared example invariant gate.
+//
+// The examples are the reference curriculum: a pattern that ships here is copied
+// into deployments. This gate refuses four shapes that must never appear in an
+// example, and each invariant is shared with the AppTheory and TableTheory
+// example linters so an adopter sees the same rules whatever framework they read:
+//
+//   1. no-unauthenticated-mutation  - a mutating HTTP method without an auth check
+//   2. no-public-test-seam          - a public test/debug route without env gating
+//   3. no-middleware-skipping-route - an app-backed HTTP server that answers
+//                                     requests without going through the pipeline
+//   4. no-hardcoded-authorized-guard - an "authorized"/"ok" gate that no
+//                                      acceptance decision produced
+//
+// What this is: a deterministic, dependency-free source check over the example
+// tree. What this is not: a semantic analyzer. It matches the shapes the four
+// invariants forbid, and an example that legitimately needs one of those shapes
+// must say so out loud with a reasoned annotation:
+//
+//   // examples-lint-allow: <rule-id> - <why this example is the exception>
+//
+// The annotation is per rule, per line, and needs a reason; the self-test proves
+// a bare annotation does not silence anything.
+//
+// Usage:
+//   node scripts/examples-lint/lint.mjs            # scan the example tree
+//   node scripts/examples-lint/lint.mjs --json     # machine-readable findings
+//   node scripts/examples-lint/lint.mjs --path <dir-or-file> [--path ...]
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const RULES = [
+  {
+    id: 'no-unauthenticated-mutation',
+    summary:
+      'a mutating HTTP method must be gated by an authentication/authorization check',
+    /**
+     * Mutating methods are the classic example-grade hole: a "demo" POST that
+     * writes state with no principal. Either verify a credential in the handler
+     * or keep the example read-only.
+     */
+    check(file) {
+      const findings = [];
+      for (const line of matchingLines(file, MUTATING_METHOD_PATTERNS)) {
+        if (file.hasAcceptanceCheck) continue;
+        findings.push(finding(file, line, RULES[0].id));
+      }
+      return findings;
+    },
+  },
+  {
+    id: 'no-public-test-seam',
+    summary:
+      'a test/debug seam must be env-gated or kept out of the example surface',
+    /**
+     * Public /_test, /_debug, /_state routes ship as unauthenticated mutation or
+     * data seams. An example may keep one only behind an explicit environment
+     * gate, so a deployed copy is inert by default.
+     */
+    check(file) {
+      const findings = [];
+      for (const line of matchingLines(file, TEST_SEAM_PATTERNS)) {
+        if (file.hasEnvironmentGate) continue;
+        findings.push(finding(file, line, RULES[1].id));
+      }
+      return findings;
+    },
+  },
+  {
+    id: 'no-middleware-skipping-route',
+    summary:
+      'an app-backed example server must route every request through the framework pipeline',
+    /**
+     * A server that builds a FaceTheory app but answers HTTP itself never enters
+     * the pipeline: no security headers, no CSP, no observability, no ISR. Static
+     * file servers that build no app are out of scope by construction, and so is
+     * the question of whether *one branch* of a delegating server answers by
+     * itself - that is a review question no text rule can settle, which is why
+     * this rule refuses the unambiguous shape (a server that never delegates).
+     */
+    check(file) {
+      if (!file.importsFaceApp) return [];
+      if (!file.hasHttpServer) return [];
+      if (file.usesPipelineEntry) return [];
+      return matchingLines(file, HTTP_SERVER_PATTERNS).map((line) =>
+        finding(file, line, RULES[2].id),
+      );
+    },
+  },
+  {
+    id: 'no-hardcoded-authorized-guard',
+    summary:
+      'an authorized/ok gate must be produced by an acceptance decision',
+    /**
+     * `state: 'authorized'` and `ok: true` literals teach adopters to fake a
+     * gate. Either resolve the decision from a credential in the same file or
+     * annotate why the example is intentionally a host-side stub.
+     */
+    check(file) {
+      const findings = [];
+      for (const line of matchingLines(file, HARDCODED_GUARD_PATTERNS)) {
+        if (file.hasAcceptanceCheck) continue;
+        findings.push(finding(file, line, RULES[3].id));
+      }
+      return findings;
+    },
+  },
+];
+
+export const RULE_IDS = RULES.map((rule) => rule.id);
+
+const ANNOTATION_RE =
+  /examples-lint-allow:\s*([a-z0-9-]+)\s*(?:-|:)\s*(\S.*)$/;
+const FILE_ANNOTATION_RE =
+  /examples-lint-allow-file:\s*([a-z0-9-]+)\s*(?:-|:)\s*(\S.*)$/;
+const MIN_ANNOTATION_REASON = 12;
+
+const MUTATING_METHOD_PATTERNS = [
+  /\.(?:post|put|patch|delete)\s*\(/,
+  /method\s*:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/,
+];
+const TEST_SEAM_PATTERNS = [
+  /['"`]\/_(?:test|tests|debug|state)\b/,
+  /['"`]\/__[a-z0-9-]+/,
+  /data-test-seam/i,
+];
+const HTTP_SERVER_PATTERNS = [/createServer\s*\(/];
+const HARDCODED_GUARD_PATTERNS = [
+  /state\s*:\s*['"]authorized['"]/,
+  /ok\s*:\s*true\b/,
+];
+
+/**
+ * Markers that prove the file verifies a credential rather than asserting a
+ * decision. Deliberately narrow: a helper *name* is not an acceptance decision,
+ * so a file that merely calls `resolveSomething` still has to use one of these
+ * or annotate the exception.
+ */
+const ACCEPTANCE_MARKERS = [
+  'acceptExampleOperatorSession(',
+  'acceptOperatorSession(',
+  'verifySession(',
+  'verifyOperatorSession(',
+];
+const ENVIRONMENT_MARKERS = ['process.env.', 'import.meta.env.'];
+const PIPELINE_ENTRY_MARKERS = [
+  'app.handle(',
+  'faceApp.handle(',
+  'handleWithExampleHydrationSession(',
+  'handleLambdaUrlEvent(',
+  'createLambdaUrlStreamingHandler(',
+  'createLambdaFunctionURLStreamingHandler(',
+  'createAppTheoryFaceHandler(',
+];
+const FACE_APP_IMPORT_MARKERS = [
+  'createFaceApp(',
+  'createControlPlaneApp(',
+  'createReactFace(',
+  'createVueFace(',
+  'createSvelteFace(',
+];
+
+const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'dist-static']);
+const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.svelte'];
+
+function finding(file, lineNumber, ruleId) {
+  return {
+    ruleId,
+    path: file.path,
+    line: lineNumber,
+    lineText: file.lines[lineNumber - 1]?.trim() ?? '',
+  };
+}
+
+function matchingLines(file, patterns) {
+  const matches = [];
+  for (let index = 0; index < file.lines.length; index += 1) {
+    const line = file.lines[index];
+    if (line.trimStart().startsWith('//')) continue;
+    if (patterns.some((pattern) => pattern.test(line))) matches.push(index + 1);
+  }
+  return matches;
+}
+
+/**
+ * Reads one source file into the shape the rules need: its lines, the markers
+ * that make an invariant satisfied, and the annotations that exempt a line.
+ */
+export function readSourceFile(relativePath, content) {
+  const lines = content.split('\n');
+  const annotations = new Map();
+  const fileAnnotations = new Set();
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? '';
+    const fileMatch = FILE_ANNOTATION_RE.exec(line);
+    if (fileMatch) {
+      const [, ruleId, reason] = fileMatch;
+      if (
+        RULE_IDS.includes(ruleId) &&
+        reason &&
+        reason.trim().length >= MIN_ANNOTATION_REASON
+      ) {
+        fileAnnotations.add(ruleId);
+      }
+      continue;
+    }
+
+    const match = ANNOTATION_RE.exec(line);
+    if (!match) continue;
+    const [, ruleId, reason] = match;
+    if (!RULE_IDS.includes(ruleId)) continue;
+    if (!reason || reason.trim().length < MIN_ANNOTATION_REASON) continue;
+    annotations.set(index + 1, ruleId);
+  }
+
+  return {
+    path: relativePath,
+    content,
+    lines,
+    annotations,
+    fileAnnotations,
+    hasAcceptanceCheck: ACCEPTANCE_MARKERS.some((marker) =>
+      content.includes(marker),
+    ),
+    hasEnvironmentGate: ENVIRONMENT_MARKERS.some((marker) =>
+      content.includes(marker),
+    ),
+    importsFaceApp: FACE_APP_IMPORT_MARKERS.some((marker) =>
+      content.includes(marker),
+    ),
+    hasHttpServer: HTTP_SERVER_PATTERNS.some((pattern) => pattern.test(content)),
+    usesPipelineEntry: PIPELINE_ENTRY_MARKERS.some((marker) =>
+      content.includes(marker),
+    ),
+  };
+}
+
+/** Applies every rule to one file, honouring a reasoned, line-scoped annotation. */
+export function lintFile(file) {
+  const findings = [];
+  for (const rule of RULES) {
+    if (file.fileAnnotations.has(rule.id)) continue;
+    for (const entry of rule.check(file)) {
+      const annotatedOnLine = file.annotations.get(entry.line) === rule.id;
+      const annotatedAbove = file.annotations.get(entry.line - 1) === rule.id;
+      if (annotatedOnLine || annotatedAbove) continue;
+      findings.push(entry);
+    }
+  }
+  return findings;
+}
+
+export function listSourceFiles(target) {
+  const stats = statSync(target);
+  if (stats.isFile()) return [target];
+
+  const files = [];
+  for (const entry of readdirSync(target, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (SKIP_DIRECTORIES.has(entry.name)) continue;
+      files.push(...listSourceFiles(path.join(target, entry.name)));
+      continue;
+    }
+    if (SOURCE_EXTENSIONS.some((extension) => entry.name.endsWith(extension))) {
+      files.push(path.join(target, entry.name));
+    }
+  }
+  return files.sort();
+}
+
+export function lintPaths(targets, options = {}) {
+  const displayRoot = options.displayRoot ?? process.cwd();
+  const findings = [];
+  for (const target of targets) {
+    for (const filePath of listSourceFiles(target)) {
+      const relativePath = path
+        .relative(displayRoot, filePath)
+        .split(path.sep)
+        .join('/');
+      const reportedPath = relativePath.startsWith('..')
+        ? filePath.split(path.sep).join('/')
+        : relativePath;
+      const file = readSourceFile(reportedPath, readFileSync(filePath, 'utf8'));
+      findings.push(...lintFile(file));
+    }
+  }
+  return findings;
+}
+
+function repoRoot() {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+}
+
+function parseArgs(argv) {
+  const options = { paths: [], json: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--json') options.json = true;
+    else if (arg === '--path') {
+      const value = argv[index + 1];
+      if (!value) throw new Error('--path requires a file or directory');
+      options.paths.push(value);
+      index += 1;
+    } else throw new Error(`unknown argument: ${arg}`);
+  }
+  if (options.paths.length === 0) {
+    options.paths.push(path.join(repoRoot(), 'ts/examples'));
+  }
+  return options;
+}
+
+function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const root = repoRoot();
+  const findings = lintPaths(options.paths, { displayRoot: root });
+
+  if (options.json) {
+    console.log(JSON.stringify({ rules: RULE_IDS, findings }, null, 2));
+  } else if (findings.length === 0) {
+    console.log(
+      `examples-lint: PASS (${RULE_IDS.length} invariants, ${options.paths
+        .map((entry) => path.relative(root, entry) || entry)
+        .join(', ')})`,
+    );
+  } else {
+    for (const entry of findings) {
+      console.error(
+        `${entry.path}:${entry.line}: ${entry.ruleId}: ${entry.lineText}`,
+      );
+    }
+    console.error(
+      `examples-lint: FAIL (${findings.length} finding(s)); annotate a real exception with "examples-lint-allow: <rule> - <reason>"`,
+    );
+  }
+
+  process.exitCode = findings.length === 0 ? 0 : 1;
+}
+
+if (process.argv[1] !== undefined) {
+  const invokedPath = path.resolve(process.argv[1]);
+  if (invokedPath === fileURLToPath(import.meta.url)) main();
+}

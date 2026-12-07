@@ -1,0 +1,16 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_2_control_plane_preset_auth.test.ts
+# state: fixed
+✔ repro_FT-2: an anonymous caller is refused the staff shell (1.614042ms)
+✔ repro_FT-2: an anonymous caller cannot read a staff section (0.279125ms)
+✔ repro_FT-2: an authenticated viewer still cannot read the staff plane (0.22225ms)
+✔ repro_FT-2: an accepted operator session keeps the intended journey (0.450709ms)
+✔ repro_FT-2: a tampered session cookie is refused (0.166875ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 76.139625
+EXIT=0

@@ -1,4 +1,5 @@
 import { createFaceApp } from '@theory-cloud/facetheory';
+
 import { InMemoryHtmlStore } from '@theory-cloud/facetheory';
 import { buildStrictCspHeader } from '@theory-cloud/facetheory';
 import { createSvelteFace } from '@theory-cloud/facetheory/svelte';
@@ -7,6 +8,11 @@ import {
   viteAssetsForEntry,
   viteHydrationForEntry,
 } from '@theory-cloud/facetheory';
+
+import {
+  EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET,
+  exampleHydrationVariant,
+} from '../../example-hydration-session.js';
 
 import App from './App.svelte';
 import logoUrl from './logo.svg';
@@ -64,8 +70,8 @@ export function createViteStrictCspSvelteExampleApp(
   return createFaceApp({
     ssrHydrationSidecars: {
       htmlStore: options.htmlStore ?? new InMemoryHtmlStore(),
-      signingSecret:
-        'vite-strict-csp-svelte-example-local-ssr-sidecar-signing-secret',
+      signingSecret: EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET,
+      requestVariant: exampleHydrationVariant,
     },
     faces: [
       createSvelteFace({

@@ -137,7 +137,7 @@ Render-mode guidance:
 - SSR is the default for request-authorized operator dashboards because each request can derive fresh guard, role, tenant, and visibility state.
 - A deterministic SPA shell is acceptable when the first paint is stable and any client refresh starts from serialized hydration data.
 - SSG is only for static documentation, training, or non-authorized snapshots; do not use it for live auth-varying operator visibility.
-- ISR requires safe partitioning. If HTML varies by user, role, tenant, cookie, locale, environment, or visibility source, encode that variance in explicit `tenantKey` (plus a custom `cacheKey` when a richer logical partition is needed) or keep the route on SSR. Requests carrying known tenant boundary headers fail closed unless an explicit, trusted `tenantKey` is configured; a custom `cacheKey` alone does not exempt a tenant-scoped route.
+- ISR requires safe partitioning. If HTML varies by user, role, tenant, cookie, locale, environment, or visibility source, encode that variance in explicit `tenantKey` (plus a custom `cacheKey` when a richer logical partition is needed) or keep the route on SSR. Requests carrying known tenant boundary headers fail closed with a `400` client error (`IsrTenantBoundaryError`) unless an explicit, trusted `tenantKey` is configured; a custom `cacheKey` alone does not exempt a tenant-scoped route.
 
 ## Core Runtime Contracts
 

@@ -27,6 +27,8 @@ import {
   VisibilityMatrix,
 } from '@theory-cloud/facetheory/react/stitch-admin';
 
+import { acceptExampleOperatorSession } from '../example-operator-session.js';
+
 const h = React.createElement;
 
 const SNAPSHOT_AT = '2026-04-24T18:00:00.000Z';
@@ -40,17 +42,75 @@ export interface OperatorVisibilityExampleData {
   dimensions: VisibilityMatrixDimension[];
   rows: VisibilityMatrixRow[];
   emptyState: OperatorEmptyStateConfig;
+  /**
+   * The access decision the host made for this request. It is never rendered -
+   * the guard state is - but it decides the response status so an anonymous or
+   * unauthorized caller receives a deliberate 401/403 instead of a page that
+   * merely looks empty.
+   */
+  access: {
+    status: 200 | 401 | 403;
+    reason: string | null;
+  };
 }
 
 export async function loadOperatorVisibilityDashboard(
-  _ctx: FaceContext,
+  ctx: FaceContext,
 ): Promise<OperatorVisibilityExampleData> {
+  const acceptance = acceptExampleOperatorSession(ctx.request);
+
+  if (!acceptance.ok) {
+    return unauthorizedOperatorVisibilityData(
+      401,
+      `The operator visibility example needs an accepted example operator session (${acceptance.reason}).`,
+    );
+  }
+
+  if (acceptance.session.role !== 'operator') {
+    return unauthorizedOperatorVisibilityData(
+      403,
+      'The example viewer role is authenticated but not authorized for the operator surface.',
+    );
+  }
+
+  return authorizedOperatorVisibilityData(acceptance.session.subject);
+}
+
+function unauthorizedOperatorVisibilityData(
+  status: 401 | 403,
+  reason: string,
+): OperatorVisibilityExampleData {
+  return {
+    snapshotLabel: 'No operator view',
+    snapshotAt: SNAPSHOT_AT,
+    guard: { state: 'unauthorized', reason },
+    noticeMetadata: {
+      authority: 'non-authoritative',
+      provenance: { source: 'example session gate' },
+    },
+    healthRows: [],
+    dimensions: [],
+    rows: [],
+    emptyState: {
+      intent: 'no-data',
+      title: 'No operator data loaded',
+      description:
+        'The loader does not read operator evidence for a caller without an accepted operator session.',
+      placeholderDataPolicy: 'no-production-like-data',
+    },
+    access: { status, reason },
+  };
+}
+
+function authorizedOperatorVisibilityData(
+  subject: string,
+): OperatorVisibilityExampleData {
   return {
     snapshotLabel: 'Training snapshot · 2026-04-24 18:00 UTC',
     snapshotAt: SNAPSHOT_AT,
     guard: {
       state: 'authorized',
-      principalLabel: 'Operator Training Role',
+      principalLabel: `Example operator ${subject}`,
       requestId: 'req_example_visibility_001',
     },
     noticeMetadata: {
@@ -229,6 +289,7 @@ export async function loadOperatorVisibilityDashboard(
         'The filtered state is intentionally empty; the example does not render fake partner, tenant, release, or version placeholders.',
       placeholderDataPolicy: 'no-production-like-data',
     },
+    access: { status: 200, reason: null },
   };
 }
 
@@ -331,7 +392,8 @@ export function createOperatorVisibilityExampleApp(
         mode: 'ssr',
         load: options.loadDashboard ?? loadOperatorVisibilityDashboard,
         render: (_ctx, data) => h(OperatorVisibilityDashboard, { data }),
-        renderOptions: {
+        renderOptions: (_ctx, data) => ({
+          status: data.access.status,
           headers: { 'cache-control': 'no-store' },
           headTags: [
             {
@@ -346,7 +408,7 @@ export function createOperatorVisibilityExampleApp(
               },
             },
           ],
-        },
+        }),
       }),
     ],
   });

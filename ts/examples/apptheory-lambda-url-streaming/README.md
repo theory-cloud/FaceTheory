@@ -4,6 +4,12 @@
 
 This example wires a FaceTheory SSR app through AppTheory's Lambda Function URL streaming runtime. It shows the public `@theory-cloud/facetheory/apptheory` adapter, AppTheory route registration, direct streaming HTML, and catch-all route handling without reaching around either framework boundary.
 
+The catch-all echo is inert: request text goes through the framework `escapeHTML`
+primitive, a path carrying ASCII control characters is refused with `400`, and
+every document response carries the `default-src 'none'` policy. Both streaming
+examples share `../example-document-safety.ts`, so the FaceTheory-runtime and
+AppTheory-runtime variants teach the same rule.
+
 ## Run
 
 `make examples-local` runs this handler in the digest-pinned official Lambda

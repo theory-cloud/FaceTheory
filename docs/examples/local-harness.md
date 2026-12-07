@@ -405,16 +405,22 @@ The two ISR rows (`isr-blocking#real-storage`, `react-isr#real-storage`) assert:
 - a real lease acquired through the TableTheory adapter stores `lease_token`,
   `lease_expires_at` and a `ttl` at or after expiry, and releasing it removes the
   item;
+- a request carrying `x-tenant-id` or `x-facetheory-tenant` is refused with
+  `400` before any cache, lease or write (the example is tenant-invariant), and
+  leaves no metadata item or S3 object behind;
 - a lease held by another writer makes the next generation wait and return the
   framework's 500 refusal; after release the route regenerates and hits again;
 - `invalidate()` still throws `IsrInvalidateUnsupportedError` and leaves storage
   untouched.
 
 The three strict-CSP rows (`vite-strict-csp-{react,svelte,vue}#real-storage`)
-use the same S3 store for the SSR hydration sidecar. Each row asserts two page
-renders write two sidecar objects with identical payload bytes, the sidecar URL
-serves the stored bytes with `no-store`, and the S3 object carries the
-`ssr-hydration-sidecar` kind, body digest and expiry metadata. The sidecar store
+use the same S3 store for the SSR hydration sidecar. Each row asserts that the
+sidecar URL serves the stored bytes with `no-store` to the client that received
+the document (replaying the `facetheory_example_hydration_session` cookie) and
+is refused with `404` to a cookieless replay, that two page renders write two
+session-bound sidecar objects with identical payload bytes, and that the S3
+object carries the `ssr-hydration-sidecar` kind, body digest and expiry
+metadata. The sidecar store
 has no metadata or lease model, so these rows write no DynamoDB item and assert
 the shared table stays empty; the harness still constructs the TableTheory store
 from the same environment, and the ISR rows exercise it.

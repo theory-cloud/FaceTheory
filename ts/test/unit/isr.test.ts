@@ -443,8 +443,10 @@ test('isr: default tenant partition fails closed on tenant boundary headers', as
     },
   });
 
-  assert.equal(tenantAHeader.status, 500);
-  assert.equal(tenantBHeader.status, 500);
+  // A request-supplied tenant header without trusted configuration is a client
+  // error: the refusal must not be a client-triggerable 500 (FT-5).
+  assert.equal(tenantAHeader.status, 400);
+  assert.equal(tenantBHeader.status, 400);
   const tenantAHtml = decodeBody(tenantAHeader.body as Uint8Array);
   const tenantBHtml = decodeBody(tenantBHeader.body as Uint8Array);
   assert.equal(tenantAHtml.includes('TENANT_SECRET_A'), false);
@@ -525,8 +527,8 @@ test('isr: custom tenant boundary headers extend fail-closed defaults', async ()
     headers: { 'x-tenant-id': ['TENANT_SECRET_DEFAULT'] },
   });
 
-  assert.equal(customHeader.status, 500);
-  assert.equal(defaultHeader.status, 500);
+  assert.equal(customHeader.status, 400);
+  assert.equal(defaultHeader.status, 400);
   assert.equal(renderCount, 0);
   assert.deepEqual(metaStore.debugSnapshot(), []);
   assert.equal(
@@ -639,8 +641,8 @@ for (const variant of [
       headers: { 'x-tenant-id': ['TENANT_SECRET_B'] },
     });
 
-    assert.equal(tenantAHeader.status, 500);
-    assert.equal(tenantBHeader.status, 500);
+    assert.equal(tenantAHeader.status, 400);
+    assert.equal(tenantBHeader.status, 400);
     assert.equal(renderCount, 0);
     assert.deepEqual(metaStore.debugSnapshot(), []);
     assert.equal(
@@ -738,8 +740,8 @@ test('isr: custom cacheKey without an explicit tenantKey fails closed on tenant 
     headers: { 'x-facetheory-tenant': ['TENANT_SECRET_B'] },
   });
 
-  assert.equal(tenantA.status, 500);
-  assert.equal(tenantB.status, 500);
+  assert.equal(tenantA.status, 400);
+  assert.equal(tenantB.status, 400);
   assert.equal(renderCount, 0);
   assert.equal(
     decodeBody(tenantA.body as Uint8Array).includes('TENANT_SECRET_A'),

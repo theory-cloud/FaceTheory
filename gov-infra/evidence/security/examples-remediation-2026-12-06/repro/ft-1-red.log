@@ -1,0 +1,67 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_1_lambda_url_path_markup.test.ts
+# state: base 8f85e77 examples (pre-fix)
+✖ repro_FT-1: Lambda-event markup in rawPath is inert and a CSP is emitted (1.530833ms)
+✖ repro_FT-1: a benign path still renders and keeps the CSP header (1.6525ms)
+✖ repro_FT-1: a control character in rawPath is refused with 400 (0.279083ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 0
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 70.578959
+
+✖ failing tests:
+
+test at test/unit/repro_ft_1_lambda_url_path_markup.test.ts:96:1
+✖ repro_FT-1: Lambda-event markup in rawPath is inert and a CSP is emitted (1.530833ms)
+  AssertionError [ERR_ASSERTION]: reflected markup must not reach the document verbatim: <!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{
+    "path": "/<svg/onload=alert(1)>ADVPROBE",
+    "proxy": "<svg/onload=alert(1)>ADVPROBE"
+  }</pre></body></html>
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_1_lambda_url_path_markup.test.ts:106:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at test/unit/repro_ft_1_lambda_url_path_markup.test.ts:124:1
+✖ repro_FT-1: a benign path still renders and keeps the CSP header (1.6525ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+    assert.ok(html.includes('&quot;path&quot;: &quot;/reports/2026-q4&quot;'))
+
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_1_lambda_url_path_markup.test.ts:133:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at test/unit/repro_ft_1_lambda_url_path_markup.test.ts:139:1
+✖ repro_FT-1: a control character in rawPath is refused with 400 (0.279083ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  200 !== 400
+
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_1_lambda_url_path_markup.test.ts:145:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 400,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+EXIT=1

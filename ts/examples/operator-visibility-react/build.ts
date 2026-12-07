@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { faceApp } from './handler.js';
+import { mintExampleOperatorSession } from '../example-operator-session.js';
 import type { FaceBody } from '@theory-cloud/facetheory';
 
 async function collectBody(body: FaceBody): Promise<Uint8Array> {
@@ -20,7 +21,22 @@ async function collectBody(body: FaceBody): Promise<Uint8Array> {
 }
 
 export async function buildOperatorVisibilityExample(): Promise<string> {
-  const response = await faceApp.handle({ method: 'GET', path: '/' });
+  const anonymous = await faceApp.handle({ method: 'GET', path: '/' });
+  if (anonymous.status !== 401) {
+    throw new Error(
+      `operator visibility example served ${anonymous.status} to an anonymous caller`,
+    );
+  }
+
+  const operator = mintExampleOperatorSession({
+    subject: 'operator_example_001',
+    role: 'operator',
+  });
+  const response = await faceApp.handle({
+    method: 'GET',
+    path: '/',
+    cookies: { facetheory_example_operator_session: operator.token },
+  });
   if (response.status !== 200) {
     throw new Error(`operator visibility example returned ${response.status}`);
   }
