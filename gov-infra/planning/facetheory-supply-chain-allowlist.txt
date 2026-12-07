@@ -45,3 +45,23 @@
 # when ts/ no longer resolves picomatch <= 4.0.7.
 allow ids=GHSA-fc5q-39xc-vjpf package=picomatch version=2.3.2 nodes=node_modules/picomatch projects=ts expires=2026-12-01
 allow ids=GHSA-fc5q-39xc-vjpf package=picomatch version=4.0.7 nodes=node_modules/tinyglobby/node_modules/picomatch,node_modules/vite/node_modules/picomatch projects=ts expires=2026-12-01
+
+# minimatch 11.0.9 is affected by GHSA-3924-r96c-gp9w (CWE-1321 prototype-key
+# bypass of the shared matcher cache, range >=11.0.6 <=11.0.9) only as the copy
+# bundled inside aws-cdk-lib 2.278.0. The lock node carries `inBundle: true`, so
+# no npm override and no `npm update` can reach it: the installed file comes out
+# of the aws-cdk-lib tarball. 2.278.0 is also both the newest aws-cdk-lib and the
+# exact peer that @theory-cloud/apptheory-cdk 7.7.0 resolves, so the patched
+# minimatch 11.0.10 is reachable only through an upstream aws-cdk-lib release.
+# Operator-ruled 2026-12-06 for wave_t2_fa_fw_20261206 / M3
+# (m3-ghsa-3924-operator-decision.md): Option A for exactly this advisory,
+# extended to "any cases of this same vulnerability" in the wave. This entry is
+# FaceTheory's own scope for its occurrence and claims nothing wider.
+# Not a generic suppression: the advisory id, package, version, the single
+# bundled node path and the three audited project dirs must all match, and the
+# entry self-expires. The two findings npm derives from it (aws-cdk-lib, and
+# @theory-cloud/apptheory-cdk above that) carry no advisory of their own and
+# inherit only through the verifier's transitive rule while this entry is live.
+# Removal: delete this entry when the shipped aws-cdk-lib bundles minimatch
+# 11.0.10 or later, or when none of the three projects resolves the bundled copy.
+allow ids=GHSA-3924-r96c-gp9w package=minimatch version=11.0.9 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2026-12-14
