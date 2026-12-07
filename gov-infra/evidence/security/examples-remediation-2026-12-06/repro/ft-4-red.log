@@ -1,0 +1,46 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts
+# state: base 8f85e77 strict-CSP examples (pre-fix)
+✖ repro_FT-4: a sidecar token replayed without the session cookie is refused (382.930125ms)
+✖ repro_FT-4: every strict-CSP example binds the sidecar to the example session (2.474334ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 699.323042
+
+✖ failing tests:
+
+test at test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts:66:1
+✖ repro_FT-4: a sidecar token replayed without the session cookie is refused (382.930125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  200 !== 404
+  
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts:120:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 404,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts:143:1
+✖ repro_FT-4: every strict-CSP example binds the sidecar to the example session (2.474334ms)
+  AssertionError [ERR_ASSERTION]: vite-strict-csp-react/src/entry-server.tsx must bind the sidecar variant to the example session
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts:152:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+EXIT=1

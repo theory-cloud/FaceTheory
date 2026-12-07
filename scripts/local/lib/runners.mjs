@@ -44,6 +44,8 @@ const STRICT_CSP_ROW_PROFILES = {
 // FT-1: the streaming examples serve inert documents. The policy is repeated
 // here on purpose - each row asserts the exact policy the example emits, so a
 // drift between the two fails the row instead of passing silently.
+const EXAMPLE_HYDRATION_SESSION_COOKIE = 'facetheory_example_hydration_session';
+
 const EXAMPLE_DOCUMENT_CSP =
   "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -148,6 +150,23 @@ async function fetchAsset(request, assetPath, expectedType, label) {
 }
 
 
+/**
+ * The strict-CSP examples bind their hydration sidecar to a per-visitor session
+ * cookie, so a row has to replay the cookie the document set. A client without
+ * it cannot read the sidecar at all - that is the FT-4 property under test.
+ */
+function hydrationSessionCookie(response) {
+  const raw = response.headers['set-cookie'];
+  const values = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  const cookie = values
+    .map((value) => String(value))
+    .find((value) => value.startsWith(`${EXAMPLE_HYDRATION_SESSION_COOKIE}=`));
+  if (!cookie) {
+    throw new RunError('the strict-CSP document did not set the example hydration session cookie');
+  }
+  return cookie.split(';')[0];
+}
+
 async function runStrictCsp(request, label, marker) {
   const response = await request('/');
   const body = expectOk(response, `strict CSP ${label} page`);
@@ -157,18 +176,29 @@ async function runStrictCsp(request, label, marker) {
   assertIncludes(body, `content="${marker}" name="example"`, `strict CSP ${label} marker`);
   assertIncludes(body, 'rel="stylesheet"', `strict CSP ${label} external CSS`);
   assertIncludes(body, 'type="module"', `strict CSP ${label} module bootstrap`);
+  const cookie = hydrationSessionCookie(response);
+  const client = (path) => request(path, { headers: { cookie } });
   const sidecarPath = extractFirst(body, /\/_facetheory\/ssr-data\/[^"']+/, `strict CSP ${label} sidecar`);
-  const sidecar = await request(sidecarPath);
+
+  const sidecar = await client(sidecarPath);
   assertEqual(sidecar.status, 200, `strict CSP ${label} sidecar status`);
   assertHeader(sidecar.headers, 'content-type', /^application\/json; charset=utf-8$/);
   assertHeader(sidecar.headers, 'cache-control', 'no-store');
   assertIncludes(sidecar.body, '"page":"home"', `strict CSP ${label} sidecar payload`);
+
+  // FT-4: the same URL replayed by a client without the initiating session is
+  // refused, so a leaked URL is not a bearer credential.
+  const replayed = await request(sidecarPath);
+  assertEqual(replayed.status, 404, `strict CSP ${label} sidecar replay without the session cookie`);
+  assertNotIncludes(replayed.body, '"page":"home"', `strict CSP ${label} replay payload`);
+
   expectNotFound(await request('/missing-route'), `strict CSP ${label} missing route`);
   return {
-    detail: `strict CSP header without unsafe sources, no inline script/style, external assets, sidecar served no-store; 404 refusal`,
+    detail: `strict CSP header without unsafe sources, no inline script/style, external assets, sidecar served no-store to the initiating session and refused (404) to a cookieless replay; 404 refusal`,
     sidecarPath,
     sidecarBody: sidecar.body,
     pageBody: body,
+    cookie,
   };
 }
 
@@ -596,6 +626,7 @@ export const RUNNERS = {
     const profile = STRICT_CSP_ROW_PROFILES[name];
     if (!profile) throw new RunError(`${row.id}: unknown strict-CSP example ${name}`);
     const first = await runStrictCsp(request, profile.label, profile.marker);
+    const firstClient = (path) => request(path, { headers: { cookie: first.cookie } });
 
     const secondPage = await request('/');
     const secondBody = expectOk(secondPage, `${row.id} second page`);
@@ -604,14 +635,17 @@ export const RUNNERS = {
       /\/_facetheory\/ssr-data\/[^"']+/,
       `${row.id} second sidecar`,
     );
-    const secondSidecar = await request(secondSidecarPath);
+    const secondCookie = hydrationSessionCookie(secondPage);
+    const secondSidecar = await request(secondSidecarPath, {
+      headers: { cookie: secondCookie },
+    });
     assertEqual(secondSidecar.status, 200, `${row.id} second sidecar status`);
     assertEqual(
       secondSidecar.body,
       first.sidecarBody,
       `${row.id} two renders wrote identical sidecar payloads`,
     );
-    const reread = await request(first.sidecarPath);
+    const reread = await firstClient(first.sidecarPath);
     assertEqual(reread.status, 200, `${row.id} sidecar reread status`);
     assertEqual(reread.body, first.sidecarBody, `${row.id} stored sidecar reread bytes`);
 
