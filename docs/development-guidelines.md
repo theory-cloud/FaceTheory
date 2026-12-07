@@ -21,6 +21,30 @@ This document is contract-only.
 - Example commands are runnable as written.
 - Docs do not depend on non-canonical roots such as `docs/development/**`, `docs/planning/**`, `docs/internal/**`, or `docs/archive/**`.
 
+## Example Invariants (`examples-lint`)
+
+The runnable examples are the reference curriculum: patterns that ship there get
+copied. FaceTheory enforces the same four example invariants as AppTheory and
+TableTheory:
+
+| Invariant | Rule id | What it refuses |
+| --- | --- | --- |
+| No unauthenticated mutation | `no-unauthenticated-mutation` | a mutating HTTP method with no authentication check |
+| No public test seam | `no-public-test-seam` | a public `/_test`, `/_debug`, or `/_state` route without an environment gate |
+| No middleware-skipping route | `no-middleware-skipping-route` | a server that builds a FaceTheory app and then answers requests itself |
+| No hardcoded authorized guard | `no-hardcoded-authorized-guard` | `state: 'authorized'` / `ok: true` that no credential acceptance produced |
+
+Run it with `make examples-lint` (or `node scripts/examples-lint/lint.mjs`); the
+unit suite runs the same rules plus their positive and negative fixtures. An
+example that genuinely needs one of these shapes must say why, in the file:
+
+```ts
+// examples-lint-allow: <rule-id> - <why this example is the exception>
+```
+
+A bare annotation, or a reason shorter than a sentence, does not silence the
+rule.
+
 ## Documentation Expectations
 
 - `docs/getting-started.md` explains setup and first verification with concrete commands.
