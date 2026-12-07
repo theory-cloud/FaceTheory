@@ -13,6 +13,76 @@ else
 fi
 
 OUTPUT_DIR="${2:-/tmp/facetheory-release-v${VERSION}}"
+RESOLVED_OUTPUT_DIR=""
+
+fail() {
+  echo "build-release-assets: FAIL ($*)" >&2
+  exit 1
+}
+
+# Resolve a path to its physical absolute form without requiring the path itself
+# to exist: walk up to the deepest existing ancestor, normalise that, then
+# re-append the components that do not exist yet. `..` and symlinked ancestors
+# resolve the way the filesystem would resolve them, which is what the delete
+# below acts on.
+physical_path() {
+  local target="$1" tail=""
+  while [[ ! -d "${target}" ]]; do
+    tail="/$(basename -- "${target}")${tail}"
+    target="$(dirname -- "${target}")"
+    if [[ -z "${target}" || "${target}" == "/" ]]; then
+      break
+    fi
+  done
+  (
+    cd -- "${target}" || exit 1
+    printf '%s%s\n' "$(pwd -P)" "${tail}"
+  )
+}
+
+# The `rm -rf "${OUTPUT_DIR}"` below is this script's only destructive step and
+# the directory is caller-supplied (the Makefile passes `dist`). Refuse, before
+# the first byte is removed, anything a clean build must not recursively delete:
+# an empty value, a symlink, the filesystem root, the home directory, the
+# current directory or this checkout, an ancestor of either, and an existing
+# non-directory.
+guard_output_dir() {
+  local raw="$1" resolved candidate
+  if [[ -z "${raw//[[:space:]]/}" ]]; then
+    fail "the output directory is empty"
+  fi
+  if [[ -L "${raw}" ]]; then
+    fail "the output directory is a symlink: ${raw}"
+  fi
+  resolved="$(physical_path "${raw}")"
+  if [[ -z "${resolved}" ]]; then
+    fail "the output directory could not be resolved: ${raw}"
+  fi
+  if [[ "${resolved}" == "/" ]]; then
+    fail "the filesystem root cannot be the output directory"
+  fi
+  for candidate in "${HOME:-}" "$(pwd)" "${ROOT_DIR}"; do
+    if [[ -z "${candidate}" ]]; then
+      continue
+    fi
+    candidate="$(physical_path "${candidate}")"
+    if [[ "${resolved}" == "${candidate}" ]]; then
+      fail "the output directory must not be the home, current, or checkout directory: ${resolved}"
+    fi
+    case "${candidate}/" in
+      "${resolved}/"*)
+        fail "the output directory must not contain ${candidate}: ${resolved}"
+        ;;
+    esac
+  done
+  if [[ -e "${resolved}" && ! -d "${resolved}" ]]; then
+    fail "the output path exists and is not a directory: ${resolved}"
+  fi
+  RESOLVED_OUTPUT_DIR="${resolved}"
+}
+
+guard_output_dir "${OUTPUT_DIR}"
+OUTPUT_DIR="${RESOLVED_OUTPUT_DIR}"
 REFERENCE_DIR="$OUTPUT_DIR/facetheory-reference-$VERSION"
 
 rm -rf "$OUTPUT_DIR"
