@@ -5,16 +5,16 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 76.486,
+      "durationSeconds": 69.138,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-07T21:07:18Z",
+      "finishedAt": "2026-12-07T21:52:03Z",
       "id": "rubric",
-      "inputsDigest": "sha256:e63c0a4fb258c613fe9084c08d3a45bda814813dbca3cf2095c5087e7a6c76c4",
-      "logDigest": "sha256:248400039d7808438fd77819930f448ce58c30e58e95473fe814e839fcd06028",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261207T210601Z-12481.log",
+      "inputsDigest": "sha256:7a335a2360735a49713eddd868c8d10cfac41b72425b6d24f5c61e01c22de10b",
+      "logDigest": "sha256:68e3d71df383f47de957dc3996e0350b836d98ac67143be92ff2887361a2d664",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261207T215054Z-32798.log",
       "reused": false,
-      "startedAt": "2026-12-07T21:06:01Z"
+      "startedAt": "2026-12-07T21:50:54Z"
     }
   ],
   "consumed": [],
@@ -36,17 +36,17 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-07T21:07:18Z",
+  "recordedAt": "2026-12-07T21:52:03Z",
   "releaseOnly": {
-    "digest": "sha256:e4275331642cbabaf5154f14446ada5d6b13af9409145edf427a5d51d84c6616",
+    "digest": "sha256:05c4236c480ecf29fea8f2932127b8905cec81032a3fc84d153769397db8cdfb",
     "fileCount": 16,
-    "normalizedDigest": "sha256:328a49b2e689843ae4a26bf13be37cb5098521f34972d1a81398b87a610c4688",
+    "normalizedDigest": "sha256:4dfcc2d333f4a34b18b34c21215f46f22dfba7fd89b657678253eea100164caf",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:907ed7960b4416d4d1b93dab83b7ec97ae4506e36c5711b4015af0a19c5d7dc2",
+    "digest": "sha256:9b59db61456f25bd02d148e80d425ac0a0992f9cbf2b3434f4a9112af75fa33b",
     "fileCount": 864,
     "paths": [
       "**"
@@ -54,7 +54,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:d0ea21428979c07f12e8f64a5919069d42fe3b92393d8eb493a4a5cfcb37eff5",
+    "digest": "sha256:5da4cfbd10ff92ebb991ad54e3aa9f997c72597de34bab34753dc08b4d83498f",
     "fileCount": 848
   },
   "verdict": "PASS"
