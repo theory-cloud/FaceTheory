@@ -30,7 +30,7 @@ Use this index to find the migration path by release line. Release Please update
 | Invalid 3.x Face contracts                         | v4.0.0                | [Migration 10](#migration-10-v4-face-contract-construction-errors)                        | ISR Faces must set `revalidateSeconds` and parameterized SSG Faces must set `generateStaticParams()` before `createFaceApp()`.           |
 | `nodejs20.x` Lambda stacks                         | `nodejs24.x`          | [Migration 11](#migration-11-node-20-to-node-24-lambda-runtime)                           | Support-contract update, not a breaking API change: regenerate or edit the one runtime line and redeploy before the AWS creation cutoff. |
 | Reference-stack deployments before resource naming | Next release line     | [Migration 12](#migration-12-adopt-the-resource-naming-contract-in-a-reference-stack)     | Buckets, the ISR table and CloudFront log destination are named by `theorycloud_resource_naming.v0.1`; the first deploy replaces them.   |
-| SSG builds with an unsafe output directory         | Next release line     | [Migration 14](#migration-14-ssg-clean-builds-refuse-an-unsafe-output-directory)          | A clean SSG build refuses an empty, root, home, working-directory, ancestor, symlinked or checkout-root `outDir` instead of deleting it. |
+| SSG builds with an unsafe output directory         | Next release line     | [Migration 14](#migration-14-ssg-clean-builds-refuse-an-unsafe-output-directory)          | A clean SSG build refuses an empty, root, home, working-directory, ancestor, containing, symlinked or checkout-root `outDir`.            |
 
 ## Scope Guardrails
 
@@ -617,13 +617,14 @@ Rollback:
 
 ## Migration 14: SSG Clean Builds Refuse An Unsafe Output Directory
 
-`buildSsgSite()` deletes its output directory recursively before a clean build. It now refuses, before deleting anything, an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a symlink, or an existing non-directory path, and rejects with `SsgUnsafeOutDirError`. The repository CLI (`npm run ssg -- --out <dir>`) reports the refusal and exits non-zero.
+`buildSsgSite()` deletes its output directory recursively before a clean build. It now refuses, before deleting anything, an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a directory that contains the home directory or the process working directory, a directory that contains a Git checkout (including a checkout nested below the destination), a symlink, or an existing non-directory path, and rejects with `SsgUnsafeOutDirError`. The repository CLI (`npm run ssg -- --out <dir>`) reports the refusal and exits non-zero.
 
 What to do:
 
-1. Point `outDir` (or `--out`) at a dedicated build directory — `./dist-static`, `./dist`, or an equivalent sibling of your source tree.
+1. Point `outDir` (or `--out`) at a dedicated build directory — `./dist-static`, `./dist`, or an equivalent sibling of your source tree. The destination must not contain your home directory, and it must not contain a Git checkout: a clean build refuses both, because deleting the destination would delete them too.
 2. If CI computes the output directory from a variable, make sure it cannot expand to an empty value: an empty `outDir` previously resolved to the working directory and deleted it, and it is now refused.
-3. Rendering, the manifest, incremental mode, trailing-slash policy, and every other SSG behaviour are unchanged. Only an output directory a clean build must not delete is rejected, and an incremental build never deletes.
+3. If a build destination legitimately holds a nested checkout, move that checkout out of the build tree instead of pointing `outDir` at the tree that contains it.
+4. Rendering, the manifest, incremental mode, trailing-slash policy, and every other SSG behaviour are unchanged. Only an output directory a clean build must not delete is rejected, and an incremental build never deletes.
 
 Validation:
 

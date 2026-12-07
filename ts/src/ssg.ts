@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import {
   lstat,
   mkdir,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -175,11 +177,15 @@ const SSG_OUT_DIR_REFUSALS = {
   empty: 'the configured output directory is empty',
   root: 'the filesystem root cannot be an SSG output directory',
   home: 'the home directory cannot be an SSG output directory',
+  homeAncestor: 'the output directory contains the home directory',
   workingDirectory:
     'the process working directory cannot be an SSG output directory',
   ancestor:
     'an ancestor of the process working directory cannot be an SSG output directory',
   checkout: 'a Git checkout root cannot be an SSG output directory',
+  checkoutAncestor: 'the output directory contains a Git checkout',
+  uninspectable:
+    'the output directory could not be inspected for Git checkouts',
   symlink: 'a symlinked output directory is ambiguous',
   notDirectory: 'the output path exists and is not a directory',
 } as const;
@@ -194,26 +200,86 @@ async function lstatOrNull(
   }
 }
 
-function protectedOutDirReason(candidate: string): string | null {
-  if (candidate === path.parse(candidate).root) {
-    return SSG_OUT_DIR_REFUSALS.root;
+/**
+ * Every absolute form of `target`: the resolved path, plus its real target when
+ * it already exists. A destination reached through a symlinked ancestor and the
+ * same destination spelled physically both have to be compared, because the
+ * recursive delete acts on the physical path.
+ */
+async function pathForms(target: string): Promise<string[]> {
+  const resolved = path.resolve(target);
+  const forms = new Set([resolved]);
+  try {
+    forms.add(await realpath(resolved));
+  } catch {
+    // A path that does not exist yet has no real form to compare.
   }
-  if (candidate === path.resolve(os.homedir())) {
-    return SSG_OUT_DIR_REFUSALS.home;
+  return [...forms];
+}
+
+/** True when `outer` is a strict ancestor directory of `inner`. */
+function isStrictAncestorOf(outer: string, inner: string): boolean {
+  const relative = path.relative(outer, inner);
+  return (
+    relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+  );
+}
+
+/**
+ * The nearest ancestor of `start` (inclusive) that holds a `.git` entry, or
+ * `null` when the process is not inside a checkout. A clean SSG build must never
+ * delete the checkout it is building from, whichever directory it runs in.
+ */
+async function enclosingCheckoutRoot(start: string): Promise<string | null> {
+  let current = path.resolve(start);
+  for (;;) {
+    if ((await lstatOrNull(path.join(current, '.git'))) !== null) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
   }
-  const workingDirectory = path.resolve(process.cwd());
-  if (candidate === workingDirectory) {
-    return SSG_OUT_DIR_REFUSALS.workingDirectory;
+}
+
+type NestedCheckoutScan =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'found'; readonly root: string }
+  | { readonly kind: 'uninspectable'; readonly path: string };
+
+/**
+ * The shallowest Git checkout below `root`. A candidate that contains a
+ * checkout deletes it, so the whole candidate tree is inspected rather than
+ * only its own `.git` entry. Symlinks are not followed, so the walk cannot leave
+ * the tree it is about to delete, and a directory that cannot be read is
+ * reported instead of being assumed clean.
+ */
+async function scanForNestedCheckout(
+  root: string,
+): Promise<NestedCheckoutScan> {
+  const pending: string[] = [root];
+  for (;;) {
+    const directory = pending.shift();
+    if (directory === undefined) {
+      return { kind: 'none' };
+    }
+    if ((await lstatOrNull(path.join(directory, '.git'))) !== null) {
+      return { kind: 'found', root: directory };
+    }
+    let entries: Dirent[];
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch {
+      return { kind: 'uninspectable', path: directory };
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        pending.push(path.join(directory, entry.name));
+      }
+    }
   }
-  const relativeFromCandidate = path.relative(candidate, workingDirectory);
-  if (
-    relativeFromCandidate !== '' &&
-    !relativeFromCandidate.startsWith('..') &&
-    !path.isAbsolute(relativeFromCandidate)
-  ) {
-    return SSG_OUT_DIR_REFUSALS.ancestor;
-  }
-  return null;
 }
 
 /**
@@ -221,8 +287,10 @@ function protectedOutDirReason(candidate: string): string | null {
  *
  * The target is resolved, and its real target when it already exists, before
  * anything is removed: neither form may be the filesystem root, the home
- * directory, the working directory, an ancestor of the working directory, or a
- * Git checkout root, and the leaf may not be a symlink or a non-directory.
+ * directory, the working directory, an ancestor of the working directory, a Git
+ * checkout root, or a directory that contains the home directory, the working
+ * directory or a Git checkout, and the target may not be a symlink or a
+ * non-directory.
  */
 async function assertSafeSsgOutDir(rawOutDir: unknown): Promise<string> {
   const configured =
@@ -231,40 +299,75 @@ async function assertSafeSsgOutDir(rawOutDir: unknown): Promise<string> {
     throw new SsgUnsafeOutDirError(configured, SSG_OUT_DIR_REFUSALS.empty);
   }
   const resolved = path.resolve(rawOutDir);
-  const candidates = new Set([resolved]);
-  try {
-    candidates.add(await realpath(resolved));
-  } catch {
-    // A destination that does not exist yet has no real target to compare.
-  }
+  const candidates = await pathForms(resolved);
+  const workingDirectory = path.resolve(process.cwd());
+  const workingDirectoryForms = await pathForms(workingDirectory);
+  const homeForms = await pathForms(os.homedir());
+  const checkoutRoot = await enclosingCheckoutRoot(workingDirectory);
+  const checkoutForms =
+    checkoutRoot === null ? [] : await pathForms(checkoutRoot);
+
+  const refuse = (reason: string): never => {
+    throw new SsgUnsafeOutDirError(configured, reason, resolved);
+  };
+
   for (const candidate of candidates) {
-    const reason = protectedOutDirReason(candidate);
-    if (reason !== null) {
-      throw new SsgUnsafeOutDirError(configured, reason, resolved);
+    if (candidate === path.parse(candidate).root) {
+      refuse(SSG_OUT_DIR_REFUSALS.root);
     }
   }
+  for (const candidate of candidates) {
+    if (homeForms.includes(candidate)) {
+      refuse(SSG_OUT_DIR_REFUSALS.home);
+    }
+  }
+  for (const candidate of candidates) {
+    if (workingDirectoryForms.includes(candidate)) {
+      refuse(SSG_OUT_DIR_REFUSALS.workingDirectory);
+    }
+  }
+  for (const candidate of candidates) {
+    for (const protectedPath of workingDirectoryForms) {
+      if (isStrictAncestorOf(candidate, protectedPath)) {
+        refuse(SSG_OUT_DIR_REFUSALS.ancestor);
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    for (const protectedPath of homeForms) {
+      if (isStrictAncestorOf(candidate, protectedPath)) {
+        refuse(SSG_OUT_DIR_REFUSALS.homeAncestor);
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    for (const protectedPath of checkoutForms) {
+      if (candidate === protectedPath) {
+        refuse(SSG_OUT_DIR_REFUSALS.checkout);
+      }
+      if (isStrictAncestorOf(candidate, protectedPath)) {
+        refuse(SSG_OUT_DIR_REFUSALS.checkoutAncestor);
+      }
+    }
+  }
+
   const stats = await lstatOrNull(resolved);
   if (stats !== null) {
     if (stats.isSymbolicLink()) {
-      throw new SsgUnsafeOutDirError(
-        configured,
-        SSG_OUT_DIR_REFUSALS.symlink,
-        resolved,
-      );
+      refuse(SSG_OUT_DIR_REFUSALS.symlink);
     }
     if (!stats.isDirectory()) {
-      throw new SsgUnsafeOutDirError(
-        configured,
-        SSG_OUT_DIR_REFUSALS.notDirectory,
-        resolved,
-      );
+      refuse(SSG_OUT_DIR_REFUSALS.notDirectory);
     }
     if ((await lstatOrNull(path.join(resolved, '.git'))) !== null) {
-      throw new SsgUnsafeOutDirError(
-        configured,
-        SSG_OUT_DIR_REFUSALS.checkout,
-        resolved,
-      );
+      refuse(SSG_OUT_DIR_REFUSALS.checkout);
+    }
+    const scan = await scanForNestedCheckout(resolved);
+    if (scan.kind === 'uninspectable') {
+      refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${scan.path}`);
+    }
+    if (scan.kind === 'found') {
+      refuse(`${SSG_OUT_DIR_REFUSALS.checkoutAncestor}: ${scan.root}`);
     }
   }
   return resolved;
@@ -953,7 +1056,9 @@ function assertSafeSsgOutputPath(
     relativeToOutDir.startsWith(`..${path.sep}`) ||
     path.isAbsolute(relativeToOutDir)
   ) {
-    throw new Error(`SSG output path "${relativePath}" escapes outDir "${outDir}"`);
+    throw new Error(
+      `SSG output path "${relativePath}" escapes outDir "${outDir}"`,
+    );
   }
 }
 

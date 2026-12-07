@@ -80,13 +80,13 @@ When one route fails, FaceTheory continues rendering the remaining planned route
 
 ## Unsafe output directories
 
-A clean build removes the output directory recursively, so the destination has to be a bounded build root. Before deleting anything, `buildSsgSite()` refuses an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a symlink, or an existing non-directory path. The refusal rejects with `SsgUnsafeOutDirError`, and the repository CLI reports it and exits non-zero:
+A clean build removes the output directory recursively, so the destination has to be a bounded build root. Before deleting anything, `buildSsgSite()` refuses an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a directory that contains the home directory or the process working directory, a directory that contains a Git checkout (including a checkout nested below the destination), a symlink, or an existing non-directory path. The refusal rejects with `SsgUnsafeOutDirError`, and the repository CLI reports it and exits non-zero:
 
 ```text
 refusing to clean the SSG output directory "." (resolved to "/Users/me/app"): the process working directory cannot be an SSG output directory
 ```
 
-Point `outDir` (or `--out`) at a dedicated build directory such as `./dist-static`. The check applies to a clean build only; an incremental build never deletes, so it is unaffected.
+Point `outDir` (or `--out`) at a dedicated build directory such as `./dist-static`, which holds no home directory and no checkout of its own. The check applies to a clean build only; an incremental build never deletes, so it is unaffected.
 
 ## Incremental builds
 

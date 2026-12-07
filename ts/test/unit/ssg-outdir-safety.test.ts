@@ -221,6 +221,125 @@ test('ssg outDir safety: a Git checkout root is refused before deletion', async 
   });
 });
 
+test('ssg outDir safety: a directory that contains the home is refused before deletion', async () => {
+  await withSandbox(async (sandbox) => {
+    // The home directory sits below a candidate that is not an ancestor of the
+    // working directory, so only containment can catch it: deleting the
+    // candidate would delete the operator's home without ever naming it.
+    const hive = path.resolve(sandbox.root, 'hive');
+    const hiveHome = path.resolve(hive, 'home');
+    await mkdir(hiveHome, { recursive: true });
+    const marker = path.resolve(hiveHome, 'survivor.txt');
+    await writeFile(marker, 'home state\n');
+    await writeFile(path.resolve(hive, 'other.txt'), 'sibling state\n');
+    process.env.HOME = hiveHome;
+    process.chdir(sandbox.work);
+
+    await expectRefusal(
+      hive,
+      /the output directory contains the home directory/,
+    );
+
+    assert.equal(await readFile(marker, 'utf8'), 'home state\n');
+    assert.equal(
+      await readFile(path.resolve(hive, 'other.txt'), 'utf8'),
+      'sibling state\n',
+    );
+    await assertSentinelIntact(sandbox);
+  });
+});
+
+test('ssg outDir safety: a directory that contains a Git checkout is refused before deletion', async () => {
+  await withSandbox(async (sandbox) => {
+    const workspace = path.resolve(sandbox.root, 'workspace');
+    const nestedCheckout = path.resolve(workspace, 'nested-repo');
+    await mkdir(nestedCheckout, { recursive: true });
+    await writeFile(
+      path.resolve(nestedCheckout, '.git'),
+      'gitdir: elsewhere\n',
+    );
+    await writeFile(
+      path.resolve(nestedCheckout, 'survivor.txt'),
+      'nested checkout state\n',
+    );
+    await writeFile(path.resolve(workspace, 'other.txt'), 'workspace state\n');
+    process.chdir(sandbox.work);
+
+    await expectRefusal(
+      workspace,
+      /the output directory contains a Git checkout: .*nested-repo/,
+    );
+
+    assert.equal(
+      await readFile(path.resolve(nestedCheckout, 'survivor.txt'), 'utf8'),
+      'nested checkout state\n',
+    );
+    assert.equal(
+      await readFile(path.resolve(workspace, 'other.txt'), 'utf8'),
+      'workspace state\n',
+    );
+    assert.ok((await lstat(nestedCheckout)).isDirectory());
+    await assertSentinelIntact(sandbox);
+  });
+});
+
+test('ssg outDir safety: a directory that contains the enclosing checkout is refused', async () => {
+  await withSandbox(async (sandbox) => {
+    const repos = path.resolve(sandbox.root, 'repos');
+    const checkoutRoot = path.resolve(repos, 'app');
+    const checkoutWork = path.resolve(checkoutRoot, 'ts');
+    await mkdir(checkoutWork, { recursive: true });
+    await mkdir(path.resolve(checkoutRoot, '.git'), { recursive: true });
+    await writeFile(
+      path.resolve(checkoutRoot, 'survivor.txt'),
+      'checkout state\n',
+    );
+    process.chdir(checkoutWork);
+
+    await expectRefusal(
+      checkoutRoot,
+      /ancestor of the process working directory cannot be an SSG output directory|Git checkout root cannot be an SSG output directory/,
+    );
+    assert.equal(
+      await readFile(path.resolve(checkoutRoot, 'survivor.txt'), 'utf8'),
+      'checkout state\n',
+    );
+
+    // The parent of the enclosing checkout is only reachable when the working
+    // directory is outside it, where containment plus the nested scan refuse it.
+    process.chdir(sandbox.work);
+    await expectRefusal(repos, /the output directory contains a Git checkout/);
+    assert.equal(
+      await readFile(path.resolve(checkoutRoot, 'survivor.txt'), 'utf8'),
+      'checkout state\n',
+    );
+    await assertSentinelIntact(sandbox);
+  });
+});
+
+test('ssg outDir safety: a relative bounded output directory still cleans and builds', async () => {
+  await withSandbox(async (sandbox) => {
+    await mkdir(sandbox.work, { recursive: true });
+    process.chdir(sandbox.work);
+    const stale = path.resolve(sandbox.work, 'dist-static', 'stale.txt');
+    await mkdir(path.dirname(stale), { recursive: true });
+    await writeFile(stale, 'stale build output\n');
+
+    const result = await buildSsgSite({ faces, outDir: './dist-static' });
+
+    assert.equal(result.pages.length, 1);
+    await assert.rejects(() => lstat(stale), /ENOENT/);
+    assert.match(
+      await readFile(
+        path.resolve(sandbox.work, 'dist-static', 'index.html'),
+        'utf8',
+      ),
+      /sandbox home/,
+    );
+    await assertSentinelIntact(sandbox);
+  });
+});
+
 test('ssg outDir safety: a bounded output directory still cleans and builds', async () => {
   await withSandbox(async (sandbox) => {
     const outDir = path.resolve(sandbox.work, 'out');

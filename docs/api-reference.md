@@ -910,7 +910,7 @@ Supported flags:
 Security note:
 
 - `generateStaticParams()` values must stay inside the declared route tree. Dot-segments such as `.` and `..` are rejected so SSG output cannot escape `outDir`.
-- A clean build refuses an unsafe `outDir`/`--out` before deleting anything: an empty value, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a symlink, or an existing non-directory path rejects with `SsgUnsafeOutDirError`. See [Unsafe SSG output directories](./modes/ssg.md#unsafe-output-directories).
+- A clean build refuses an unsafe `outDir`/`--out` before deleting anything: an empty value, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a directory that contains the home directory or the process working directory, a directory that contains a Git checkout, a symlink, or an existing non-directory path rejects with `SsgUnsafeOutDirError`. See [Unsafe SSG output directories](./modes/ssg.md#unsafe-output-directories).
 
 ## Deployment-Facing Environment Conventions
 
