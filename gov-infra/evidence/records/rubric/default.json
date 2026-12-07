@@ -5,16 +5,16 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 77.705,
+      "durationSeconds": 93.258,
       "executed": true,
       "exitCode": 2,
-      "finishedAt": "2026-12-07T06:13:57Z",
+      "finishedAt": "2026-12-07T06:40:02Z",
       "id": "rubric",
-      "inputsDigest": "sha256:a97771016da4f5f58b33acd7c6c2b43717687247b160b996568e147a8346ccdf",
-      "logDigest": "sha256:ab4070d35e8cdd662da38a076efabb6385c4b6916daf6e547d6071c0d79944aa",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261207T061240Z-45006.log",
+      "inputsDigest": "sha256:90a43f34c93ec1fef1b4ff8b2c736590d51c67c6f0c74117de3b0426e15b9c02",
+      "logDigest": "sha256:78d504380daaa52be1caff7c56af5ce3c67368e310ec97fd4d008ae14aff0abc",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261207T063829Z-14749.log",
       "reused": false,
-      "startedAt": "2026-12-07T06:12:40Z"
+      "startedAt": "2026-12-07T06:38:29Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "command failed: rubric exit=2",
-  "recordedAt": "2026-12-07T06:13:57Z",
+  "recordedAt": "2026-12-07T06:40:02Z",
   "releaseOnly": {
     "digest": "sha256:90b0a46008cc1db63652e650684dc1bc93bc11687867304c05d24252d5ad6232",
     "fileCount": 16,
@@ -46,7 +46,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:1b79fed44828f28c53ad6ca90913c64804c6cd03843f0d0b68e252c8af227c3e",
+    "digest": "sha256:aeaeb6d3a10ff7099865abacea77d1d279df1c6b3bd3f8f8eb533ca166353012",
     "fileCount": 857,
     "paths": [
       "**"
@@ -54,7 +54,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:46332955da6b2dd4c904931c31a0d5c3ccfa24c09fa4e97cfb9ea29d7ea206e6",
+    "digest": "sha256:c373a043cf9f0d32fd7df7c27a95e23147b1acfe8b6c1450e03210d122b1dab1",
     "fileCount": 841
   },
   "verdict": "FAIL"
