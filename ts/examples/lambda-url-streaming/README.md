@@ -4,6 +4,16 @@
 
 This example wires FaceTheory directly to AWS Lambda Function URL streaming through `createLambdaUrlStreamingHandler`. It keeps the Lambda adapter surface small while preserving streamed SSR output and the catch-all route behavior used by Lambda URL deployments.
 
+The catch-all echoes the inbound request path, and the echo is inert by
+construction: request text goes through the framework `escapeHTML` primitive, a
+path carrying ASCII control characters is refused with `400`, and every document
+response carries `content-security-policy: default-src 'none'; base-uri 'none';
+form-action 'none'; frame-ancestors 'none'`. A Lambda-event caller that puts
+`/<svg/onload=alert(1)>` in `rawPath` therefore receives escaped text, never live
+markup. Whether the managed Function URL edge forwards raw `<>` to the handler is
+a separate, unproven question: it needs a deployed probe, and this example does
+not claim it.
+
 ## Run
 
 `make examples-local` runs this handler in the digest-pinned official Lambda
