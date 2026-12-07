@@ -51,9 +51,9 @@ test at test/unit/repro_ft_1_apptheory_lambda_url_markup.test.ts:112:1
 test at test/unit/repro_ft_1_apptheory_lambda_url_markup.test.ts:121:1
 ✖ repro_FT-1 (AppTheory): a control character in rawPath is refused with 400 (0.281125ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
+
   200 !== 400
-  
+
       at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_1_apptheory_lambda_url_markup.test.ts:124:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
