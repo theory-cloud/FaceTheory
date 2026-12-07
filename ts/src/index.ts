@@ -187,6 +187,7 @@ export {
   ssgFilePathForRoute,
   ssgHydrationDataFilePathForRoute,
   SsgBuildFailedError,
+  SsgUnsafeOutDirError,
 } from './ssg.js';
 export type {
   BuildSsgSiteOptions,

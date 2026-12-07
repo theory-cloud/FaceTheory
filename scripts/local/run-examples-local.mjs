@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import {
   RunError,
   acquireLock,
   assertDockerAvailable,
+  cacheRoot,
   assertLocalAwsEndpoints,
   cleanEnvironment,
   cleanupDockerPrefix,
@@ -26,6 +27,7 @@ import {
   rawHttpChunks,
   logDirectory,
   readLog,
+  removeOwnedTree,
   runCommand,
   startServer,
   stateFile,
@@ -605,7 +607,9 @@ async function main() {
   }
 
   if (failures.length === 0) {
-    rmSync(logDirectory(root), { recursive: true, force: true });
+    removeOwnedTree(logDirectory(root), cacheRoot(), {
+      label: 'harness log directory',
+    });
   }
   printReport({
     rows: selected,
