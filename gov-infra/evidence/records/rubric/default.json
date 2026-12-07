@@ -5,16 +5,16 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 78.166,
+      "durationSeconds": 77.705,
       "executed": true,
-      "exitCode": 0,
-      "finishedAt": "2026-11-30T05:53:48Z",
+      "exitCode": 2,
+      "finishedAt": "2026-12-07T06:13:57Z",
       "id": "rubric",
-      "inputsDigest": "sha256:bb8e0d115775e1a383e9246d17f9dd3049d21cbfda8fb5eb8dce248f82db7fac",
-      "logDigest": "sha256:72c7981c7973387dcfa3fa5ca1f5d1205a53c1d2cfb180d3e122ad000f3bfd35",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261130T055229Z-38291.log",
+      "inputsDigest": "sha256:a97771016da4f5f58b33acd7c6c2b43717687247b160b996568e147a8346ccdf",
+      "logDigest": "sha256:ab4070d35e8cdd662da38a076efabb6385c4b6916daf6e547d6071c0d79944aa",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261207T061240Z-45006.log",
       "reused": false,
-      "startedAt": "2026-11-30T05:52:29Z"
+      "startedAt": "2026-12-07T06:12:40Z"
     }
   ],
   "consumed": [],
@@ -35,27 +35,27 @@
     "tool": "scripts/evidence/validation_evidence.py"
   },
   "profile": "default",
-  "reason": "",
-  "recordedAt": "2026-11-30T05:53:48Z",
+  "reason": "command failed: rubric exit=2",
+  "recordedAt": "2026-12-07T06:13:57Z",
   "releaseOnly": {
-    "digest": "sha256:bcb3e962e1a00ec529c4e60fa2f5226e9d8b1ce8625ec8364c0fbaa154dc3e50",
+    "digest": "sha256:90b0a46008cc1db63652e650684dc1bc93bc11687867304c05d24252d5ad6232",
     "fileCount": 16,
-    "normalizedDigest": "sha256:7debe5d70bdc94b2cde643b1d25db27bc30d939e766378b33c5817abcb01d95e",
+    "normalizedDigest": "sha256:9ac829151a6890a9eb24d961c3ddceed7031b89855b529bcb848b2fc3f525f45",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:2fe0697772dbac55ac04ae292e9312a592064f1385a58ba1e1729e6df3dea08c",
-    "fileCount": 820,
+    "digest": "sha256:1b79fed44828f28c53ad6ca90913c64804c6cd03843f0d0b68e252c8af227c3e",
+    "fileCount": 857,
     "paths": [
       "**"
     ],
     "version": 1
   },
   "source": {
-    "digest": "sha256:b05fa7c2b33dbedb2abab6608cb9c53f87a46d3d2bc0e975beb5ecc33090d1ed",
-    "fileCount": 804
+    "digest": "sha256:46332955da6b2dd4c904931c31a0d5c3ccfa24c09fa4e97cfb9ea29d7ea206e6",
+    "fileCount": 841
   },
-  "verdict": "PASS"
+  "verdict": "FAIL"
 }
