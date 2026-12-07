@@ -64,14 +64,44 @@ normalize_leaf() {
   printf '%s\n' "${leaf}"
 }
 
+# The home directory this environment names, resolved physically: a home reached
+# through a symlink and the same home spelled by its physical path are one
+# directory, and a `HOME` that does not exist resolves to nothing rather than
+# silently becoming the working directory.
+home_from_environment() {
+  local home="${HOME:-}"
+  if [[ -z "${home//[[:space:]]/}" ]]; then
+    return 0
+  fi
+  (
+    cd -- "${home}" 2>/dev/null || exit 0
+    pwd -P
+  )
+}
+
+# The account's home directory from the account database, which is independent
+# of `$HOME`. Bash's own `~` expansion falls back to that entry, so this reports
+# the real home when `HOME` is redirected, and nothing when the entry cannot be
+# read.
+home_from_account_database() {
+  env -u HOME bash -c 'cd -- ~ 2>/dev/null && pwd -P' 2>/dev/null || true
+}
+
 # The `rm -rf "${OUTPUT_DIR}"` below is this script's only destructive step and
 # the directory is caller-supplied (the Makefile passes `dist`). Refuse, before
 # the first byte is removed, anything a clean build must not recursively delete:
 # an empty value, a symlink (in any spelling), the filesystem root, the home
-# directory, the current directory or this checkout, an ancestor of either, and
-# an existing non-directory.
+# directory, the current directory or this checkout, an ancestor of either, a
+# Git checkout of its own, and an existing non-directory.
+#
+# The home directory is not optional. This guard's whole reason to exist is the
+# caller-named destination a wrapper built from `$HOME`, so an environment that
+# does not name a home - `HOME` unset or empty - cannot be proven to exclude it:
+# `${HOME:-}` used to be skipped when empty, which turned the home refusal into a
+# no-op and let `rm -rf "$HOME"` through. It fails closed instead, and the
+# account database home is protected on top of the configured one.
 guard_output_dir() {
-  local raw="$1" leaf resolved candidate
+  local raw="$1" leaf resolved candidate environment_home account_home
   if [[ -z "${raw//[[:space:]]/}" ]]; then
     fail "the output directory is empty"
   fi
@@ -89,7 +119,12 @@ guard_output_dir() {
   if [[ "${resolved}" == "/" ]]; then
     fail "the filesystem root cannot be the output directory"
   fi
-  for candidate in "${HOME:-}" "$(pwd)" "${ROOT_DIR}"; do
+  environment_home="$(home_from_environment)"
+  if [[ -z "${environment_home}" ]]; then
+    fail "the home directory cannot be determined (HOME is unset or empty): ${raw}"
+  fi
+  account_home="$(home_from_account_database)"
+  for candidate in "${environment_home}" "${account_home}" "$(pwd)" "${ROOT_DIR}"; do
     if [[ -z "${candidate}" ]]; then
       continue
     fi
@@ -103,6 +138,12 @@ guard_output_dir() {
         ;;
     esac
   done
+  # Another checkout is not this build's output directory: `.git` is a directory
+  # in a normal checkout and a gitfile in a worktree or submodule, and `-e`/`-L`
+  # cover both without following anything the delete would not follow.
+  if [[ -e "${resolved}/.git" || -L "${resolved}/.git" ]]; then
+    fail "the output directory is a Git checkout: ${resolved}"
+  fi
   if [[ -e "${resolved}" && ! -d "${resolved}" ]]; then
     fail "the output path exists and is not a directory: ${resolved}"
   fi

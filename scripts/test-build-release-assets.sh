@@ -222,6 +222,61 @@ expect_output_dir_refusal "checkout directory" "${checkout_fixture}" \
   "${checkout_fixture}" "must not be the home, current, or checkout directory"
 expect_survivor "checkout directory" "${checkout_fixture}/README.md"
 
+# Another checkout is not this build's output directory even when it is nowhere
+# near the working directory, this checkout or the home: deleting it destroys a
+# repository the caller never named. Both `.git` shapes count - a directory in a
+# normal checkout, a gitfile in a worktree or submodule - and the survivor inside
+# has to outlive every attempt.
+sibling_checkout="${safety_root}/sibling-checkout"
+make_fixture "${sibling_checkout}"
+printf 'sibling state\n' >"${sibling_checkout}/survivor.txt"
+expect_output_dir_refusal "sibling checkout" "${safety_work}" \
+  "${sibling_checkout}" "the output directory is a Git checkout"
+expect_survivor "sibling checkout" "${sibling_checkout}/survivor.txt"
+expect_survivor "sibling checkout" "${sibling_checkout}/README.md"
+
+sibling_gitfile_checkout="${safety_root}/sibling-gitfile-checkout"
+mkdir -p "${sibling_gitfile_checkout}"
+printf 'gitdir: elsewhere\n' >"${sibling_gitfile_checkout}/.git"
+printf 'sibling state\n' >"${sibling_gitfile_checkout}/survivor.txt"
+expect_output_dir_refusal "sibling checkout with a gitfile" "${safety_work}" \
+  "${sibling_gitfile_checkout}" "the output directory is a Git checkout"
+expect_survivor "sibling checkout with a gitfile" \
+  "${sibling_gitfile_checkout}/survivor.txt"
+
+# The home directory cannot be an optional candidate. An unset or empty `HOME`
+# names no home at all, so the guard cannot prove the caller-named destination is
+# not one - and `${HOME:-}` used to be skipped, which deleted the destination
+# instead of refusing it. Both environments fail closed before the first byte is
+# removed, and the disposable target survives.
+expect_output_dir_refusal_without_home() {
+  local label="$1" workdir="$2" target="$3" home_mode="$4"
+  local log="${safety_root}/$(printf '%s' "${label}" | tr ' /.' '___').log"
+  local -a runner=(bash)
+  if [[ "${home_mode}" == "unset" ]]; then
+    runner=(env -u HOME bash)
+  else
+    runner=(env HOME= bash)
+  fi
+  if ( cd "${workdir}" && "${runner[@]}" "${script_src}" "1.2.3" "${target}" ) \
+    >"${log}" 2>&1; then
+    cat "${log}" >&2
+    fail "${label}: an unsafe output directory was accepted without a determinable home"
+  fi
+  if ! grep -Fq -- "the home directory cannot be determined (HOME is unset or empty)" "${log}"; then
+    cat "${log}" >&2
+    fail "${label}: the refusal did not report the undeterminable home directory"
+  fi
+}
+
+expect_output_dir_refusal_without_home "unset HOME" "${safety_work}" \
+  "${safety_home}" "unset"
+expect_survivor "unset HOME" "${safety_home}/survivor.txt"
+
+expect_output_dir_refusal_without_home "empty HOME" "${safety_work}" \
+  "${safety_home}" "empty"
+expect_survivor "empty HOME" "${safety_home}/survivor.txt"
+
 # A relative destination inside the build tree is the documented Makefile form
 # (`build-release-assets.sh <version> dist`) and must keep working.
 relative_fixture="${safety_root}/relative"
