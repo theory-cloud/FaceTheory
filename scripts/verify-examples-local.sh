@@ -24,6 +24,9 @@ echo "examples-local: runner ${runner_version}"
 echo "examples-local: harness self-test"
 node --test scripts/local/test-examples-local.mjs
 
+echo "examples-local: cleanup-safety self-test"
+node --test scripts/local/test-cleanup-safety.mjs
+
 # The infra packages install their own dependencies inside the harness target;
 # the producing host and the container both start from a directory that has
 # none, so this is not a host-only shortcut.

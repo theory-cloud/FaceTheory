@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -12,6 +12,7 @@ import {
   clearProcess,
   httpRequest,
   readLog,
+  removeOwnedTree,
   runCommand,
   startRecordedProcess,
   stopProcess,
@@ -190,7 +191,7 @@ export async function bundleHandler(root, row) {
     throw new RunError(`${row.id}: ts/node_modules/.bin/esbuild is missing; run npm ci in ts/ first`);
   }
   const outDir = path.join(cacheRoot(), 'ft2-bundles', dockerPrefixFor(row));
-  rmSync(outDir, { recursive: true, force: true });
+  removeOwnedTree(outDir, cacheRoot(), { label: 'handler bundle directory' });
   mkdirSync(outDir, { recursive: true });
   const dist = path.join(root, 'ts/dist');
   const outfile = path.join(outDir, 'index.js');

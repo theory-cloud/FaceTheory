@@ -1,6 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -17,9 +25,94 @@ export class RunError extends Error {
 export const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 export const HTTP_TIMEOUT_MS = 20 * 1000;
 
+function defaultCacheHome() {
+  return path.join(os.homedir(), '.cache');
+}
+
+/**
+ * The harness's private cache directory under `XDG_CACHE_HOME`.
+ *
+ * `teardown` deletes `logs-<checkout>` below this root recursively, so the root
+ * has to be an absolute, physical path before anything is derived from it. An
+ * unset, blank or relative `XDG_CACHE_HOME` would make every derived state file,
+ * log directory and bundle directory resolve against the process working
+ * directory, and a recursive cleanup would then delete unowned state there.
+ * Blank falls back to the documented `~/.cache` default; a relative value is
+ * refused instead of silently resolving somewhere unowned.
+ */
 export function cacheRoot() {
-  const base = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache');
-  return path.join(base, 'facetheory-examples-local');
+  const configured = process.env.XDG_CACHE_HOME;
+  let base;
+  if (configured === undefined || configured.trim() === '') {
+    base = defaultCacheHome();
+  } else if (!path.isAbsolute(configured)) {
+    throw new RunError(
+      `XDG_CACHE_HOME must be an absolute path (received ${JSON.stringify(configured)}); ` +
+        'unset it to use the ~/.cache default rather than a path relative to the working directory',
+    );
+  } else {
+    base = configured;
+  }
+  return path.join(path.resolve(base), 'facetheory-examples-local');
+}
+
+/**
+ * Refuse a removal target that is not a strict descendant of an owned root.
+ *
+ * Cleanup below deletes harness state recursively. The target must resolve
+ * inside `root`, must not be the root itself, must not be a symlink, and must
+ * not be the home directory, the filesystem root or the working directory. A
+ * refusal is thrown as a `RunError` with the resolved target so a caller cannot
+ * mistake a skipped cleanup for a completed one.
+ */
+export function assertRemovalTarget(target, root, { label = 'removal target' } = {}) {
+  if (typeof target !== 'string' || target.trim() === '') {
+    throw new RunError(`${label} is empty`);
+  }
+  if (!path.isAbsolute(target)) {
+    throw new RunError(`${label} is not absolute: ${target}`);
+  }
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(target);
+  if (resolvedTarget === resolvedRoot) {
+    throw new RunError(`${label} must not be the owned root itself: ${resolvedTarget}`);
+  }
+  const relative = path.relative(resolvedRoot, resolvedTarget);
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new RunError(
+      `${label} is not a strict descendant of ${resolvedRoot}: ${resolvedTarget}`,
+    );
+  }
+  const protectedPaths = [path.parse(resolvedTarget).root, os.homedir(), process.cwd()];
+  for (const protectedPath of protectedPaths) {
+    if (resolvedTarget === path.resolve(protectedPath)) {
+      throw new RunError(`${label} resolves to a protected path: ${resolvedTarget}`);
+    }
+  }
+  let stats = null;
+  try {
+    stats = lstatSync(resolvedTarget);
+  } catch {
+    stats = null;
+  }
+  if (stats?.isSymbolicLink()) {
+    throw new RunError(`${label} is a symlink: ${resolvedTarget}`);
+  }
+  return resolvedTarget;
+}
+
+/** Remove harness state recursively, but only below an owned root. */
+export function removeOwnedTree(target, root, options = {}) {
+  const resolved = assertRemovalTarget(target, root, options);
+  rmSync(resolved, { recursive: true, force: true });
+  return resolved;
+}
+
+/** Remove one harness-owned file, but only below an owned root. */
+export function removeOwnedFile(target, root, options = {}) {
+  const resolved = assertRemovalTarget(target, root, options);
+  rmSync(resolved, { force: true });
+  return resolved;
 }
 
 export function checkoutId(root) {
@@ -63,7 +156,9 @@ export function acquireLock(root) {
   writeJson(file, { pid: process.pid, startedAt: new Date().toISOString(), root });
   return () => {
     const current = readJson(file, null);
-    if (current?.pid === process.pid) rmSync(file, { force: true });
+    if (current?.pid === process.pid) {
+      removeOwnedFile(file, cacheRoot(), { label: 'harness lock file' });
+    }
   };
 }
 
@@ -100,7 +195,7 @@ export function clearProcess(root, pid) {
   const state = readJson(file, { checkout: path.resolve(root), processes: [] });
   state.processes = (state.processes ?? []).filter((item) => item.pid !== pid);
   if (state.processes.length === 0) {
-    rmSync(file, { force: true });
+    removeOwnedFile(file, cacheRoot(), { label: 'harness state file' });
   } else {
     writeJson(file, state);
   }
@@ -163,11 +258,15 @@ export async function stopRecordedProcesses(root) {
     killProcessGroup(entry.pid, 'SIGTERM');
     results.push({ pid: entry.pid, row: entry.row, stopped: true, reason: 'stopped' });
   }
-  rmSync(file, { force: true });
-  rmSync(logDirectory(root), { recursive: true, force: true });
+  removeOwnedFile(file, cacheRoot(), { label: 'harness state file' });
+  removeOwnedTree(logDirectory(root), cacheRoot(), {
+    label: 'harness log directory',
+  });
   const lock = readJson(lockFile(root), null);
   if (lock === null || !Number.isInteger(lock.pid) || !isProcessAlive(lock.pid)) {
-    rmSync(lockFile(root), { force: true });
+    removeOwnedFile(lockFile(root), cacheRoot(), {
+      label: 'harness lock file',
+    });
   }
   for (const prefix of prefixes) {
     try {

@@ -11,14 +11,13 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadRows } from './lib/manifest.mjs';
-import { cacheRoot, checkoutId } from './lib/runtime.mjs';
+import { cacheRoot, checkoutId, removeOwnedFile } from './lib/runtime.mjs';
 import {
   describeTtl,
   ensureStorageBackends,
@@ -181,7 +180,9 @@ async function down() {
   if (existsSync(cache)) {
     for (const name of readdirSync(cache)) {
       if (name.startsWith(`ft3-row-${checkoutId(ROOT)}-`) && name.endsWith('.env')) {
-        rmSync(path.join(cache, name), { force: true });
+        removeOwnedFile(path.join(cache, name), cache, {
+          label: 'harness row environment file',
+        });
       }
     }
   }
