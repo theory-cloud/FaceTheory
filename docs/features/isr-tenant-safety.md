@@ -16,6 +16,15 @@ A tenant-scoped custom `cacheKey` no longer exempts the route from this requirem
 
 This is intentional. The framework cannot tell whether the rendered HTML is tenant-invariant or tenant-varying, so the safe default is to fail and force the consumer to declare intent.
 
+The refusal is a **client error**: a request that carries a tenant-boundary header
+on a route with no trusted partition is answered with `400 Bad Request` (and an
+`IsrTenantBoundaryError` reaches `observability.onError`) before any cache,
+lease, or store interaction. It is not a `500`, because the header arrives in the
+request: otherwise any caller could turn a healthy deployment into a stream of
+server errors and error-budget burn. A trusted `tenantKey` that resolves to an
+empty tenant is a host configuration defect rather than a request problem and
+still fails closed with `500`.
+
 If a deployment uses additional tenant-like headers, register them with `tenantBoundaryHeaders`. The default headers remain active; the configured names extend the fail-closed list rather than replacing it.
 
 ```typescript

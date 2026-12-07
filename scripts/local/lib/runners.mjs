@@ -514,6 +514,15 @@ export const RUNNERS = {
   },
 
   'isr-blocking': async ({ request }) => {
+    // FT-5: a tenant-boundary header on a tenant-invariant ISR Face is refused
+    // as a client error before any cache interaction.
+    for (const header of ['x-tenant-id', 'x-facetheory-tenant']) {
+      const refusal = await request('/news/home', { headers: { [header]: 'tenant-unconfigured' } });
+      assertEqual(refusal.status, 400, `isr-blocking unconfigured ${header} status`);
+      assertIncludes(refusal.body, 'Bad Request', `isr-blocking unconfigured ${header} body`);
+      assertNotIncludes(refusal.body, 'Internal Server Error', `isr-blocking unconfigured ${header} must not be a server error`);
+    }
+
     const first = await request('/news/home');
     const firstBody = expectOk(first, 'isr-blocking first request');
     assertHeader(first.headers, 'x-facetheory-isr', 'miss');
@@ -525,11 +534,20 @@ export const RUNNERS = {
     assertHeader(second.headers, 'x-facetheory-isr', 'hit');
     assertEqual(second.body, first.body, 'isr-blocking hit bytes');
     expectNotFound(await request('/'), 'isr-blocking missing route');
-    return { detail: 'in-memory ISR: first request miss and generation, second hit with identical bytes; route 404 refusal' };
+    return {
+      detail: 'in-memory ISR: tenant-boundary headers refused with 400 before any cache interaction, first request miss and generation, second hit with identical bytes; route 404 refusal',
+    };
   },
 
   'isr-real-storage': async ({ row, root, request, storage }) => {
     if (!storage) throw new RunError(`${row.id}: no local storage context`);
+    // FT-5: the same refusal holds against the real stores, and it must not
+    // create a cache object or a metadata item.
+    for (const header of ['x-tenant-id', 'x-facetheory-tenant']) {
+      const refusal = await request('/news/home', { headers: { [header]: 'tenant-unconfigured' } });
+      assertEqual(refusal.status, 400, `${row.id} unconfigured ${header} status`);
+      assertIncludes(refusal.body, 'Bad Request', `${row.id} unconfigured ${header} body`);
+    }
     const first = await request('/news/home');
     const firstBody = expectOk(first, `${row.id} first request`);
     assertHeader(first.headers, 'x-facetheory-isr', 'miss');

@@ -1,0 +1,115 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_5_isr_tenant_boundary.test.ts
+# state: base 8f85e77 ISR tenant boundary + isr-blocking README (pre-fix)
+✖ repro_FT-5: an unconfigured x-tenant-id is refused with 400, not 500 (1.374584ms)
+✖ repro_FT-5: an unconfigured x-facetheory-tenant is refused with 400 (0.171958ms)
+✖ repro_FT-5: the refusal does not poison or populate the cache (0.146416ms)
+✖ repro_FT-5: the trusted-header stripping contract stays documented (5.022917ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 152.231458
+
+✖ failing tests:
+
+test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:31:1
+✖ repro_FT-5: an unconfigured x-tenant-id is refused with 400, not 500 (1.374584ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 400
+  
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:36:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 400,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:42:1
+✖ repro_FT-5: an unconfigured x-facetheory-tenant is refused with 400 (0.171958ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 400
+  
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:50:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 400,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:54:1
+✖ repro_FT-5: the refusal does not poison or populate the cache (0.146416ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 400
+  
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:58:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 400,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/repro_ft_5_isr_tenant_boundary.test.ts:66:1
+✖ repro_FT-5: the trusted-header stripping contract stays documented (5.022917ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /x-tenant-id/. Input:
+  
+  '# Blocking ISR Example\n' +
+    '\n' +
+    '## Demonstrates\n' +
+    '\n' +
+    'This example shows FaceTheory blocking ISR with explicit `revalidateSeconds`, local in-memory HTML and metadata stores, deterministic cache keys, and tenant-invariant rendering. It is smoke-tested so the first request regenerates and the next request hits the cached HTML.\n' +
+    '\n' +
+    'The same handler selects real storage when the stack environment is present:\n' +
+    '`FACETHEORY_ISR_BUCKET` plus `FACETHEORY_ISR_PREFIX` back an `S3HtmlStore`, and\n' +
+    '`FACETHEORY_CACHE_TABLE_NAME` (or `APPTHEORY_CACHE_TABLE_NAME`) backs the\n' +
+    'TableTheory ISR metadata and lease store. The endpoints come from the standard\n' +
+    'AWS SDK variables. With none of those variables set, the in-memory stores above\n' +
+    'remain the default, so the unit tests are unchanged. The local harness row\n' +
+    '`isr-blocking#real-storage` runs this mode against DynamoDB Local and s3proxy and\n' +
+    'asserts the stored S3 object and DynamoDB item; `docs/examples/local-harness.md`\n' +
+    'shows the by-hand commands.\n' +
+    '\n' +
+    '## Run\n' +
+    '\n' +
+    'From `ts/`, run the smoke-covered handler with the unit suite:\n' +
+    '\n' +
+    '```bash\n' +
+    'node --import tsx --test --test-concurrency=1 test/unit/examples-integrity.test.ts\n' +
+    '```\n' +
+    '\n' +
+    'The handler accepts Lambda Function URL shaped events and defaults to `/news/home` when no path is supplied. A deployed stack sets the bucket and cache-table variables, and the handler then uses the real stores without a code change.\n' +
+    '\n' +
+    '## Backs\n' +
+    '\n' +
+    '- `docs/modes/isr.md` — blocking ISR local-development shape.\n' +
+    '- `docs/getting-started.md` — ISR cache-key and tenant-partition defaults.\n' +
+    '- Public package surface: core ISR stores and `handleLambdaUrlEvent` from `@theory-cloud/facetheory`.\n'
+  
+      at TestContext.<anonymous> (/Users/theorycloud/AgentSpace/factory/products/frameworks/FaceTheory/ts/test/unit/repro_ft_5_isr_tenant_boundary.test.ts:72:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '# Blocking ISR Example\n\n## Demonstrates\n\nThis example shows FaceTheory blocking ISR with explicit `revalidateSeconds`, local in-memory HTML and metadata stores, deterministic cache keys, and tenant-invariant rendering. It is smoke-tested so the first request regenerates and the next request hits the cached HTML.\n\nThe same handler selects real storage when the stack environment is present:\n`FACETHEORY_ISR_BUCKET` plus `FACETHEORY_ISR_PREFIX` back an `S3HtmlStore`, and\n`FACETHEORY_CACHE_TABLE_NAME` (or `APPTHEORY_CACHE_TABLE_NAME`) backs the\nTableTheory ISR metadata and lease store. The endpoints come from the standard\nAWS SDK variables. With none of those variables set, the in-memory stores above\nremain the default, so the unit tests are unchanged. The local harness row\n`isr-blocking#real-storage` runs this mode against DynamoDB Local and s3proxy and\nasserts the stored S3 object and DynamoDB item; `docs/examples/local-harness.md`\nshows the by-hand commands.\n\n## Run\n\nFrom `ts/`, run the smoke-covered handler with the unit suite:\n\n```bash\nnode --import tsx --test --test-concurrency=1 test/unit/examples-integrity.test.ts\n```\n\nThe handler accepts Lambda Function URL shaped events and defaults to `/news/home` when no path is supplied. A deployed stack sets the bucket and cache-table variables, and the handler then uses the real stores without a code change.\n\n## Backs\n\n- `docs/modes/isr.md` — blocking ISR local-development shape.\n- `docs/getting-started.md` — ISR cache-key and tenant-partition defaults.\n- Public package surface: core ISR stores and `handleLambdaUrlEvent` from `@theory-cloud/facetheory`.\n',
+    expected: /x-tenant-id/,
+    operator: 'match',
+    diff: 'simple'
+  }
+EXIT=1

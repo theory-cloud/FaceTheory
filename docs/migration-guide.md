@@ -136,8 +136,8 @@ curl -I -H 'x-tenant-id: tenant-b' https://<cloudfront-domain>/tenant-isr-demo
 Expected:
 
 - tenant-invariant ISR returns `x-facetheory-isr: miss` and then `hit` or `wait-hit` on repeat requests
-- unpartitioned ISR with tenant boundary headers returns a deterministic server error and does not write ISR metadata
-  or HTML cache entries
+- unpartitioned ISR with tenant boundary headers returns a deterministic `400` client error, raises
+  `IsrTenantBoundaryError` on the observability hook, and does not write ISR metadata or HTML cache entries
 - explicitly partitioned ISR keeps tenants separated and still reports normal `x-facetheory-isr` transitions
 
 Rollback:

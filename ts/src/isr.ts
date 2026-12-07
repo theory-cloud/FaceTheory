@@ -1592,7 +1592,7 @@ function resolveTenantPartition(
   if (runtimeOptions.hasExplicitCacheKey) {
     if (!runtimeOptions.hasExplicitTenantKey) {
       if (hasTenantBoundarySignal) {
-        throw new Error(
+        throw new IsrTenantBoundaryError(
           'ISR custom cacheKey requires an explicit tenantKey when a tenant boundary signal is present',
         );
       }
@@ -1601,6 +1601,9 @@ function resolveTenantPartition(
 
     const tenant = String(runtimeOptions.tenantKey(ctx) ?? '').trim();
     if (tenant.length === 0) {
+      // A trusted tenantKey that resolves to nothing is a host configuration
+      // defect, not a request the caller can fix: it fails on every request and
+      // stays a 500 so operators see it instead of a stream of client errors.
       throw new Error(
         'ISR custom cacheKey requires a non-empty trusted tenantKey for tenant partitioning',
       );
@@ -1609,12 +1612,34 @@ function resolveTenantPartition(
   }
 
   if (!runtimeOptions.hasExplicitTenantKey && hasTenantBoundarySignal) {
-    throw new Error(
+    throw new IsrTenantBoundaryError(
       'ISR tenant boundary header requires explicit tenantKey or cacheKey configuration',
     );
   }
 
   return { mode: 'plain' };
+}
+
+/**
+ * Raised when a request reaches a tenant-scoped ISR route without the trusted
+ * configuration that would partition it.
+ *
+ * This is a client error, not a server failure: the offending input arrives in
+ * the request (a tenant-boundary header such as `x-tenant-id`), so the request is
+ * what has to be refused. The app maps it to `status` instead of a 500, which
+ * keeps a healthy deployment from being turned into a stream of server errors by
+ * any caller that sets that header. Stripping those headers at the edge is still
+ * the documented deployment responsibility; this error only describes what the
+ * runtime does when one arrives anyway.
+ */
+export class IsrTenantBoundaryError extends Error {
+  readonly status = 400;
+  readonly code = 'isr_tenant_boundary_configuration';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'IsrTenantBoundaryError';
+  }
 }
 
 const CUSTOM_CACHE_KEY_TENANT_PARTITION_PREFIX = 'isr-tenant:v1:';
