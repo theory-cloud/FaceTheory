@@ -40,19 +40,25 @@ const STRICT_CSP_ROW_PROFILES = {
   'vite-strict-csp-vue': { label: 'Vue', marker: 'strict-csp-vue' },
 };
 
+// FT-1: the streaming examples serve inert documents. The policy is repeated
+// here on purpose - each row asserts the exact policy the example emits, so a
+// drift between the two fails the row instead of passing silently.
+const EXAMPLE_DOCUMENT_CSP =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 const HANDLER_PROFILES = {
   facetheory: {
     rootBody:
       '<!doctype html><html lang="en"><head><title>FaceTheory</title></head><body><h1>hello (streaming)</h1><!-- streamed:tail --></body></html>',
     catchAllBody:
-      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  "path": "/anything",\n  "proxy": "anything"\n}</pre></body></html>',
+      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  &quot;path&quot;: &quot;/anything&quot;,\n  &quot;proxy&quot;: &quot;anything&quot;\n}</pre></body></html>',
     refusal: 'none',
   },
   apptheory: {
     rootBody:
       '<!doctype html><html lang="en"><head><title>FaceTheory (AppTheory)</title></head><body><h1>hello (streaming)</h1><!-- streamed:tail --></body></html>',
     catchAllBody:
-      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  "path": "/anything",\n  "proxy": "anything"\n}</pre></body></html>',
+      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  &quot;path&quot;: &quot;/anything&quot;,\n  &quot;proxy&quot;: &quot;anything&quot;\n}</pre></body></html>',
     refusal: '405',
   },
 };
@@ -730,6 +736,45 @@ export const RUNNERS = {
       assertEqual(catchResult.statusCode, 200, `${row.id} GET /anything status`);
       assertEqual(lambdaHeader(catchResult, 'content-type'), 'text/html; charset=utf-8', `${row.id} GET /anything content-type`);
       assertEqual(catchResult.body, profile.catchAllBody, `${row.id} GET /anything body`);
+      assertEqual(
+        lambdaHeader(rootResult, 'content-security-policy'),
+        EXAMPLE_DOCUMENT_CSP,
+        `${row.id} GET / CSP`,
+      );
+      assertEqual(
+        lambdaHeader(catchResult, 'content-security-policy'),
+        EXAMPLE_DOCUMENT_CSP,
+        `${row.id} GET /anything CSP`,
+      );
+
+      // FT-1: markup supplied in a Lambda event `rawPath` arrives inert, and a
+      // control character in the path is a deliberate client error.
+      const markupEvent = functionUrlEvent({
+        rowId: row.id,
+        path: '/<svg/onload=alert(1)>ADVPROBE',
+      });
+      const markupResult = (await invoke(markupEvent)).result;
+      assertProxyResult(markupResult, `${row.id} GET markup path`);
+      assertEqual(markupResult.statusCode, 200, `${row.id} GET markup path status`);
+      assertNotIncludes(markupResult.body, '<svg', `${row.id} GET markup reflected element`);
+      assertIncludes(
+        markupResult.body,
+        '&lt;svg/onload=alert(1)&gt;ADVPROBE',
+        `${row.id} GET markup escaped text`,
+      );
+      assertEqual(
+        lambdaHeader(markupResult, 'content-security-policy'),
+        EXAMPLE_DOCUMENT_CSP,
+        `${row.id} GET markup path CSP`,
+      );
+
+      const controlEvent = functionUrlEvent({
+        rowId: row.id,
+        path: '/reports/\u0000home',
+      });
+      const controlResult = (await invoke(controlEvent)).result;
+      assertProxyResult(controlResult, `${row.id} GET control path`);
+      assertEqual(controlResult.statusCode, 400, `${row.id} GET control path status`);
 
       const postEvent = functionUrlEvent({ rowId: row.id, method: 'POST', body: 'hello' });
       const postResult = (await invoke(postEvent)).result;
@@ -745,11 +790,11 @@ export const RUNNERS = {
 
       if (profile.refusal === '405') {
         return {
-          detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail}, catch-all proxy and the 405 method refusal`,
+          detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail}, catch-all proxy with inert escaped markup and the FT-1 policy, control-character path 400 and the 405 method refusal`,
         };
       }
       return {
-        detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail} and catch-all proxy; this example has no refusal path (POST is method-agnostic)`,
+        detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail} and catch-all proxy with inert escaped markup and the FT-1 policy, control-character path 400; this example has no refusal path (POST is method-agnostic)`,
       };
     } finally {
       await session.close();

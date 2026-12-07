@@ -1,0 +1,14 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_1_apptheory_lambda_url_markup.test.ts
+# state: fixed
+✔ repro_FT-1 (AppTheory): Lambda-event markup in rawPath is inert and a CSP is emitted (3.152958ms)
+✔ repro_FT-1 (AppTheory): a benign path still renders and keeps the CSP header (1.3625ms)
+✔ repro_FT-1 (AppTheory): a control character in rawPath is refused with 400 (0.173583ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 234.188084
+EXIT=0
