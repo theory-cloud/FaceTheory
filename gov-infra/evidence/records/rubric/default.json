@@ -5,23 +5,23 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 70.383,
+      "durationSeconds": 123.706,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T03:02:10Z",
+      "finishedAt": "2026-12-08T09:39:34Z",
       "id": "rubric",
-      "inputsDigest": "sha256:c5c63da66cf6a347575b1bffeab70bd62e4aca6d938adc325c3fdf77c1dd5f57",
-      "logDigest": "sha256:68e3d71df383f47de957dc3996e0350b836d98ac67143be92ff2887361a2d664",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261208T030100Z-42051.log",
+      "inputsDigest": "sha256:6482e5237d3e6233bc423c83824cd65655246c63795e8dc76ec884e108a257f0",
+      "logDigest": "sha256:727cd9563a071a4fc893002b90545ea42e1964ec181819f356417cafea5b0dcd",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261208T093730Z-96752.log",
       "reused": false,
-      "startedAt": "2026-12-08T03:01:00Z"
+      "startedAt": "2026-12-08T09:37:30Z"
     }
   ],
   "consumed": [],
   "description": "The one local rubric entry point: consistency, completeness, security, compliance, maintainability and docs items plus the infra synth snapshots. Its input scope is every tracked file, so any tooling, workflow, docs or guard edit stales it and requires a fresh record",
   "environment": {
     "go": "go1.27.4",
-    "node": "v24.21.0",
+    "node": "v24.13.1",
     "platform": {
       "arch": "arm64",
       "os": "darwin"
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-08T03:02:10Z",
+  "recordedAt": "2026-12-08T09:39:34Z",
   "releaseOnly": {
     "digest": "sha256:e6207b310cb4a25c7e9d1eb08e9ba4eb5db7fbd3c780c4766ad08b8c9f3e0e6e",
     "fileCount": 16,
@@ -46,16 +46,16 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:eb220a43ce95837f7cad398350caa165a56670396a254773c2419971c0c09398",
-    "fileCount": 864,
+    "digest": "sha256:d0c6c932f979bcaa1fb3723b0f5314582178409c83fb2e1e15255eba25d0b73a",
+    "fileCount": 878,
     "paths": [
       "**"
     ],
     "version": 1
   },
   "source": {
-    "digest": "sha256:9b87fc69ea6c3a1b59b1e7294c956510125262711d195c4bb1d620a41c6d9e92",
-    "fileCount": 848
+    "digest": "sha256:af8ef069b8b0fc4663f41fe88abe8b1f0ff4c0434ce1846607988a7d966da7ae",
+    "fileCount": 862
   },
   "verdict": "PASS"
 }
