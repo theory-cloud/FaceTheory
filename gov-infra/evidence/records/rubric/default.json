@@ -5,16 +5,16 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 69.138,
+      "durationSeconds": 70.383,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-07T21:52:03Z",
+      "finishedAt": "2026-12-08T03:02:10Z",
       "id": "rubric",
-      "inputsDigest": "sha256:7a335a2360735a49713eddd868c8d10cfac41b72425b6d24f5c61e01c22de10b",
+      "inputsDigest": "sha256:c5c63da66cf6a347575b1bffeab70bd62e4aca6d938adc325c3fdf77c1dd5f57",
       "logDigest": "sha256:68e3d71df383f47de957dc3996e0350b836d98ac67143be92ff2887361a2d664",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261207T215054Z-32798.log",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261208T030100Z-42051.log",
       "reused": false,
-      "startedAt": "2026-12-07T21:50:54Z"
+      "startedAt": "2026-12-08T03:01:00Z"
     }
   ],
   "consumed": [],
@@ -36,17 +36,17 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-07T21:52:03Z",
+  "recordedAt": "2026-12-08T03:02:10Z",
   "releaseOnly": {
-    "digest": "sha256:05c4236c480ecf29fea8f2932127b8905cec81032a3fc84d153769397db8cdfb",
+    "digest": "sha256:e6207b310cb4a25c7e9d1eb08e9ba4eb5db7fbd3c780c4766ad08b8c9f3e0e6e",
     "fileCount": 16,
-    "normalizedDigest": "sha256:4dfcc2d333f4a34b18b34c21215f46f22dfba7fd89b657678253eea100164caf",
+    "normalizedDigest": "sha256:bc3412bc8aaaefa0ed9418d5aeafc0d069865ef87e60918c053ba6e5b2e1b7a6",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:9b59db61456f25bd02d148e80d425ac0a0992f9cbf2b3434f4a9112af75fa33b",
+    "digest": "sha256:eb220a43ce95837f7cad398350caa165a56670396a254773c2419971c0c09398",
     "fileCount": 864,
     "paths": [
       "**"
@@ -54,7 +54,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:5da4cfbd10ff92ebb991ad54e3aa9f997c72597de34bab34753dc08b4d83498f",
+    "digest": "sha256:9b87fc69ea6c3a1b59b1e7294c956510125262711d195c4bb1d620a41c6d9e92",
     "fileCount": 848
   },
   "verdict": "PASS"
