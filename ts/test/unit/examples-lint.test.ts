@@ -42,11 +42,11 @@ async function runLint(
   }
 }
 
-test('examples-lint: the live example tree satisfies all four invariants', async () => {
+test('examples-lint: the live example tree satisfies every invariant', async () => {
   const result = await runLint([]);
 
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /examples-lint: PASS \(4 invariants/);
+  assert.match(result.stdout, /examples-lint: PASS \(5 invariants/);
 });
 
 const CASES = [
@@ -64,6 +64,10 @@ const CASES = [
   },
   {
     rule: 'no-hardcoded-authorized-guard',
+    fixture: 'violation.ts',
+  },
+  {
+    rule: 'no-wildcard-bind',
     fixture: 'violation.ts',
   },
 ];
@@ -214,6 +218,7 @@ test('examples-lint: --json reports the rule ids and findings', async () => {
     'no-public-test-seam',
     'no-middleware-skipping-route',
     'no-hardcoded-authorized-guard',
+    'no-wildcard-bind',
   ]);
   assert.equal(parsed.findings.length, 1);
   assert.equal(parsed.findings[0]?.ruleId, 'no-public-test-seam');

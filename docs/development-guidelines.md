@@ -25,7 +25,7 @@ This document is contract-only.
 
 The runnable examples are the reference curriculum: patterns that ship there get
 copied. FaceTheory enforces the same four example invariants as AppTheory and
-TableTheory:
+TableTheory, plus one of its own:
 
 | Invariant | Rule id | What it refuses |
 | --- | --- | --- |
@@ -33,6 +33,15 @@ TableTheory:
 | No public test seam | `no-public-test-seam` | a public `/_test`, `/_debug`, or `/_state` route without an environment gate |
 | No middleware-skipping route | `no-middleware-skipping-route` | a server that builds a FaceTheory app and then answers requests itself |
 | No hardcoded authorized guard | `no-hardcoded-authorized-guard` | `state: 'authorized'` / `ok: true` that no credential acceptance produced |
+| No wildcard bind (FaceTheory-local) | `no-wildcard-bind` | an example server that calls `listen(port)` — or binds `'0.0.0.0'`, `'::'`, or an environment-derived host — while advertising `localhost` |
+
+`no-wildcard-bind` is not shared with the sibling frameworks: it exists because
+this repository ships runnable example servers, and an example that binds the
+wildcard address while telling the reader to open `http://localhost:<port>` is
+reachable from every interface on the host. A loopback literal (`'127.0.0.1'`,
+`'::1'`, `'[::1]'`, `'localhost'`) is the accepted form, either as the second
+argument of `listen(port, host, cb)` or as `host:` inside a `listen({ … })`
+options object.
 
 Run it with `make examples-lint` (or `node scripts/examples-lint/lint.mjs`); the
 unit suite runs the same rules plus their positive and negative fixtures. An

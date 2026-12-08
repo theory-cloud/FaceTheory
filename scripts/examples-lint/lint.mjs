@@ -118,6 +118,34 @@ export const RULES = [
       return findings;
     },
   },
+  {
+    id: 'no-wildcard-bind',
+    summary:
+      'a runnable example server must bind a loopback interface explicitly',
+    /**
+     * `server.listen(port)` binds the wildcard address while the example tells
+     * the reader to open `http://localhost:<port>`: the journey works, and the
+     * server is reachable from every interface on the host in the meantime. An
+     * example is copy-pasted into deployments, so this rule requires the bind
+     * host to be a loopback literal — `'127.0.0.1'`, `'::1'` (or `'[::1]'`), or
+     * `'localhost'` — either as `listen(port, host, cb)` or as a `host:` entry
+     * in the `listen({ … })` options object. A wildcard (`'0.0.0.0'`, `'::'`,
+     * `''`), an environment-derived host, or a bare identifier is refused: an
+     * example that really needs a non-loopback bind annotates the line.
+     *
+     * This invariant is FaceTheory-local. It is not one of the four invariants
+     * the framework shares with AppTheory and TableTheory; it exists because
+     * this repository ships runnable example servers as part of its contract.
+     */
+    check(file) {
+      const findings = [];
+      for (const call of findListenCalls(file)) {
+        if (classifyListenHost(call.args) === null) continue;
+        findings.push(finding(file, call.line, 'no-wildcard-bind'));
+      }
+      return findings;
+    },
+  },
 ];
 
 export const RULE_IDS = RULES.map((rule) => rule.id);
@@ -187,6 +215,121 @@ const FACE_APP_IMPORT_MARKERS = [
 
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'dist-static']);
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.svelte'];
+
+/**
+ * A loopback bind host written as a literal. `localhost` is accepted because it
+ * resolves to loopback through the hosts file on every platform FaceTheory
+ * supports; anything else has to be annotated.
+ */
+const LOOPBACK_HOST_LITERAL =
+  /^(['"`])(?:127\.0\.0\.1|::1|\[::1\]|localhost)\1$/;
+
+const MAX_LISTEN_CALL_LINES = 12;
+
+/**
+ * Every `.listen(` call in a file, with the file line it starts on and its
+ * top-level arguments. Multi-line option objects are folded back into one call
+ * body so an options-shaped call is classified as a whole.
+ */
+export function findListenCalls(file) {
+  const calls = [];
+  for (let index = 0; index < file.lines.length; index += 1) {
+    const first = file.lines[index];
+    if (first.trimStart().startsWith('//')) continue;
+    const match = /\.listen\s*\(/.exec(first);
+    if (!match) continue;
+
+    const openIndex = match.index + match[0].length - 1;
+    const segments = [first.slice(openIndex + 1)];
+    let depth = 1;
+    let cursor = 0;
+    let endLine = index;
+    while (depth > 0) {
+      const segment = segments[cursor];
+      let consumed = 0;
+      for (let position = 0; position < segment.length; position += 1) {
+        const character = segment[position];
+        if (character === '(' || character === '[' || character === '{') depth += 1;
+        else if (character === ')' || character === ']' || character === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            consumed = position;
+            break;
+          }
+        }
+      }
+      if (depth === 0) {
+        segments[cursor] = segment.slice(0, consumed);
+        break;
+      }
+      endLine = Math.min(index + cursor + 1, file.lines.length - 1);
+      if (cursor + 1 >= MAX_LISTEN_CALL_LINES) break;
+      cursor += 1;
+      segments.push(file.lines[index + cursor] ?? '');
+      endLine = index + cursor;
+    }
+
+    calls.push({
+      line: index + 1,
+      args: splitTopLevelArgs(segments.join('\n')),
+    });
+    index = endLine >= index ? endLine : index;
+  }
+  return calls;
+}
+
+/** Splits a call body into its top-level comma-separated arguments. */
+function splitTopLevelArgs(body) {
+  const args = [];
+  let depth = 0;
+  let quote = null;
+  let current = '';
+  for (const character of body) {
+    if (quote !== null) {
+      current += character;
+      if (character === quote) quote = null;
+      continue;
+    }
+    if (character === '"' || character === "'" || character === '`') {
+      quote = character;
+      current += character;
+      continue;
+    }
+    if (character === '{' || character === '[' || character === '(') depth += 1;
+    if (character === '}' || character === ']' || character === ')') depth -= 1;
+    if (character === ',' && depth === 0) {
+      args.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  if (current.trim() !== '') args.push(current.trim());
+  return args.filter((argument) => argument !== '');
+}
+
+const CALLBACK_SHAPES = [/^function\b/, /^async\b/, /=>/];
+
+/**
+ * Returns `null` when the call binds a loopback literal, otherwise a short
+ * reason the finding stands. A callback in the host position counts as an
+ * omitted host: `listen(port, () => …)` binds the wildcard address.
+ */
+export function classifyListenHost(args) {
+  if (args.length === 0) return 'no-arguments';
+
+  if (args[0].startsWith('{')) {
+    const host = /(?:^|[{,\s])host\s*:\s*([^,}\n]+)/.exec(args[0]);
+    if (!host) return 'missing-host';
+    const value = host[1].trim();
+    return LOOPBACK_HOST_LITERAL.test(value) ? null : 'non-loopback-host';
+  }
+
+  if (args.length < 2) return 'missing-host';
+  const host = args[1].trim();
+  if (CALLBACK_SHAPES.some((shape) => shape.test(host))) return 'missing-host';
+  return LOOPBACK_HOST_LITERAL.test(host) ? null : 'non-loopback-host';
+}
 
 function finding(file, lineNumber, ruleId) {
   return {

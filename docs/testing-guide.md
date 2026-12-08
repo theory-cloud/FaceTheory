@@ -38,9 +38,9 @@ Expected result:
 
 - Type checking completes with no errors.
 - The unit suite passes.
-- `examples-lint` reports `PASS (4 invariants)`: no unauthenticated mutation, no
-  ungated public test seam, no middleware-skipping route, and no hardcoded
-  authorized guard in the examples.
+- `examples-lint` reports `PASS (5 invariants)`: no unauthenticated mutation, no
+  ungated public test seam, no middleware-skipping route, no hardcoded
+  authorized guard, and no wildcard-bound example server.
 
 ## Test Your Faces With `@theory-cloud/facetheory/testing`
 

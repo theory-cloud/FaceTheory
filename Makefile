@@ -24,7 +24,8 @@ ts-coverage:
 ts-examples-readmes:
 	cd ts && npm run verify:examples:readmes
 
-# The four shared example invariants every Theory Cloud framework enforces.
+# The four shared example invariants every Theory Cloud framework enforces, plus
+# FaceTheory's own loopback-bind invariant for runnable example servers.
 examples-lint:
 	node scripts/examples-lint/lint.mjs
 
