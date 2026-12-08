@@ -68,8 +68,8 @@ is two named tests:
 | `portal reference: SSR + hydration renders real portal components` | skipped — no `/work/reference/paytheory-portal/src` on the host either | skipped, same reason |
 | `ssg outDir safety: an uninspectable output path is refused instead of reading as absent` | **runs** (`chmod 0` denies the owning user) | **skipped** — `# a mode-0 directory does not deny access to root` |
 
-At the head the committed records were produced from, that is 1070 tests: a host run
-reports 1069 pass / 1 skip, and the container records show 1068 pass / 2 skip, 0
+At the head the committed records were produced from, that is 1082 tests: a host run
+reports 1081 pass / 1 skip, and the container records show 1080 pass / 2 skip, 0
 failures on both. The second skip is a property of running as UID 0, which
 `linux-root` and the `floor-*` images do by design, and the test reports it itself
 rather than being filtered out. Quote a count with its profile — a skip count with
@@ -83,7 +83,8 @@ container, at the `#670` R2 head; 994 tests, 993 pass on the host, 992 pass in t
 container, at the `#671` R2B head; 1010 tests, 1009 pass on the host, 1008 pass in
 the container, at the `#672` R0 head; 1021 tests, 1020 pass on the host, 1019 pass in
 the container, at the `#672` R1 head; 1046 tests, 1045 pass on the host, 1044 pass in
-the container, at the `#673` R3 head. Each was true of the head that produced it and
+the container, at the `#673` R3 head; 1070 tests, 1069 pass on the host, 1068 pass in
+the container, at the `#674` R4 head. Each was true of the head that produced it and
 none is a statement about any later tree, which is why this page does not track the
 total for you.
 

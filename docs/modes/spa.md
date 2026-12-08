@@ -76,7 +76,11 @@ blocks them:
 - `iframe srcdoc` documents
 - inline `style` attributes or `<style>` elements
 - inline `<script>` elements — an element with no `src` whose `type` is a
-  JavaScript media type, `module`, or absent. A data block (`application/ld+json`,
+  JavaScript media type, `module`, or absent. The type is read the way a browser
+  reads it: the parsed value, its MIME essence before the first `;`, and ASCII
+  whitespace stripped. U+00A0 is not whitespace to a MIME parser, so
+  `type="text/javascript\u00A0"` is a data block no engine runs and is not refused,
+  while `type="text/javascript"` and `type="text/javascript "` are. A data block (`application/ld+json`,
   `application/json`, `importmap`, `text/template`, or any non-executable type) and
   an external `src` script are not inline active content and stay allowed, and an
   inline script stays allowed when it carries a nonce the destination policy names
@@ -97,6 +101,34 @@ reads it: `script-src-attr` governs inline event handlers (falling back to
 keyword permits inline content, so a bare token, a host source such as
 `unsafe-inline.example.com`, or `'unsafe-inline'` alongside a nonce, hash, or
 `'strict-dynamic'` still blocks.
+
+### Markup shape: parsed, not fetched
+
+The screen compares attribute values the way a *parser* leaves them, so the input
+shape is part of its contract rather than an assumption. Serialized parsed markup —
+what `parseFaceNavigationSnapshot` produces — carries only the character references
+an HTML serializer writes (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&nbsp;`); a reference a
+serializer never writes (`&#58;`, `&colon;`) can only survive where no parser has
+resolved it, which means the input is a response body.
+
+That shape is readable: `faceNavigationCspMarkupShape(html)` reports
+`'parsed-serialized'` or `'fetched-bytes'`. The screen uses it per attribute value, so
+a caller that hands it a response body is not silently mis-screened:
+
+- A value carrying a reference the decoder resolves (`&#58;`, `&#x3A;`, `&sol;`, …) is
+  decoded first, and the decoded value is what the URL, `type`, and nonce comparisons
+  see. `href="javascript&#58;alert(1)"` is therefore refused on this path for the same
+  reason the parsed path refuses it.
+- A value carrying a reference this decoder cannot resolve (`&colon;`, which is not a
+  reference a compared value can contain) is refused with a contract error naming the
+  parse-then-screen path, instead of passing a value no comparison has read.
+- Input that is not a markup string at all — a `Document`, a `Response`, an array —
+  is a contract error, not an admission. Stringifying one of those produces text with
+  no start tags, which would otherwise read as "nothing to refuse".
+
+The ordinary parsed journey is unchanged, and is the intended path: `fetch` parses
+the response before the screen sees it, and the destination's own complied-with policy
+passes untouched.
 
 The default controller reports a refusal through `onError`; use that hook to fall
 back to a full page load (`window.location.assign(url)`) when the destination

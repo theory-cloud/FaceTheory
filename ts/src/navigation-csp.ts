@@ -123,24 +123,106 @@ export interface FaceCspSnapshotContent {
 }
 
 /**
- * Refuses fetched same-origin HTML that carries active content the destination
- * CSP would have blocked. SPA navigation injects a snapshot into the active
- * document, and fetch cannot install the destination response's CSP headers, so
- * inline event handlers, executable URLs, `iframe srcdoc` documents, and
+ * The shape of the markup a navigation screen reads, as a value.
+ *
+ * - `parsed-serialized` — markup a document parser produced and serialized
+ *   (`outerHTML`, `innerHTML`). An HTML serializer escapes every `&` it writes as
+ *   `&amp;`, so the only character references such markup can carry are the five
+ *   the serializer itself emits, and a reference that resolves an attribute value
+ *   is never present: the parser resolved it before serializing.
+ * - `fetched-bytes` — a response body, as received. Attribute values still carry
+ *   their character references here: `href="javascript&#58;alert(1)"` is inert to a
+ *   raw scan and becomes the executable `javascript:` URL the instant a parser
+ *   resolves it.
+ *
+ * A body whose attribute values carry no character reference at all is
+ * indistinguishable from serialized markup under this scan, and it does not need
+ * to be distinguishable: with no reference to resolve, the two readings are the
+ * same value.
+ */
+export type FaceNavigationCspMarkupShape = 'parsed-serialized' | 'fetched-bytes';
+
+/**
+ * The character references an HTML serializer writes into an attribute value, and
+ * therefore the only ones serialized parsed markup can carry.
+ *
+ * Evidence: setting one attribute to `a&b`, `a<b`, `a>b`, `a"b`, `a\u00A0b`,
+ * `a'b`, `a&#58;b`, and `a&colon;b` and reading `outerHTML` yields `&amp;`, `&lt;`,
+ * `&gt;`, `&quot;`, `&nbsp;`, and the literal `'`, `&#58;`, `&colon;` (serialized as
+ * `&amp;#58;` and `&amp;colon;`) — the same in jsdom and in Google Chrome
+ * 159.0.8154.59 headless.
+ */
+const SERIALIZER_CHARACTER_REFERENCES = ['amp;', 'gt;', 'lt;', 'nbsp;', 'quot;'];
+
+/** Where a caller whose input this scan cannot read is sent instead. */
+const UNREADABLE_INPUT_REMEDY =
+  'parse the input first (`parseFaceNavigationSnapshot(html)`) and screen the parsed snapshot — ' +
+  '`validateFaceNavigationCspSnapshot` screens exactly the content `applyFaceNavigationSnapshot` injects';
+
+/**
+ * Reports the shape of markup a navigation screen is being asked about, which is
+ * the signal the scan previously had to assume away.
+ *
+ * A character reference an HTML serializer never writes (`&#58;`, `&colon;`,
+ * `&#x3A;`, …) can only be there if no parser has resolved it, so its presence is
+ * the marker of fetched bytes. This is what `validateFaceNavigationCspDocument`
+ * reads to decide whether a value has to be decoded before it is compared.
+ */
+export function faceNavigationCspMarkupShape(html: string): FaceNavigationCspMarkupShape {
+  for (const startTag of scanHtmlStartTags(String(html ?? ''))) {
+    for (const attribute of scanHtmlAttributes(startTag.attrs)) {
+      if (findUnserializedCharacterReference(attribute.value ?? '') !== null) {
+        return 'fetched-bytes';
+      }
+    }
+  }
+  return 'parsed-serialized';
+}
+
+/**
+ * Refuses same-origin HTML that carries active content the destination CSP would
+ * have blocked. SPA navigation injects a snapshot into the active document, and
+ * fetch cannot install the destination response's CSP headers, so inline event
+ * handlers, executable URLs, `iframe srcdoc` documents, and
  * destination-disallowed inline styles would run under the shell's weaker policy.
  * A destination that complies with its own policy passes unchanged.
  *
- * The scan runs on markup that a document parser has already serialized. Fetched
- * bytes are not safe input here: attribute values keep their character
- * references until parsing, so `href="javascript&#58;..."` would pass a raw
- * scan and still become an executable URL once the parsed value is injected.
- * Callers that screen fetched bytes must parse them first and use
- * `validateFaceNavigationCspSnapshot` instead.
+ * Serialized parsed markup is the input this scan is written for, and the screen
+ * no longer assumes it. Attribute values are read the way a parser leaves them, so
+ * a value that still carries a character reference no serializer writes is fetched
+ * bytes — and there the raw reading is the wrong one: `href="javascript&#58;…"`
+ * passes a raw scan and becomes an executable URL once it is parsed and injected.
+ * Each such value is resolved the way a parser resolves it before it is compared,
+ * and any reference this decoder cannot resolve is refused, because then the scan
+ * cannot say what value the parser would produce. So the two ways a caller can
+ * arrive with a response body both fail shut:
+ *
+ * - Every reference the decoder covers (`&#58;`, `&#047;`, `&#x2F;`, `&sol;`, …) is
+ *   decoded first, and the decoded value is what the executable-URL, `type`, and
+ *   nonce comparisons see.
+ * - A reference outside that set (`&colon;`, which is not one of the references a
+ *   compared value can contain) raises a contract error naming the parse-then-screen
+ *   path, rather than passing a value no comparison has actually read.
+ *
+ * The framework's own navigation path never needs the second outcome: it parses
+ * first (`parseFaceNavigationSnapshot`) and screens the result with
+ * `validateFaceNavigationCspSnapshot`, and `faceNavigationCspMarkupShape` reports
+ * the shape of what a caller holds before it asks.
  */
 export function validateFaceNavigationCspDocument(
   html: string,
   policy: FaceCspInlinePolicy,
 ): void {
+  // The screen reads markup, and a caller that hands it anything else is asking a
+  // question this scan does not answer: `String()` on a `Document`, a `Response`, or
+  // an array yields text with no start tags, which reads as "nothing to refuse" —
+  // an admission nobody asked for. It is a contract error, not a pass.
+  if (typeof html !== 'string') {
+    throw new Error(
+      `FaceTheory SPA navigation refused to screen markup that is not a string (received ${describeValue(html)}): pass the serialized markup string, or the parsed snapshot to validateFaceNavigationCspSnapshot — ${UNREADABLE_INPUT_REMEDY}`,
+    );
+  }
+
   if (
     policy.inlineScriptsAllowed &&
     policy.inlineEventHandlersAllowed &&
@@ -149,14 +231,133 @@ export function validateFaceNavigationCspDocument(
     return;
   }
 
-  for (const startTag of scanHtmlStartTags(String(html ?? ''))) {
+  // A refusal the screen's own rules produce is the specific answer and keeps
+  // priority, wherever in the document it comes from, so an unresolvable reference
+  // is recorded and raised only if the whole document would have been admitted.
+  // That is the one case this scan cannot answer for: an attribute value it cannot
+  // resolve is a value it cannot compare, so the document is refused rather than
+  // screened on a reading no parser agreed to.
+  let unreadable: string | null = null;
+  for (const startTag of scanHtmlStartTags(html)) {
+    const tagName = startTag.tagName.toLowerCase();
+    const scanned = Array.from(scanHtmlAttributes(startTag.attrs)).map(
+      resolveFetchedBytesAttributeValue,
+    );
     validateFaceNavigationCspStartTag(
-      startTag.tagName.toLowerCase(),
-      Array.from(scanHtmlAttributes(startTag.attrs)),
+      tagName,
+      scanned.map((resolved) => resolved.attribute),
       policy,
       scriptShapeOf(startTag),
     );
+    for (const resolved of scanned) {
+      if (resolved.unresolved === null || unreadable !== null) continue;
+      unreadable = `FaceTheory SPA navigation refused to screen attribute "${resolved.attribute.name}" on <${tagName}>: it carries the character reference "${resolved.unresolved}", which no HTML serializer writes and this screen cannot resolve, so it cannot read the value a parser would produce for it — ${UNREADABLE_INPUT_REMEDY}`;
+    }
   }
+  if (unreadable !== null) throw new Error(unreadable);
+}
+
+interface ResolvedFetchedBytesAttribute {
+  /** The attribute as the comparisons must read it. */
+  readonly attribute: HtmlAttribute;
+  /** The reference this scan cannot resolve, when the value carries one. */
+  readonly unresolved: string | null;
+}
+
+/**
+ * The attribute value a parser would produce, for a value that still carries a
+ * character reference no serializer writes — `null` when it carries none — plus the
+ * reference the decoder cannot resolve, when there is one. A value carrying only
+ * resolvable references is decoded here, so the comparisons read the value a parser
+ * would have produced; a value carrying an unresolvable one is left as it is, and
+ * the caller decides after the screen's own rules have had their say.
+ */
+function resolveFetchedBytesAttributeValue(
+  attribute: HtmlAttribute,
+): ResolvedFetchedBytesAttribute {
+  const value = attribute.value ?? '';
+  const unresolved = findUndecodableCharacterReference(value);
+  const decoded = decodeHtmlAttributeValue(value);
+  if (decoded === value) return { attribute, unresolved };
+  return {
+    attribute: { name: attribute.name, value: decoded },
+    unresolved,
+  };
+}
+
+/**
+ * The first character reference a serializer would not have written, or `null`.
+ *
+ * This is the shape signal: a reference a serializer never writes cannot survive
+ * serialization, so its presence means no parser has resolved this value yet.
+ */
+function findUnserializedCharacterReference(value: string): string | null {
+  return firstUnserializedCharacterReference(value, () => true);
+}
+
+/**
+ * The first character reference a serializer would not have written and the decoder
+ * cannot resolve, or `null`.
+ *
+ * "Resolvable" is read from the decoder itself rather than from a second table: a
+ * reference is resolvable when decoding a value that starts with it changes that
+ * first character. That keeps this screen and `decodeHtmlAttributeValue` from
+ * disagreeing about what can be read.
+ */
+function findUndecodableCharacterReference(value: string): string | null {
+  return firstUnserializedCharacterReference(
+    value,
+    (tail) => decodeHtmlAttributeValue(tail) === tail,
+  );
+}
+
+/**
+ * Walks an attribute value's character references and returns the first one a
+ * serializer would not have written that `isWanted` accepts, or `null`.
+ *
+ * Both readings of "the input is fetched bytes" walk the same references in the
+ * same order; only the test each reference has to pass differs, so they share this
+ * walk instead of drifting apart.
+ */
+function firstUnserializedCharacterReference(
+  value: string,
+  isWanted: (tail: string) => boolean,
+): string | null {
+  if (!value.includes('&')) return null;
+  let cursor = 0;
+  while (cursor < value.length) {
+    const ampersand = value.indexOf('&', cursor);
+    if (ampersand === -1) return null;
+    const tail = value.slice(ampersand);
+    if (SERIALIZER_CHARACTER_REFERENCES.some((name) => tail.startsWith(`&${name}`))) {
+      cursor = ampersand + 1;
+      continue;
+    }
+    if (isWanted(tail)) {
+      // Bounded, so the message stays readable on a long attribute value.
+      const match = /^&[#A-Za-z0-9]{1,10};?/.exec(tail);
+      return match === null ? tail.slice(0, 11) : match[0];
+    }
+    cursor = ampersand + 1;
+  }
+  return null;
+}
+
+/** A short, safe description of a value that is not markup. */
+function describeValue(value: unknown): string {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (Array.isArray(value)) return 'an array';
+  if (typeof value === 'object') {
+    const name = (value as { constructor?: { name?: string } }).constructor?.name;
+    // An anonymous or plain object is described by what it is, not by the name
+    // `Object`; a `Document` or a `Response` is worth naming exactly.
+    if (typeof name !== 'string' || name.length === 0 || name === 'Object') {
+      return 'an object';
+    }
+    return `a ${name}`;
+  }
+  return `a ${typeof value}`;
 }
 
 /**
@@ -165,6 +366,14 @@ export function validateFaceNavigationCspDocument(
  * character-reference encodings of `javascript:`/`data:` URLs cannot survive this
  * screen, and the document/body attributes that are applied with `setAttribute`
  * are screened alongside the serialized markup.
+ *
+ * The markup it screens is serializer output, which is why this is the entry point
+ * a caller holding a response body is sent to: `parseFaceNavigationSnapshot` parses
+ * first, so the values compared here are the values a parser produced. The
+ * document/body attributes arrive already decoded and are screened as they are;
+ * the three markup strings go through `validateFaceNavigationCspDocument`, which
+ * reads their shape and decodes a value that still carries a reference, or refuses
+ * one it cannot resolve.
  */
 export function validateFaceNavigationCspSnapshot(
   content: FaceCspSnapshotContent,
@@ -370,11 +579,35 @@ function findHtmlAttributeValue(
  * A `type` that is absent or empty names the classic script and stays executable,
  * exactly as it was before: that is the element shape the screen refuses most
  * of all.
+ *
+ * The whitespace a MIME essence ignores is ASCII whitespace, not what
+ * `String.prototype.trim` removes. `trim()` also strips U+00A0 NO-BREAK SPACE, which
+ * is not whitespace to a MIME parser, so `type="text/javascript\u00A0"` used to read
+ * as `text/javascript` and be refused as an executable classic script — while a
+ * browser reads it as a media type no engine executes. Google Chrome 159.0.8154.59
+ * headless, appending one inline script per spelling: `text/javascript` and
+ * `text/javascript ` (ASCII space) run; `text/javascript\u00A0` and
+ * `\u00A0text/javascript` do not, and neither do the parameterised spellings below.
+ * jsdom agrees on the `type` property. Trimming only TAB, LF, FF, CR, and SPACE keeps
+ * the refusal on what a browser executes and stops refusing an inert data block.
  */
 function readScriptMediaType(type: string | null): string {
   if (type === null) return '';
   const essence = decodeHtmlAttributeValue(type).split(';', 1)[0] ?? '';
-  return essence.trim().toLowerCase();
+  return trimAsciiWhitespace(essence).toLowerCase();
+}
+
+/** Strips leading and trailing ASCII whitespace: TAB, LF, FF, CR, SPACE. */
+function trimAsciiWhitespace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && isAsciiWhitespaceCode(value.charCodeAt(start))) start += 1;
+  while (end > start && isAsciiWhitespaceCode(value.charCodeAt(end - 1))) end -= 1;
+  return value.slice(start, end);
+}
+
+function isAsciiWhitespaceCode(code: number): boolean {
+  return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
 }
 
 function readSnapshotAttributes(attrs: FaceAttributes): HtmlAttribute[] {

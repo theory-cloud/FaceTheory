@@ -108,6 +108,26 @@ parameters, so `type="application/ld+json; charset=utf-8"` is refused even thoug
 a browser treats it as the same inert data block — and the nonce comparison is
 case-sensitive and untrimmed. Emit both exactly as the head primitive does.
 
+Two boundaries of that allowance are deliberate and pinned by controls rather than
+left implicit.
+
+- **The allowance is `<head>`'s byte range, not a tree position.** A nonce-carried
+  `application/ld+json` script between `<head>` and `</head>` is admitted wherever it
+  sits in those bytes, so one inside a `<template>` in head is admitted too. That is
+  harmless and is kept: the exempted type is a data block in every engine, and a clone
+  of template content is still a data block, so the admitted element executes nowhere.
+  Google Chrome 159.0.8154.59 headless confirms the shape (the document holds no
+  script from the template, `template.content` holds one, its `parentNode` is `null`,
+  and importing the content and appending it runs nothing). The bound is the type, and
+  it is asserted: an *executable* script inside a template in head is refused, nonce or
+  no nonce. Tree-position precision would have to re-implement template, `noscript`,
+  and foreign-content parsing in a byte scan to buy an admission that grants nothing.
+- **A parameterised inert type is refused.** `application/ld+json; charset=utf-8` is
+  inert in a browser and is refused here, because the allowance is the one spelling the
+  head primitive emits. Reading `type` as a MIME essence would make the exemption
+  depend on parameter parsing, which is a wider allowance than the primitive needs. A
+  caller writing the parameter is refused and can drop it.
+
 ## Document validation
 
 For defense in depth, FaceTheory can validate the rendered document against the policy before emitting it:
