@@ -50,7 +50,7 @@ Use this table as the public entrypoint map for package consumers. It reflects t
 | `@theory-cloud/facetheory/client`                       | Browser hydration helpers      | `loadFaceHydrationData`, inline/external hydration readers, fetch helper, and same-origin URL resolver.                                                 |
 | `@theory-cloud/facetheory/testing`                      | Consumer test helpers          | `buildFaceRequest`, `renderFace`, hydration-equivalence assertions, strict-CSP assertions, and fixture fetch helpers.                                   |
 | `@theory-cloud/facetheory/adapter-csp`                  | Adapter-author CSP guards      | `enforceAdapterStrictCspResult` and `enforceReactStrictCspStreamingOptions` for adapter implementations.                                                |
-| `@theory-cloud/facetheory/dev`                          | Development helpers            | Vite middleware development helpers and dev-server wiring for local FaceTheory SSR loops, including `DEV_MAX_REQUEST_BODY_BYTES`, `DEFAULT_DEV_SERVER_HOST`, and `DEV_CLI_HELP`.                                        |
+| `@theory-cloud/facetheory/dev`                          | Development helpers            | Vite middleware development helpers and dev-server wiring for local FaceTheory SSR loops.                                                               |
 | `@theory-cloud/facetheory/aws-s3`                       | AWS SDK S3 adapter             | `createAwsSdkS3HtmlStoreClient` for S3-backed SSG/ISR HTML object reads and writes.                                                                     |
 | `@theory-cloud/facetheory/apptheory`                    | AppTheory adapter              | `createAppTheoryFaceHandler`, `appTheoryContextToFaceRequest`, and `faceResponseToAppTheoryResponse`.                                                   |
 | `@theory-cloud/facetheory/stitch-tokens`                | Shared Stitch token utilities  | `StitchTokenSet`, `StitchCssVarOptions`, `stitchToCssVars`, and `stitchCssVarsToRootBlock`.                                                             |
@@ -548,11 +548,12 @@ Important deployment note:
 `@theory-cloud/facetheory/dev` publishes the local SSR loop, and two of its defaults
 are contract rather than implementation detail:
 
-| Surface                          | Default                        | Notes                                                                                                  |
-| -------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `listen()` / `--host` bind       | `DEFAULT_DEV_SERVER_HOST` (`127.0.0.1`) | Loopback only. Pass a host explicitly to expose the server beyond this machine.                 |
-| `--port`                         | `5173`                         |                                                                                                        |
-| Request body ingestion           | `DEV_MAX_REQUEST_BODY_BYTES` (1 MiB) | A larger body is refused with `413 Payload Too Large` and `connection: close`; the stream is drained. |
+- **Bind**: `listen()` and the `--host` CLI option default to
+  `DEFAULT_DEV_SERVER_HOST` (`127.0.0.1`), so the server is loopback-only unless a
+  host is passed explicitly. `--port` defaults to `5173`.
+- **Request body**: ingestion is capped at `DEV_MAX_REQUEST_BODY_BYTES` (1 MiB). A
+  larger body — declared or streamed — is refused with `413 Payload Too Large` and
+  `connection: close`, and the rest of the stream is drained rather than buffered.
 
 `DEV_CLI_HELP` is the `facetheory-dev --help` text, exported beside those constants
 so the published guidance cannot describe a default the server does not have. The
