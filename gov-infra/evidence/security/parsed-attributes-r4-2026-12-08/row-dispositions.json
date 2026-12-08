@@ -1,0 +1,144 @@
+{
+  "schemaVersion": "facetheory.security.row-dispositions.v1",
+  "assignment": {
+    "id": "asgn_20261208_ft_csp_parsed_attributes_r4",
+    "linearIssue": "THE-3817",
+    "project": "P-THE-127",
+    "milestone": "R2-FT",
+    "branch": "facetheory/csp-parsed-attributes-r4-20261208",
+    "baseSha": "de76ca21802b3774b8738ac60ac7963e8f82dec4",
+    "baseRef": "origin/staging",
+    "prTarget": "staging",
+    "claimTier": "source-level (tier1_emulation, lab-bound)",
+    "deploymentClaim": false,
+    "exploitClaim": false,
+    "releasePrepared": false
+  },
+  "rows": [
+    {
+      "row": "nonce_attribute_character_references",
+      "disposition": "FIXED_IN_MILESTONE",
+      "commits": ["e4b64f15de06c261f1043d15dbe42027888f87e5"],
+      "change": "The tokenizer's bounded attribute-value decoder is exported as decodeHtmlAttributeValue; both strict-CSP consumers decode the nonce attribute before comparing it. The named-reference set is the union of the references whose value is a character of a compared vocabulary (plus, sol, equals, lowbar/UnderBar, semi, Tab, NewLine); every numeric reference is decoded, including the no-semicolon attribute form.",
+      "failingFirst": {
+        "repro": "ts/test/unit/repro_ft_csp_r4_01_nonce_attribute_character_reference.test.ts",
+        "tests": 9,
+        "atBase": { "pass": 7, "fail": 2, "failing": ["the strict validator matches the decoded head nonce", "the navigation screen matches the decoded element nonce"] },
+        "atFix": { "pass": 9, "fail": 0 }
+      },
+      "preserved": [
+        "exact, untrimmed, case-sensitive nonce matching",
+        "per-policy nonce intersection and base64-value grammar of a CSP source",
+        "empty nonce grants nothing; absent nonce grants nothing",
+        "a decoded nonce admits only the nonce-carried head JSON-LD data block, never executable script",
+        "navigation URL screening reads its attribute values exactly as before"
+      ],
+      "note": "The snapshot navigation path (validateFaceNavigationCspSnapshot) already saw decoded values because it screens parsed output; the end-to-end control is a consistency control, not failing-first evidence."
+    },
+    {
+      "row": "head_jsonld_type_character_references",
+      "disposition": "FIXED_IN_MILESTONE",
+      "commits": ["726073a"],
+      "change": "The strict validator's allowance compares equalsAsciiCaseInsensitive(decodeHtmlAttributeValue(rawType), 'application/ld+json') — exact, untrimmed, no MIME parameter reading. The navigation screen reads the script media type the way a browser reads it: decoded value, essence before the first ';', ASCII whitespace around it. The test harness's mirror of the core exemption was narrowed with it.",
+      "failingFirst": {
+        "repro": "ts/test/unit/repro_ft_csp_r4_02_jsonld_type_character_reference.test.ts",
+        "tests": 8,
+        "atBase": { "pass": 4, "fail": 4, "failing": ["the strict validator matches the decoded JSON-LD type", "every other decoded type stays refused", "the narrowed allowance refuses a parameterized type", "an encoded executable type is refused by the screen"] },
+        "atFix": { "pass": 8, "fail": 0 }
+      },
+      "acceptanceGapClosed": {
+        "shape": "<script type=\"text&#47;javascript\"> and <script type=\"text/javascript&#59;charset=utf-8\"> were admitted by the navigation screen while a browser executes both and the literal spellings of the same types were refused.",
+        "direction": "fail-closed: content a destination policy blocks is now refused"
+      },
+      "preserved": [
+        "no script type becomes accepted that was not accepted before",
+        "non-JSON-LD executable script refusal, absent-type refusal, src/external rule",
+        "the head-position and nonce rules of rows before this one"
+      ]
+    },
+    {
+      "row": "template_content_disposition",
+      "disposition": "RETAINED_OVER_STRICTNESS",
+      "commits": ["194ff2a"],
+      "behaviorChange": false,
+      "decision": "Active markup inside a <template> body stays refused. Template contents are parsed into a detached DocumentFragment and run nothing as served, but they exist to be cloned and a clone is connected: the same handler and the same script run once a consumer appends document.importNode(template.content, true). A scan that answered 'inert' would answer about the initial document and say nothing about the clone it cannot see, so it takes the reading in which the body can become active.",
+      "evidence": {
+        "parser": {
+          "engine": "jsdom (runScripts: 'dangerously')",
+          "readings": [
+            "the body's elements are only in template.content; document tree holds only 'template'",
+            "template.content.parentNode is null (detached)",
+            "the template element itself has no element children (childNodes.length 0)",
+            "nothing runs in the served document, including a nested script",
+            "a cloned script runs (window flag set) and a cloned handler attribute is live"
+          ]
+        },
+        "browser": {
+          "engine": "Google Chrome 156.0.8078.4 headless (Playwright chromium)",
+          "readings": [
+            "<template><img src=x onerror=...></template> parsed -> onerror did not run; document tree: ['template']; template.content: ['img']",
+            "<template><script>window.__ran=...</script></template> parsed -> did not run",
+            "<template><style>...</style></template> parsed -> style did not apply",
+            "handler clone appended -> window.__ran = 'handler_clone'",
+            "script clone appended -> window.__ran = 'script_clone'"
+          ]
+        },
+        "repro": "ts/test/unit/repro_ft_csp_r4_03_template_content_disposition.test.ts",
+        "tests": 7,
+        "atBase": { "pass": 7, "fail": 0, "note": "pass on base by design: the row decides a disposition and changes no behavior" },
+        "atFix": { "pass": 7, "fail": 0 }
+      },
+      "bound": "Only a template body that carries an inline event handler attribute, a style attribute, or a style/script element is refused. Text, handler-free elements, links, images, form controls, nested templates, comments and escaped markup are accepted; detection outside a template is unchanged."
+    },
+    {
+      "row": "duplicate_comment_cleanup",
+      "disposition": "FIXED_IN_MILESTONE",
+      "commits": ["a5fe03f"],
+      "change": "One of two verbatim copies of the eight-line annotation-xml -> svg comment block in ts/src/html-tokenizer.ts removed.",
+      "behaviorChange": false
+    },
+    {
+      "row": "preservation",
+      "disposition": "VERIFIED",
+      "statement": "All #671/#672/#673 hostile controls, THE-3798 src-script fallback, THE-3800 nonce and foreign-content rules, inert regions, linear-time/fail-closed scans and the single shared classifier keep their tests green. Suite at this head: 1070 tests, 1069 pass / 1 pre-existing skip / 0 fail on the host. examples-lint PASS. Reference stacks 27/27 and 29/29 after re-pinning only the four synthesized S3Key values."
+    }
+  ],
+  "dispositions": [
+    {
+      "id": "R4-D1",
+      "kind": "NEW_OVER_STRICTNESS_DOCUMENTED",
+      "statement": "The head JSON-LD allowance is narrowed to the exact spelling the head primitive emits (no trim, no prefix, no MIME parameters), so type=\"application/ld+json; charset=utf-8\" is refused although a browser treats it as an inert data block.",
+      "rationale": "The exemption serves one element FaceTheory itself emits; narrowing it keeps the allowance from depending on MIME parameter parsing. The bound is pinned by a positive and a negative control, and the test harness mirror was narrowed identically so the two cannot diverge.",
+      "pinnedBy": "repro_FT-R4-02: the narrowed allowance refuses a parameterized type"
+    },
+    {
+      "id": "R4-D2",
+      "kind": "RETAINED_OVER_STRICTNESS_DECIDED",
+      "statement": "Active markup inside <template> stays refused.",
+      "rationale": "The content is inert as served and active when cloned, and the scan cannot see cloning; the cloned-handler and cloned-script runs are the deciding evidence.",
+      "pinnedBy": "repro_FT-R4-03"
+    }
+  ],
+  "new_findings_reported": [
+    {
+      "id": "FT-R4-F1",
+      "severity": "design",
+      "owner": "P-THE-127",
+      "finding": "validateFaceNavigationCspDocument is documented to take serialized parsed markup; for attributes this assignment did not fix it compares raw markup, so a caller that passes fetched bytes gets no runtime signal that it should have parsed first and URL screening stays raw-value based (href=\"javascript&#58;...\" would pass there while the parsed-path screen refuses the same content).",
+      "status": "open, fail-open only for a caller that violates the documented contract",
+      "notFixedBecause": "Closing it needs a shape decision — parse inside the screen, or refuse input that still contains a character reference — which is outside this assignment's rows."
+    },
+    {
+      "id": "FT-R4-F2",
+      "severity": "informational",
+      "owner": "P-THE-127",
+      "finding": "The strict validator's <head> exemption is a byte range rather than a tree position, so a nonce-carried application/ld+json data block inside a <template> within <head> is admitted by the head allowance.",
+      "status": "open, no action requested; harmless because an application/ld+json element executes in neither the document nor a clone, and pinned by repro_FT-R4-03"
+    }
+  ],
+  "unchanged": {
+    "advisories": "Bundled minimatch advisories #117-#119 keep their unchanged operator exception; nothing here dismisses or re-scopes them.",
+    "siblingPins": "AppTheory and TableTheory pins untouched.",
+    "releaseState": "No version bump, tag, GitHub Release, asset, workflow or alert change."
+  }
+}
