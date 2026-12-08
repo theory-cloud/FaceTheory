@@ -1,8 +1,10 @@
 import {
+  hasInlineScriptBody,
   isInlineEventAttributeName,
   scanHtmlAttributes,
   scanHtmlStartTags,
   type HtmlAttribute,
+  type HtmlStartTag,
 } from './html-tokenizer.js';
 import type { FaceAttributes } from './types.js';
 
@@ -151,6 +153,7 @@ export function validateFaceNavigationCspDocument(
       startTag.tagName.toLowerCase(),
       Array.from(scanHtmlAttributes(startTag.attrs)),
       policy,
+      scriptShapeOf(startTag),
     );
   }
 }
@@ -191,10 +194,27 @@ export function validateFaceNavigationCspSnapshot(
   }
 }
 
+/**
+ * The script-element reading a start tag carries into the screen: whether the
+ * element's own content is the script. Synthesized document/body markers are not
+ * script elements, so the default — an external-less script — is never read for
+ * them.
+ */
+interface FaceNavigationScriptShape {
+  inlineBody: boolean;
+}
+
+const NO_INLINE_SCRIPT_BODY: FaceNavigationScriptShape = { inlineBody: false };
+
+function scriptShapeOf(startTag: HtmlStartTag): FaceNavigationScriptShape {
+  return { inlineBody: hasInlineScriptBody(startTag) };
+}
+
 function validateFaceNavigationCspStartTag(
   tagName: string,
   attributes: readonly HtmlAttribute[],
   policy: FaceCspInlinePolicy,
+  script: FaceNavigationScriptShape = NO_INLINE_SCRIPT_BODY,
 ): void {
   if (!policy.inlineStylesAllowed) {
     if (tagName === 'style') {
@@ -219,7 +239,7 @@ function validateFaceNavigationCspStartTag(
   }
 
   if (!policy.inlineScriptsAllowed) {
-    if (tagName === 'script' && isInlineExecutableScript(attributes, policy)) {
+    if (tagName === 'script' && isInlineExecutableScript(attributes, policy, script)) {
       throw new Error(
         'FaceTheory SPA navigation refused to inject an inline script element that the destination Content-Security-Policy blocks',
       );
@@ -292,8 +312,13 @@ const EXECUTABLE_SCRIPT_TYPES = new Set([
 function isInlineExecutableScript(
   attributes: readonly HtmlAttribute[],
   policy: FaceCspInlinePolicy,
+  script: FaceNavigationScriptShape,
 ): boolean {
-  if (hasHtmlAttributeName(attributes, 'src')) return false;
+  // The element's content is the script only when nothing supersedes it. An HTML
+  // script with `src` and an SVG script with `href`/`xlink:href` are external, and
+  // a self-closed foreign element has no body — see `hasInlineScriptBody`, which
+  // reads the namespace `src` and `href` mean in.
+  if (!script.inlineBody) return false;
 
   const type = findHtmlAttributeValue(attributes, 'type');
   const mediaType = String(type ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';

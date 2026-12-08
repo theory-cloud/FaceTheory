@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-theorycloud-subtree-path.sh"
       ],
-      "durationSeconds": 1.769,
+      "durationSeconds": 1.288,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T17:21:59Z",
+      "finishedAt": "2026-12-08T18:59:04Z",
       "id": "theorycloud-subtree-path",
-      "inputsDigest": "sha256:620376af61fa798e7fb245cc1e3c8d4adaf2b9950deb425e0d57649d0e8b21e0",
+      "inputsDigest": "sha256:322fb4524ba0a2568d5ae9d910f010fce644d0e718c0edbb198201178743b8f9",
       "logDigest": "sha256:4eb37af7a6b29bb0ae07a2fb7435851215921d8613926aec749e5daf30198cd8",
-      "logRef": "gov-infra/evidence/local/theorycloud-subtree-theorycloud-subtree-path-20261208T172158Z-18.log",
+      "logRef": "gov-infra/evidence/local/theorycloud-subtree-theorycloud-subtree-path-20261208T185903Z-18.log",
       "reused": false,
-      "startedAt": "2026-12-08T17:21:58Z"
+      "startedAt": "2026-12-08T18:59:03Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "linux-root",
   "reason": "",
-  "recordedAt": "2026-12-08T17:21:59Z",
+  "recordedAt": "2026-12-08T18:59:04Z",
   "releaseOnly": {
     "digest": "sha256:7888125135eeeb78cf9beb3f2ccf14be3673d9a954b2c51a478ce3af408b2f4c",
     "fileCount": 16,
@@ -46,7 +46,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:38a60e705f29403779e20bdca2a184c3a59a66281ee692439cc37cf499bb9b3e",
+    "digest": "sha256:344b99b12ddad3fcfcf10907106b2593e79912880bbb7d4534108726122e5298",
     "fileCount": 225,
     "paths": [
       "docs/",
@@ -58,8 +58,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:138af1ea34e0a74a142214c547b789b72ce10f8cca934d17dcd789accd3a0f2c",
-    "fileCount": 893
+    "digest": "sha256:d29232daed1b4b0c9efeadeb4467760753f9b8b68b06d76fa18b33f41061fdc9",
+    "fileCount": 898
   },
   "verdict": "PASS"
 }

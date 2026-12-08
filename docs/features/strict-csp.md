@@ -116,10 +116,17 @@ if (requiresStrictCspDocumentValidation(policy)) {
 
 The validator throws on inline `<script>` elements, inline `style` attributes, and raw head HTML that the policy forbids.
 
-An inline script element is a `script` with no `src`. A `script` with a `src`
-attribute never runs its body — the body is the fallback a document supplies in
-case the external asset never loads — so `<script src="/assets/app.js">fallback</script>`
-is accepted, and only the `src`-less element is refused. The nonce-carried head
+An inline script element is one whose own content is the script. Which attribute
+makes a script external depends on the namespace the element is inserted in. An
+HTML `script` with a `src` attribute never runs its body — the body is the
+fallback a document supplies in case the external asset never loads — so
+`<script src="/assets/app.js">fallback</script>` is accepted. An SVG `script` is
+external through `href` or `xlink:href`, and `src` is not an SVG script attribute:
+`<svg><script href="/assets/sprite.js"></script></svg>` and the self-closed
+`<svg><script/></svg>` are accepted, while
+`<svg><script src="/assets/sprite.js">alert(1)</script>` runs its body and is
+refused. An SVG script's content is markup rather than raw text, so breakout
+markup inside an external SVG script is still scanned. The nonce-carried head
 JSON-LD allowance above is unchanged.
 
 The scan reads the document the way a browser tokenizer does, so it only reports
@@ -138,15 +145,46 @@ is not an HTML title: its children are HTML content, so
 `<svg><title><a onclick="alert(1)">` creates an HTML anchor with a live handler
 and is refused, while `<svg><title>Revenue</title>` is ordinary markup and is
 accepted. `desc`, `foreignObject`, and `annotation-xml` with an HTML encoding
-(`text/html` or `application/xhtml+xml`, compared ASCII case-insensitively and
-exactly — `encoding=" text/html "` is not an HTML encoding) are integration
-points on the same terms, and MathML `mi`/`mn`/`mo`/`ms`/`mtext` parse their
-children as HTML. A `mglyph` or `malignmark` start tag is the one exception: it
-stays a MathML element, so the elements below it are foreign content again and a
-`style` or `title` there carries markup rather than raw text. An HTML breakout
-element such as `div` leaves foreign content, and `<![CDATA[…]]>` is a real CDATA
-section there — text, not markup — where in HTML content it stays a bogus comment
-that ends at its first `>`.
+are integration points on the same terms, and MathML `mi`/`mn`/`mo`/`ms`/`mtext`
+parse their children as HTML. The encoding is the value a browser compares, so it
+is compared ASCII case-insensitively, exactly, and after character references are
+resolved: `encoding="TEXT/HTML"`, `encoding="text&#47;html"`, and
+`encoding="text&sol;html"` are all an HTML encoding, while
+`encoding=" text/html "` (padding, however it is written) and
+`encoding="text/html;charset=utf-8"` are not. A `mglyph` or `malignmark` start tag
+is the one exception a text integration point makes: it stays a MathML element, so
+the elements below it are foreign content again and a `style` or `title` there
+carries markup rather than raw text. An HTML breakout element such as `div` leaves
+foreign content, and `<![CDATA[…]]>` is a real CDATA section there — text, not
+markup — where in HTML content it stays a bogus comment that ends at its first
+`>`.
+
+A `svg` start tag directly inside a MathML `annotation-xml` element is an SVG
+element whatever that element's encoding is: the tree-construction dispatcher
+hands exactly that tag to the HTML rules. SVG's content model therefore applies
+below it, so `<math><annotation-xml encoding="text/plain"><svg><title>` is an SVG
+title — an HTML integration point — and an HTML `style` under it is raw text and is
+inert. An `svg` start tag inside `math` itself is not that case: it is inserted in
+the MathML namespace, its children stay foreign, and a `style` or `title` below it
+carries markup.
+
+Two refusals are deliberately wider than a browser's reading. Each is narrow, and
+each is pinned by a test:
+
+- **`noscript` bodies.** A parser whose scripting flag is enabled reads a
+  `noscript` body as raw text; one whose flag is disabled builds it as markup but
+  cannot run a script or a handler. The scan does not observe the flag, so it
+  reads the body that a flag-blind scan must: the markup reading. A handler
+  attribute, a `style` attribute, or a `style`/`script` element inside a `noscript`
+  body is refused, while ordinary `noscript` content — text, links, handler-free
+  images, any markup without inline script, handler, or style — is accepted.
+- **MathML-namespace `script`.** A `script` the parser inserts in the MathML
+  namespace runs in no engine, because MathML Core defines no `script` element.
+  The scan refuses it anyway: MathML has no `script` element to emit, so the
+  refusal costs no valid document, and accepting it would have to assume that no
+  engine ever gives a MathML `script` execution semantics. A `script` inside a
+  MathML *text* integration point such as `<math><mtext>` is an HTML element and
+  executes, so that form is refused as inline script.
 
 ## Sidecar hydration
 
