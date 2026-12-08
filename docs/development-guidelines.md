@@ -59,6 +59,17 @@ markup. The linter parses the file's lexical state to decide that, so a
 documentation template that merely spells the marker — an own-line `//` inside a
 multiline template literal, say — is source content, not an exemption. A
 suppression is a reviewed exemption, not a substring.
+
+That parse gives every physical line exactly one start state, and it keeps one
+for a line a string or template line continuation swallows: a backslash at the
+end of a line continues the literal, so the next physical line begins still
+inside it, and a `//`-looking line there is literal text. The states are indexed
+by physical line, so a continuation that went unrecorded would slide every later
+line onto its predecessor's state and read literal text as code — which is why
+the self-test asserts the one-state-per-line count directly, over every fixture.
+The parse fails closed: a construct it cannot place in code is non-code, so an
+ambiguous line can refuse an exemption but never grant one.
+
 `node scripts/examples-lint/lint.mjs --json` lists every honoured exemption
 under `annotations`, so a reviewer can audit the live set instead of trusting
 that nobody quietly widened it.
