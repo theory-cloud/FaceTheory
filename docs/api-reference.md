@@ -591,8 +591,9 @@ Core strict-CSP exports:
 
 - `DEFAULT_STRICT_CSP_STREAMING_BODY_LIMIT_BYTES` is the default maximum raw body size FaceTheory will collect from a
   strict no-inline streaming render result before whole-document validation. The default is 5 MiB.
-- `FaceCspPolicy` is the route-level render policy surface. `inlineScripts:false` rejects inline script bodies,
-  inline hydration JSON, inline event-handler attributes, and cross-origin bootstrap/data URLs. `inlineStyles:false`
+- `FaceCspPolicy` is the route-level render policy surface. `inlineScripts:false` rejects inline script elements
+  (a `script` with no `src`; a `src` element's body is the fallback a browser never runs), inline hydration JSON,
+  inline event-handler attributes, and cross-origin bootstrap/data URLs. `inlineStyles:false`
   rejects inline style tags and `style` attributes. `rawHead:false` rejects caller-owned raw head HTML.
 - `jsonLd(data)` returns a safe `application/ld+json` head tag. Under `inlineScripts:false`, this is the only
   nonce-carried inline script body FaceTheory permits: the rendered tag must stay in `<head>`, carry the matching
