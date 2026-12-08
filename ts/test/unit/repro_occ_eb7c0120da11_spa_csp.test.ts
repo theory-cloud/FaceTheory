@@ -95,7 +95,10 @@ test('repro_occ_eb7c0120da11: a destination that breaks its own CSP is refused, 
   for (const [label, page] of violations) {
     await assert.rejects(
       () => fetchDestination(page),
-      undefined,
+      (error: unknown) => {
+        assert.ok(error instanceof Error, `${label} must be refused with an error`);
+        return true;
+      },
       `the destination ${label} must be refused before injection`,
     );
   }
