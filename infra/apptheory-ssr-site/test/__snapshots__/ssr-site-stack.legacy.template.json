@@ -327,7 +327,7 @@
       "Properties": {
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-000000000000-us-east-1",
-          "S3Key": "a93387191dbb1776a417050e14d2593bd2981cb6f78ad513660a669357e2c890.zip"
+          "S3Key": "309263a74ffc40df8a53e4db5375c51b807a61f1f7e5aff24a2e0f7940bee1b6.zip"
         },
         "Environment": {
           "Variables": {
