@@ -53,6 +53,24 @@ reproducible on this host: user-mode x86_64 emulation crashes Go-built binaries 
 could only be produced dishonestly. The Node-major floor, which is the claim
 these profiles carry, is reproduced; the architecture is recorded as it ran.
 
+### Why the same suite reports a different skip count per profile
+
+The suite is the same 916 tests wherever it runs at a given head, and 0 of them
+fail on either side. The pass/skip split still differs by producing environment,
+and the difference is two named tests:
+
+| Test | Host (`default`, darwin/arm64) | Container profiles (linux/arm64, UID 0) |
+| --- | --- | --- |
+| `portal reference: SSR + hydration renders real portal components` | skipped — no `/work/reference/paytheory-portal/src` on the host either | skipped, same reason |
+| `ssg outDir safety: an uninspectable output path is refused instead of reading as absent` | **runs** (`chmod 0` denies the owning user) | **skipped** — `# a mode-0 directory does not deny access to root` |
+
+A host run of the suite therefore reports 915 pass / 1 skip, and the committed
+container records show 914 pass / 2 skip: 916 total, 0 failures on both. The
+second skip is a property of running as UID 0, which `linux-root` and the
+`floor-*` images do by design, and the test reports it itself rather than being
+filtered out. Quote a count with its profile — a skip count with no profile
+attached is how two correct runs come to look contradictory.
+
 ## The workflow
 
 ```bash
