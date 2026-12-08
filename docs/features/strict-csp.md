@@ -137,11 +137,16 @@ tokenizer in, because the raw-text rule is an HTML-content rule. An SVG `<title>
 is not an HTML title: its children are HTML content, so
 `<svg><title><a onclick="alert(1)">` creates an HTML anchor with a live handler
 and is refused, while `<svg><title>Revenue</title>` is ordinary markup and is
-accepted. `desc`, `foreignObject`, and `annotation-xml` with an HTML encoding are
-integration points on the same terms, MathML `mi`/`mn`/`mo`/`ms`/`mtext` parse
-their children as HTML, an HTML breakout element such as `div` leaves foreign
-content, and `<![CDATA[…]]>` is a real CDATA section there — text, not markup —
-where in HTML content it stays a bogus comment that ends at its first `>`.
+accepted. `desc`, `foreignObject`, and `annotation-xml` with an HTML encoding
+(`text/html` or `application/xhtml+xml`, compared ASCII case-insensitively and
+exactly — `encoding=" text/html "` is not an HTML encoding) are integration
+points on the same terms, and MathML `mi`/`mn`/`mo`/`ms`/`mtext` parse their
+children as HTML. A `mglyph` or `malignmark` start tag is the one exception: it
+stays a MathML element, so the elements below it are foreign content again and a
+`style` or `title` there carries markup rather than raw text. An HTML breakout
+element such as `div` leaves foreign content, and `<![CDATA[…]]>` is a real CDATA
+section there — text, not markup — where in HTML content it stays a bogus comment
+that ends at its first `>`.
 
 ## Sidecar hydration
 
