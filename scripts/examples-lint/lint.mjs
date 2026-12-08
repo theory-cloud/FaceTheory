@@ -33,8 +33,12 @@
 // parse (line and block comments, quoted strings, template literals with their
 // `${ … }` interpolations, regular-expression literals, and — for the extensions
 // that carry them — JSX element regions and Svelte markup, of which only
-// `<script>` content is code). The scan fails closed: a construct it cannot place
-// in code is treated as non-code, so a marker there simply cannot exempt.
+// `<script>` content is code). Every physical line gets exactly one start state,
+// including a line that a string or template line continuation swallows: the
+// states are indexed by physical line, so a newline that went unrecorded would
+// slide every later line onto its predecessor and read literal text as code. The
+// scan fails closed: a construct it cannot place in code is treated as non-code,
+// so a marker there simply cannot exempt.
 // Every honoured exemption is enumerable through `--json` (`annotations`), so a
 // reviewer can audit the live set instead of trusting that nobody quietly
 // widened it.
@@ -291,6 +295,12 @@ function startTag(source, index) {
  * regular-expression literals, and — for `.tsx`/`.jsx` and `.svelte` — JSX
  * element regions and Svelte markup, of which only `<script>` content is code.
  *
+ * The returned array holds exactly one entry per physical line of `content`:
+ * `result[i]` is the state the line `content.split('\n')[i]` begins in, and
+ * `result.length === content.split('\n').length`. A newline swallowed by a string,
+ * template, regex, or quoted-attribute line continuation therefore records the
+ * continued line's state too, so the caller may index the two arrays in step.
+ *
  * The scan is deliberately conservative. It reports non-code whenever it cannot
  * place a character in code: an unterminated construct, a TypeScript generic
  * arrow that reads as a tag, or JSX expression content all land on non-code. A
@@ -309,11 +319,48 @@ export function scanLineStates(relativePath, content) {
   let word = '';
 
   const report = () => stateNameOfFrame(stack[stack.length - 1]);
-  states.push(report());
 
   const advance = (count) => {
     index += count;
   };
+
+  /**
+   * Records the state of the physical line that begins after a newline. The
+   * returned array is indexed by physical line, so *every* newline must call this
+   * exactly once — including a newline that a string, template literal, regular
+   * expression, or quoted attribute swallows as a line continuation. A newline
+   * that advances without a push would leave the array one entry short and slide
+   * every later line's state onto its predecessor, so a line of literal text
+   * would be read as code and an annotation inside it would be honoured.
+   */
+  const startPhysicalLine = () => {
+    states.push(report());
+  };
+
+  /**
+   * Steps over a backslash and the character it escapes. A backslash as the last
+   * character of a line continues a string, template literal, regular expression,
+   * or quoted attribute onto the next physical line. The construct stays open, so
+   * the next line begins in that construct's state — recorded here, because this
+   * loop step is the only place a newline is consumed without reaching the
+   * newline branch below.
+   */
+  const skipEscapedCharacter = () => {
+    advance(1); // the backslash itself
+    if (source[index] === '\r' && source[index + 1] === '\n') {
+      advance(2);
+      startPhysicalLine();
+      return;
+    }
+    if (source[index] === '\n') {
+      advance(1);
+      startPhysicalLine();
+      return;
+    }
+    advance(1);
+  };
+
+  startPhysicalLine();
 
   const finishTag = (frame) => {
     if (frame.tag.closing) {
@@ -341,7 +388,9 @@ export function scanLineStates(relativePath, content) {
     const character = source[index];
 
     if (character === '\n') {
-      // A line comment, an unterminated quote, and a regex all end with the line.
+      // A line comment, an *unescaped* quote, and a regex all end with the line.
+      // An escaped newline never reaches here: the escape branches above consume
+      // it and record the next line's state themselves.
       if (
         frame.kind === 'lineComment' ||
         frame.kind === 'string' ||
@@ -350,7 +399,7 @@ export function scanLineStates(relativePath, content) {
         stack.pop();
       }
       advance(1);
-      states.push(report());
+      startPhysicalLine();
       continue;
     }
 
@@ -371,7 +420,7 @@ export function scanLineStates(relativePath, content) {
 
     if (frame.kind === 'string') {
       if (character === '\\') {
-        advance(2);
+        skipEscapedCharacter();
         continue;
       }
       if (character === frame.quote) stack.pop();
@@ -381,7 +430,7 @@ export function scanLineStates(relativePath, content) {
 
     if (frame.kind === 'regex') {
       if (character === '\\') {
-        advance(2);
+        skipEscapedCharacter();
         continue;
       }
       if (character === '[') frame.inClass = true;
@@ -395,7 +444,7 @@ export function scanLineStates(relativePath, content) {
 
     if (frame.kind === 'template') {
       if (character === '\\') {
-        advance(2);
+        skipEscapedCharacter();
         continue;
       }
       if (character === '`') {
@@ -445,7 +494,7 @@ export function scanLineStates(relativePath, content) {
       }
       if (frame.tag.quote !== null) {
         if (character === '\\') {
-          advance(2);
+          skipEscapedCharacter();
           continue;
         }
         if (character === frame.tag.quote) frame.tag.quote = null;
@@ -748,13 +797,22 @@ function matchingLines(file, patterns) {
  * An annotation is read only from a line the source-state scan places in code,
  * so a marker written inside a string, a template literal, a block comment, JSX
  * children, or Svelte markup is source content rather than an exemption.
+ *
+ * The scan's states are indexed by physical line, so the file's exemptions depend
+ * on that count matching `content.split('\n')`. `scanLineStates` guarantees one
+ * state per physical line, including lines a string or template continuation
+ * swallowed; if the two ever disagree, every state is suspect and the file simply
+ * loses its exemptions. That direction is deliberate: a lost exemption reports a
+ * finding a reviewer can see, while a slid state would let a line of literal text
+ * suppress one silently.
  */
 export function readSourceFile(relativePath, content) {
   const lines = content.split('\n');
   const lineStates = scanLineStates(relativePath, content);
   const annotations = new Map();
   const fileAnnotations = new Map();
-  for (let index = 0; index < lines.length; index += 1) {
+  const statesAreLineAligned = lineStates.length === lines.length;
+  for (let index = 0; statesAreLineAligned && index < lines.length; index += 1) {
     if (lineStates[index] !== LINE_STATE.code) continue;
     const comment = lineCommentText(lines[index]);
     if (comment === null) continue;
