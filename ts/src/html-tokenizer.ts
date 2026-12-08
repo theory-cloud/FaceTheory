@@ -14,11 +14,35 @@ export interface HtmlStartTag {
   end: number;
   start: number;
   tagName: string;
+  /**
+   * The namespace a browser inserts this tag's element in. An element is HTML
+   * unless an open `svg` or `math` element puts the tokenizer in foreign content,
+   * so a reader that has to know which element it is looking at — a `script` in
+   * the SVG namespace is external through `href`, not `src` — reads this and not
+   * the tag name alone.
+   */
+  namespace: HtmlNamespace;
+  /**
+   * Whether the start tag carried the self-closing flag: a solidus in the
+   * before-attribute-name state immediately before the `>`. A browser honors the
+   * flag only in foreign content, where it makes the element complete, so this is
+   * the flag and not a statement that the element has no children.
+   */
+  selfClosing: boolean;
 }
 
 export interface HtmlAttribute {
   name: string;
   value: string | null;
+}
+
+/**
+ * The `>` that ends a start tag, and whether the tag set the self-closing flag on
+ * the way there.
+ */
+interface HtmlStartTagBoundary {
+  end: number;
+  selfClosing: boolean;
 }
 
 /**
@@ -28,17 +52,35 @@ export interface HtmlAttribute {
  * that follow it, while a quote inside an unquoted value stays value text.
  * An unterminated quoted value falls back to the first `>` boundary so a
  * malformed tag can never stop the scan before later tags.
+ *
+ * The self-closing flag is read from the state it is set in: a solidus in the
+ * before-attribute-name state immediately before the `>`. A solidus anywhere else
+ * — at the end of an unquoted value (`<g d=M0,0/>`) or followed by anything but
+ * `>` — is not the flag, and treating it as one would report an element as
+ * complete when a browser leaves it open.
  */
-function findHtmlStartTagEnd(html: string, from: number): number {
+function readHtmlStartTagBoundary(
+  html: string,
+  from: number,
+): HtmlStartTagBoundary | null {
   let cursor = from;
   while (cursor < html.length) {
     const code = html.charCodeAt(cursor);
-    // Before an attribute name the tokenizer ignores whitespace and solidus.
-    if (isHtmlWhitespace(code) || code === 47) {
+    // Before an attribute name the tokenizer ignores whitespace.
+    if (isHtmlWhitespace(code)) {
       cursor += 1;
       continue;
     }
-    if (code === 62) return cursor;
+    if (code === 47) {
+      // A solidus here starts the self-closing state: a following `>` sets the
+      // flag, and anything else is a parse error that resumes this state.
+      if (html.charCodeAt(cursor + 1) === 62) {
+        return { end: cursor + 1, selfClosing: true };
+      }
+      cursor += 1;
+      continue;
+    }
+    if (code === 62) return { end: cursor, selfClosing: false };
 
     while (
       cursor < html.length &&
@@ -54,7 +96,10 @@ function findHtmlStartTagEnd(html: string, from: number): number {
     const quoteCode = html.charCodeAt(cursor);
     if (quoteCode === 34 || quoteCode === 39) {
       const closingQuote = html.indexOf(html[cursor] ?? '', cursor + 1);
-      if (closingQuote === -1) return html.indexOf('>', from);
+      if (closingQuote === -1) {
+        const fallback = html.indexOf('>', from);
+        return fallback === -1 ? null : { end: fallback, selfClosing: false };
+      }
       cursor = closingQuote + 1;
       continue;
     }
@@ -66,7 +111,7 @@ function findHtmlStartTagEnd(html: string, from: number): number {
       cursor += 1;
     }
   }
-  return -1;
+  return null;
 }
 
 /**
@@ -96,7 +141,7 @@ const RAW_TEXT_TAG_NAMES = new Set([
  * reachable from an HTML document: `svg` and `math` switch the tokenizer into
  * foreign content, and every other tag is HTML unless it is inside one of them.
  */
-type HtmlNamespace = 'html' | 'mathml' | 'svg';
+export type HtmlNamespace = 'html' | 'mathml' | 'svg';
 
 /**
  * How a browser treats an element's children. `html` and `mathml-text` are the
@@ -144,6 +189,9 @@ const SVG_HTML_INTEGRATION_POINT_TAG_NAMES = new Set([
   'foreignobject',
   'title',
 ]);
+
+/** The one MathML element whose `svg` child the dispatcher hands to the HTML rules. */
+const ANNOTATION_XML_ELEMENT_NAME = 'annotation-xml';
 
 /**
  * MathML text integration points. A browser processes their children as HTML
@@ -297,6 +345,21 @@ function readStartTagNamespace(
     return 'html';
   }
 
+  // The tree-construction dispatcher hands a `svg` start tag to the HTML rules
+  // whenever the adjusted current node is a MathML `annotation-xml` element,
+  // whether or not that element is an HTML integration point. The element is
+  // therefore an SVG element even under a foreign encoding, and SVG's content
+  // model applies: an SVG `title`, `desc`, or `foreignObject` below it is an HTML
+  // integration point again. Reading it as MathML kept the title foreign, so an
+  // inert raw-text body under it was scanned as markup and refused.
+  if (
+    innermost?.namespace === 'mathml' &&
+    innermost.name === ANNOTATION_XML_ELEMENT_NAME &&
+    tagName === 'svg'
+  ) {
+    return 'svg';
+  }
+
   if (breaksOutOfForeignContent(tagName, attrs)) {
     // A browser pops foreign elements until the current node is an HTML
     // element, an HTML integration point, or a MathML text integration point,
@@ -351,10 +414,18 @@ function readChildrenContentMode(
   // is not an HTML encoding and the element's children stay foreign content — a
   // `<style>` or `<title>` below it is a foreign element whose body a browser
   // tokenizes as markup. Trimming the value here would hide that markup.
+  //
+  // The value a browser compares is the *parsed* attribute value, so a character
+  // reference is resolved first: `encoding="text&#47;html"` is read as
+  // `text/html` by every user agent and is an HTML encoding, and comparing the raw
+  // markup kept the element foreign and refused an inert document. Decoding does
+  // not loosen the match — the decoded value is still compared untrimmed and for
+  // equality, so padding written as `&#32;` and a charset suffix stay foreign.
   const encoding = readHtmlAttributeValue(attrs, 'encoding');
   if (encoding === null) return 'foreign';
-  return equalsAsciiCaseInsensitive(encoding, 'text/html') ||
-    equalsAsciiCaseInsensitive(encoding, 'application/xhtml+xml')
+  const decodedEncoding = decodeHtmlCharacterReferences(encoding);
+  return equalsAsciiCaseInsensitive(decodedEncoding, 'text/html') ||
+    equalsAsciiCaseInsensitive(decodedEncoding, 'application/xhtml+xml')
     ? 'html'
     : 'foreign';
 }
@@ -368,6 +439,131 @@ function equalsAsciiCaseInsensitive(value: string, expected: string): boolean {
     if (lowered !== expected.charCodeAt(offset)) return false;
   }
   return true;
+}
+
+/**
+ * The named character references that can contribute a character of a compared
+ * encoding name. `&sol;` is `/` and `&plus;` is `+`, the only two entries of the
+ * WHATWG table that produce a character of `text/html` or `application/xhtml+xml`.
+ */
+const DECODABLE_NAMED_CHARACTER_REFERENCES = new Map<string, string>([
+  ['plus', '+'],
+  ['sol', '/'],
+]);
+
+/**
+ * Resolves the character references in an attribute value, for a comparison that
+ * has to match the value a browser parses.
+ *
+ * A browser decodes character references in an attribute value before anything
+ * reads it, so a comparison against raw markup answers a question no user agent
+ * asks: `encoding="text&#47;html"` is `text/html` to every one of them.
+ *
+ * The decoder is bounded by the comparison it serves. The two compared values are
+ * encoding names, so the only references that can change an answer are the ones
+ * that produce a character of those names. Numeric references can produce any
+ * character and all of them are decoded, in the forms an attribute value accepts
+ * (`&#47;`, `&#047;`, `&#x2F;`, with or without the trailing semicolon, and with
+ * the replacement character for a value an attribute cannot carry). Of the 2125
+ * semicolon-terminated named references in the WHATWG table, exactly two produce
+ * a character that appears in either name, and only those two are decoded: every
+ * other reference decodes to a character outside both names, so decoding it or
+ * leaving it literal cannot make a comparison succeed. That keeps a 2200-entry
+ * table out of a module that ships to the browser, and no comparison can tell the
+ * difference. A named reference without its semicolon is never decoded, because
+ * neither of these two is one of the legacy no-semicolon forms.
+ */
+function decodeHtmlCharacterReferences(value: string): string {
+  if (!value.includes('&')) return value;
+
+  let out = '';
+  let cursor = 0;
+  while (cursor < value.length) {
+    const ampersand = value.indexOf('&', cursor);
+    if (ampersand === -1) {
+      out += value.slice(cursor);
+      break;
+    }
+    out += value.slice(cursor, ampersand);
+    const reference = readHtmlCharacterReferenceAt(value, ampersand);
+    if (reference === null) {
+      out += '&';
+      cursor = ampersand + 1;
+      continue;
+    }
+    out += reference.text;
+    cursor = reference.end;
+  }
+  return out;
+}
+
+/** Reads one character reference at `ampersand`, or `null` when it is literal text. */
+function readHtmlCharacterReferenceAt(
+  value: string,
+  ampersand: number,
+): { end: number; text: string } | null {
+  if (value[ampersand + 1] === '#') {
+    return readNumericCharacterReferenceAt(value, ampersand);
+  }
+
+  for (const [name, text] of DECODABLE_NAMED_CHARACTER_REFERENCES) {
+    const nameEnd = ampersand + 1 + name.length;
+    // A named reference is case-sensitive, and both references decoded here are
+    // semicolon-terminated forms with no legacy no-semicolon spelling.
+    if (value.slice(ampersand + 1, nameEnd) !== name) continue;
+    if (value[nameEnd] !== ';') continue;
+    return { end: nameEnd + 1, text };
+  }
+  return null;
+}
+
+/** Reads a numeric character reference, which an attribute value always decodes. */
+function readNumericCharacterReferenceAt(
+  value: string,
+  ampersand: number,
+): { end: number; text: string } | null {
+  let cursor = ampersand + 2;
+  const hexadecimal = value[cursor] === 'x' || value[cursor] === 'X';
+  if (hexadecimal) cursor += 1;
+
+  const digitsStart = cursor;
+  while (
+    cursor < value.length &&
+    isCharacterReferenceDigit(value.charCodeAt(cursor), hexadecimal)
+  ) {
+    cursor += 1;
+  }
+  if (cursor === digitsStart) return null;
+
+  const codePoint = Number.parseInt(
+    value.slice(digitsStart, cursor),
+    hexadecimal ? 16 : 10,
+  );
+  if (value[cursor] === ';') cursor += 1;
+  return { end: cursor, text: characterReferenceText(codePoint) };
+}
+
+/**
+ * The text a numeric reference produces, for the comparison this decoder serves.
+ * The C1 range is not remapped to Windows-1252 and the null and surrogate values
+ * become the replacement character, exactly as a browser reads them; no remapped
+ * value is a character of a compared encoding name, so the difference cannot
+ * change a comparison's answer.
+ */
+function characterReferenceText(codePoint: number): string {
+  if (!Number.isFinite(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) {
+    return '\uFFFD';
+  }
+  if (codePoint >= 0xd800 && codePoint <= 0xdfff) return '\uFFFD';
+  return String.fromCodePoint(codePoint);
+}
+
+/** A decimal or hexadecimal digit, as a numeric character reference reads it. */
+function isCharacterReferenceDigit(code: number, hexadecimal: boolean): boolean {
+  if (code >= 48 && code <= 57) return true;
+  if (!hexadecimal) return false;
+  const lowered = code >= 65 && code <= 90 ? code + 32 : code;
+  return lowered >= 97 && lowered <= 102;
 }
 
 /** Records an element as open, counting it by name. */
@@ -529,10 +725,10 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
       ) {
         nameEnd += 1;
       }
-      const endTagEnd = findHtmlStartTagEnd(html, nameEnd);
-      if (endTagEnd === -1) return;
+      const endTag = readHtmlStartTagBoundary(html, nameEnd);
+      if (endTag === null) return;
       closeHtmlElement(open, html.slice(nameStart + 1, nameEnd).toLowerCase());
-      cursor = endTagEnd + 1;
+      cursor = endTag.end + 1;
       continue;
     }
     if (!isAsciiAlpha(firstNameChar)) {
@@ -548,20 +744,26 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
       nameEnd += 1;
     }
 
-    const tagEnd = findHtmlStartTagEnd(html, nameEnd);
-    if (tagEnd === -1) return;
+    const tag = readHtmlStartTagBoundary(html, nameEnd);
+    if (tag === null) return;
 
     const tagName = html.slice(nameStart, nameEnd);
-    const attrs = html.slice(nameEnd, tagEnd);
+    const attrs = html.slice(nameEnd, tag.end);
+    const lowered = tagName.toLowerCase();
+    // The namespace is resolved before the tag is reported, because it is part of
+    // what a reader has to know: an `script` element is external through a
+    // different attribute in each namespace, and a foreign element's content is
+    // markup rather than raw text.
+    const namespace = readStartTagNamespace(lowered, attrs, open);
     yield {
       attrs,
-      end: tagEnd + 1,
+      end: tag.end + 1,
+      namespace,
+      selfClosing: tag.selfClosing,
       start: tagStart,
       tagName,
     };
 
-    const lowered = tagName.toLowerCase();
-    const namespace = readStartTagNamespace(lowered, attrs, open);
     if (namespace === 'html') {
       // The self-closing flag is ignored on an HTML element, so only a void
       // element is left out of the open stack. An HTML element is remembered only
@@ -574,7 +776,7 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
           namespace,
         });
       }
-    } else if (!attrs.endsWith('/')) {
+    } else if (!tag.selfClosing) {
       // In foreign content the self-closing flag is honored, so `<path/>` is
       // complete and `<g>` stays open.
       pushHtmlElement(open, {
@@ -586,8 +788,8 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
 
     cursor =
       namespace === 'html' && RAW_TEXT_TAG_NAMES.has(lowered)
-        ? findRawTextEnd(html, tagEnd + 1, lowered)
-        : tagEnd + 1;
+        ? findRawTextEnd(html, tag.end + 1, lowered)
+        : tag.end + 1;
   }
 }
 
@@ -637,6 +839,34 @@ export function readHtmlAttributeValue(
     }
   }
   return null;
+}
+
+/**
+ * Reports whether a `script` start tag's own content is the script — whether the
+ * element has an inline body that no external resource supersedes.
+ *
+ * The answer depends on the namespace the element is inserted in, because the
+ * attribute that makes a script external is namespace-specific:
+ *
+ * - An HTML `script` is external through `src`, and a browser never runs the body
+ *   of an element that has it: `<script src="…">fallback</script>` is a fallback
+ *   for an asset that never loads, not inline code.
+ * - An SVG `script` is external through `href`/`xlink:href` and ignores `src`,
+ *   which is not an SVG script attribute. `<svg><script src="…">code</script>`
+ *   therefore runs `code`, and only the `href` forms leave the body unrun. A
+ *   self-closed foreign element is complete at its `>`, so it has no body at all.
+ * - A MathML `script` runs in no engine — MathML Core defines no `script`
+ *   element — but its content is what would run if one did, so it counts as an
+ *   inline body here and each consumer decides what to do with that.
+ */
+export function hasInlineScriptBody(tag: HtmlStartTag): boolean {
+  if (tag.namespace === 'svg') {
+    if (hasHtmlAttribute(tag.attrs, 'href') || hasHtmlAttribute(tag.attrs, 'xlink:href')) {
+      return false;
+    }
+    return !tag.selfClosing;
+  }
+  return !hasHtmlAttribute(tag.attrs, 'src');
 }
 
 export function findInlineEventAttribute(attrs: string): string | null {

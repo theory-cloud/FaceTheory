@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import {
   findInlineEventAttribute,
   hasHtmlAttribute,
+  hasInlineScriptBody,
   htmlStartsWithAsciiCaseInsensitive,
   isHtmlEndTagBoundary,
   readHtmlAttributeValue,
@@ -271,14 +272,16 @@ function validateNoInlineScriptElements(
     const tagName = startTag.tagName.toLowerCase();
     if (tagName !== SCRIPT_TAG_NAME) continue;
 
-    // A browser ignores a script element's body when the element has `src`: the
-    // body is the source a document supplies in case the external asset never
-    // loads, and no user agent runs it. `<script src="…">fallback</script>` is
-    // therefore not inline executable code, and refusing it refused a legitimate
-    // document. What the scan still refuses is the code that does run: an inline
-    // script element, which is any `src`-less script other than the nonce-carried
-    // head JSON-LD data block.
-    if (hasHtmlAttribute(startTag.attrs, 'src')) continue;
+    // A script element whose content an external resource supersedes is not
+    // inline executable code, and refusing it refused a legitimate document: an
+    // HTML `<script src="…">fallback</script>` never runs its body. Which
+    // attribute makes the element external depends on the namespace it is
+    // inserted in — `src` for HTML, `href`/`xlink:href` for SVG, where `src` is
+    // not an attribute and `<svg><script src="…">code</script>` runs `code` — and
+    // a self-closed foreign element has no body at all. What the scan still
+    // refuses is the code that does run: a script element whose own content is the
+    // script, other than the nonce-carried head JSON-LD data block.
+    if (!hasInlineScriptBody(startTag)) continue;
 
     if (isNonceCarriedHeadJsonLdScript(startTag, normalizedExpectedNonce, isInsideHead)) {
       continue;
