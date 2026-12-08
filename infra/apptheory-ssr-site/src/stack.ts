@@ -90,10 +90,10 @@ export class FaceTheoryAppTheorySsrSiteStack extends Stack {
       cacheControl: [s3deploy.CacheControl.fromString('public,max-age=31536000,immutable')],
     });
 
-    // The manifest and SSG deployments share the assets bucket root with each
-    // other and with the `assets` prefix deployment. A pruning deployment at
-    // the bucket root would delete every object another deployment placed
-    // there, so only the prefix-scoped assets deployment may prune.
+    // The manifest deployment writes the assets bucket root and shares it with
+    // the `assets` prefix deployment. A pruning deployment at the bucket root
+    // would delete every object another deployment placed there, so the root
+    // deployment never prunes.
     const manifestDir = requireDir('vite manifest', '../deploy/vite-manifest');
     new s3deploy.BucketDeployment(this, 'AssetsDeploymentManifest', {
       sources: [s3deploy.Source.asset(manifestDir)],
@@ -103,12 +103,19 @@ export class FaceTheoryAppTheorySsrSiteStack extends Stack {
       cacheControl: [s3deploy.CacheControl.fromString('public,max-age=0,must-revalidate')],
     });
 
-    const ssgDir = requireDir('ssg hydration data', '../deploy/ssg');
+    // SSG hydration data is the one prefix this deployment owns exclusively:
+    // nothing else writes `_facetheory/data/`, and the edge serves it from the
+    // assets origin. Deploying `deploy/ssg` at the bucket root forced `prune:
+    // false` — retiring a page then left its data readable at
+    // `/_facetheory/data/<page>.json` forever — so the deployment is scoped to
+    // the prefix it owns and prunes it. The keys it writes are unchanged
+    // (`deploy/ssg` contains only `_facetheory/data/`).
+    const ssgDir = requireDir('ssg hydration data', '../deploy/ssg/_facetheory/data');
     new s3deploy.BucketDeployment(this, 'AssetsDeploymentSsgData', {
       sources: [s3deploy.Source.asset(ssgDir)],
       destinationBucket: assetsBucket,
-      destinationKeyPrefix: '',
-      prune: false,
+      destinationKeyPrefix: '_facetheory/data',
+      prune: true,
       // Reasonable default for build output; tune per environment.
       cacheControl: [s3deploy.CacheControl.fromString('public,max-age=0,s-maxage=600')],
     });

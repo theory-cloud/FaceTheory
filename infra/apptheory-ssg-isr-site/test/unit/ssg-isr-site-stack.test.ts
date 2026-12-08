@@ -277,14 +277,16 @@ test('H3: SSG+ISR stack synth is snapshotted', async () => {
   );
   assert.equal(
     ssgSidecarDeployment.Prune,
-    false,
-    'the sidecar deployment shares the assets bucket with other deployments and must not prune',
+    true,
+    'the sidecar deployment owns the _facetheory/data prefix, so it retires sidecars of pages it no longer ships',
   );
 
   // The manifest deployment writes the Vite manifest at the assets bucket root.
   // CDK's prune runs `s3 sync --delete` over the destination prefix, so pruning
   // at the root would delete the `assets/*` and `_facetheory/data/*` objects the
-  // other deployments placed. Only the prefix-scoped assets deployment may prune.
+  // other deployments placed. Only a deployment scoped to a prefix it owns alone
+  // may prune, which is why the root deployment and the shared `isr/` prefix
+  // deployment never do.
   const immutableAssetsDeployment = findBucketDeployment(
     template,
     'AssetsDeploymentImmutableCustomResource',
