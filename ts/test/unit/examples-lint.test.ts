@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { execFile } from 'node:child_process';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -671,4 +672,81 @@ test('repro_FT-R2R2-08: a comment frame closes where a browser closes it', async
     [],
     'comment text creates no annotation to enumerate',
   );
+});
+
+// CRLF annotations.
+//
+// `repro_FT-R2R2-09`: `readSourceFile` indexes the state scan against
+// `content.split('\n')`, and a CRLF file leaves `\r` on every line. A JavaScript
+// `.` does not match `\r`, so `(\S.*)$` stopped matching and every annotation in
+// a CRLF file was lost. The line split is unchanged (one state per physical line,
+// as before); only the trailing carriage return is stripped from the line text.
+test('repro_FT-R2R2-09: an annotation is honoured under LF and under CRLF', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'examples-lint-crlf-'));
+  try {
+    const body = [
+      'export const gate = () => ({',
+      '  // examples-lint-allow: no-hardcoded-authorized-guard - CRLF must not lose the exemption',
+      "  ok: true,",
+      "  plane: 'staff',",
+      '});',
+      '',
+    ].join('\n');
+
+    for (const [label, newline] of [
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+    ] as const) {
+      const file = path.join(directory, `annotated-${label}.ts`);
+      const content = body.replace(/\n/g, newline);
+      await writeFile(file, content, 'utf8');
+      assert.ok(content.includes('\r\n') === (newline === '\r\n'));
+
+      const result = await runLint(['--json', '--path', file]);
+      assert.equal(result.code, 0, `${label}: ${result.stderr}`);
+      const parsed = JSON.parse(result.stdout) as {
+        findings: unknown[];
+        annotations: Array<{ scope: string; ruleId: string }>;
+      };
+      assert.deepEqual(parsed.findings, [], `${label} reports nothing`);
+      assert.deepEqual(
+        parsed.annotations.map((entry) => ({ scope: entry.scope, ruleId: entry.ruleId })),
+        [{ scope: 'line', ruleId: 'no-hardcoded-authorized-guard' }],
+        `${label} honours the annotation`,
+      );
+    }
+
+    // The negative control: CRLF handling must not turn literal text into an
+    // annotation.
+    for (const [label, newline] of [
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+    ] as const) {
+      const file = path.join(directory, `literal-${label}.ts`);
+      const content = [
+        'export const banner = `',
+        '  // examples-lint-allow-file: no-hardcoded-authorized-guard - literal text, not a comment',
+        '`;',
+        'export const gate = () => ({ ok: true });',
+        '',
+      ]
+        .join('\n')
+        .replace(/\n/g, newline);
+      await writeFile(file, content, 'utf8');
+
+      const result = await runLint(['--json', '--path', file]);
+      assert.equal(result.code, 1, `${label}: a literal marker must not exempt`);
+      const parsed = JSON.parse(result.stdout) as {
+        findings: Array<{ ruleId: string }>;
+        annotations: unknown[];
+      };
+      assert.deepEqual(parsed.annotations, [], `${label} creates no annotation`);
+      assert.deepEqual(
+        parsed.findings.map((entry) => entry.ruleId),
+        ['no-hardcoded-authorized-guard'],
+      );
+    }
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
 });

@@ -40,7 +40,10 @@
 // annotations. Every physical line gets exactly one start state,
 // including a line that a string or template line continuation swallows: the
 // states are indexed by physical line, so a newline that went unrecorded would
-// slide every later line onto its predecessor and read literal text as code. The
+// slide every later line onto its predecessor and read literal text as code. A
+// CRLF file keeps its carriage return on every physical line unless it is
+// stripped, and a `.` does not match a carriage return, so the line text is
+// stripped of trailing carriage returns without changing the line count. The
 // scan fails closed: a construct it cannot place in code is treated as non-code,
 // so a marker there simply cannot exempt.
 // Every honoured exemption is enumerable through `--json` (`annotations`), so a
@@ -195,9 +198,27 @@ export const LINE_STATE = Object.freeze({
  * from becoming annotations.
  */
 export function lineCommentText(line) {
-  const trimmed = String(line ?? '').trimStart();
+  const trimmed = stripTrailingCarriageReturns(String(line ?? '')).trimStart();
   if (!trimmed.startsWith('//')) return null;
   return trimmed.slice(2);
+}
+
+/**
+ * Drops the carriage returns a CRLF file leaves at the end of a physical line.
+ *
+ * The scan indexes one state per `\n`-separated physical line, so the line
+ * splitting itself must stay `content.split('\n')`. That split leaves the `\r`
+ * of a CRLF ending on every line, and a JavaScript `.` does not match a carriage
+ * return, so an annotation pattern anchored at the end of the line (`(\S.*)$`)
+ * stopped matching and every annotation in a CRLF file was silently lost — the
+ * file's real exemption was refused rather than honoured. Removing the trailing
+ * carriage returns here changes no line count, so the one-state-per-line
+ * invariant is untouched.
+ */
+function stripTrailingCarriageReturns(text) {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 13) end -= 1;
+  return end === text.length ? text : text.slice(0, end);
 }
 
 const JSX_EXTENSIONS = new Set(['.tsx', '.jsx']);
@@ -898,7 +919,7 @@ function matchingLines(file, patterns) {
  * suppress one silently.
  */
 export function readSourceFile(relativePath, content) {
-  const lines = content.split('\n');
+  const lines = content.split('\n').map(stripTrailingCarriageReturns);
   const lineStates = scanLineStates(relativePath, content);
   const annotations = new Map();
   const fileAnnotations = new Map();
