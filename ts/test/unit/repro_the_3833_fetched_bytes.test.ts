@@ -214,6 +214,16 @@ test('repro_THE-3833: a caller holding a body is told what to do with it', () =>
   );
 });
 
+/** The message the contract error carries, or a failure when it does not throw. */
+function contractErrorFor(value: string): string {
+  try {
+    validateFaceNavigationCspDocument(value, restrictedPolicy());
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  assert.fail(`expected a contract error, got an admission for ${String(value)}`);
+}
+
 test('repro_THE-3833: input that is not markup is a contract error, not a pass', () => {
   const dom = new JSDOM(document('<a href="javascript&#58;alert(1)">go</a>'));
   try {
@@ -225,17 +235,16 @@ test('repro_THE-3833: input that is not markup is a contract error, not a pass',
       [null, 'null'],
       [undefined, 'undefined'],
     ] as const) {
-      assert.throws(
-        () =>
-          // The cast is the misuse under test: a caller reaching around the types.
-          validateFaceNavigationCspDocument(value as unknown as string, restrictedPolicy()),
+      // The cast is the misuse under test: a caller reaching around the types.
+      const message = contractErrorFor(value as unknown as string);
+      assert.match(
+        message,
         /refused to screen markup that is not a string/,
         `expected a contract error for ${description}`,
       );
-      assert.throws(
-        () => validateFaceNavigationCspDocument(value as unknown as string, restrictedPolicy()),
-        new RegExp(description.replace(/[[\]]/g, '\\$&')),
-        `the error should name what it received: ${description}`,
+      assert.ok(
+        message.includes(description),
+        `the error should name what it received (${description}): ${message}`,
       );
     }
   } finally {
