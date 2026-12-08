@@ -345,12 +345,29 @@ function readChildrenContentMode(
   if (MATHML_TEXT_INTEGRATION_POINT_TAG_NAMES.has(tagName)) return 'mathml-text';
   if (tagName !== 'annotation-xml') return 'foreign';
 
-  const encoding = String(readHtmlAttributeValue(attrs, 'encoding') ?? '')
-    .trim()
-    .toLowerCase();
-  return encoding === 'text/html' || encoding === 'application/xhtml+xml'
+  // `annotation-xml` is an HTML integration point only for an HTML encoding, and
+  // a browser compares the attribute value with an ASCII case-insensitive *exact*
+  // match. Surrounding whitespace is part of the value, so `encoding=" text/html "`
+  // is not an HTML encoding and the element's children stay foreign content — a
+  // `<style>` or `<title>` below it is a foreign element whose body a browser
+  // tokenizes as markup. Trimming the value here would hide that markup.
+  const encoding = readHtmlAttributeValue(attrs, 'encoding');
+  if (encoding === null) return 'foreign';
+  return equalsAsciiCaseInsensitive(encoding, 'text/html') ||
+    equalsAsciiCaseInsensitive(encoding, 'application/xhtml+xml')
     ? 'html'
     : 'foreign';
+}
+
+/** Exact ASCII case-insensitive comparison, as the HTML parsing rules compare them. */
+function equalsAsciiCaseInsensitive(value: string, expected: string): boolean {
+  if (value.length !== expected.length) return false;
+  for (let offset = 0; offset < expected.length; offset += 1) {
+    const actualCode = value.charCodeAt(offset);
+    const lowered = actualCode >= 65 && actualCode <= 90 ? actualCode + 32 : actualCode;
+    if (lowered !== expected.charCodeAt(offset)) return false;
+  }
+  return true;
 }
 
 /** Records an element as open, counting it by name. */
