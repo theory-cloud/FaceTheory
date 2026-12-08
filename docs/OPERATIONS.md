@@ -68,6 +68,8 @@ FaceTheory `createFaceApp({ observability: ... })` supports:
   - `facetheory.isr.cache` counter for ISR responses (tags include `state: hit|miss|stale|wait-hit|stale-metadata-error`, `route_pattern`, and `status`)
   - `facetheory.isr.regeneration_ms` timing for ISR regeneration attempts, distinct from Face render timing and tagged with `outcome`
   - `facetheory.isr.lease_contention` counter when an ISR request observes another active regeneration lease
+  - `facetheory.isr.cache_bypass` counter when an ISR request renders without touching the shared cache (tags include `reason: method|request-body`, `route_pattern`, and `method`)
+  - every ISR metric's `method` tag is the bounded, normalized method label the cache identity uses (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE`, `CONNECT`), and any other request method reports `OTHER`. A request method is caller input, so the raw string is never a tag value and cannot create metric cardinality.
   - `facetheory.stream_error` counter when a non-strict streaming body fails after bytes have started
   - `route_pattern` is always the matched route template (for example `/items/{id}`, including trailing-slash redirects to a matched route). Unmatched requests (404s) share the fixed label `unmatched` so arbitrary request paths cannot create metric cardinality; the full request path is reported only in the `path` field of the structured log records.
 - `observability.log(record)` also receives `event: "facetheory.stream_error"` when a non-strict streaming response emits the bounded `<template data-facetheory-stream-error="true">` marker after a body failure. This log is emitted in addition to the historical `console.error` and the response bytes remain unchanged by telemetry hooks.

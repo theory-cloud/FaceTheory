@@ -1135,7 +1135,7 @@ function emitIsrLeaseContentionMetric(
     name: 'facetheory.isr.lease_contention',
     value: 1,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       policy: runtimeOptions.lockContentionPolicy,
     },
@@ -1144,6 +1144,32 @@ function emitIsrLeaseContentionMetric(
 
 function normalizeIsrRequestMethod(value: string | undefined): string {
   return String(value ?? 'GET').trim().toUpperCase() || 'GET';
+}
+
+/**
+ * Method labels an ISR metric may carry. A request method is caller input, so a
+ * raw method in a metric tag is an unbounded tag value: one padding or case
+ * variant - or a long arbitrary string - per request would multiply every metric
+ * series. The label is normalized the same way the cache identity normalizes it
+ * (`GET`, `HEAD`, `POST`, …) and anything outside that bounded set collapses to
+ * `OTHER`, which is the useful signal ("not a method the cache represents")
+ * without the cardinality.
+ */
+const ISR_METRIC_METHOD_LABELS: ReadonlySet<string> = new Set([
+  'GET',
+  'HEAD',
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+  'OPTIONS',
+  'TRACE',
+  'CONNECT',
+]);
+
+function boundedIsrMethodLabel(value: string | undefined): string {
+  const method = normalizeIsrRequestMethod(value);
+  return ISR_METRIC_METHOD_LABELS.has(method) ? method : 'OTHER';
 }
 
 /**
@@ -1184,7 +1210,7 @@ function emitIsrBypassMetric(
     name: 'facetheory.isr.cache_bypass',
     value: 1,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       reason: method === 'GET' || method === 'HEAD' ? 'request-body' : 'method',
     },
@@ -1235,7 +1261,7 @@ function emitIsrQueryVariantCapMetric(
     name: 'facetheory.isr.query_variant_cap',
     value: 1,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       limit: String(runtimeOptions.maxQueryVariantsPerRoute),
     },
@@ -1252,7 +1278,7 @@ function emitIsrRegenerationMetric(
     name: 'facetheory.isr.regeneration_ms',
     value: durationMs,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       outcome,
     },
