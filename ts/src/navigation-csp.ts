@@ -322,8 +322,7 @@ function isInlineExecutableScript(
   if (!script.inlineBody) return false;
 
   const type = findHtmlAttributeValue(attributes, 'type');
-  const mediaType = String(type ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
-  if (!EXECUTABLE_SCRIPT_TYPES.has(mediaType)) return false;
+  if (!EXECUTABLE_SCRIPT_TYPES.has(readScriptMediaType(type))) return false;
 
   const nonce = findHtmlAttributeValue(attributes, 'nonce');
   if (nonce === null) return true;
@@ -349,6 +348,33 @@ function findHtmlAttributeValue(
     if (attribute.name.toLowerCase() === name) return attribute.value ?? '';
   }
   return null;
+}
+
+/**
+ * The MIME type essence of a `script` element's `type`, as a browser reads it
+ * when it decides whether the element is a classic script or an inert data block.
+ *
+ * Two steps, in this order, because that is the order a browser applies them:
+ *
+ * - The attribute value is *parsed* before anything tests it, so character
+ *   references are resolved first. `type="text&#47;javascript"` is
+ *   `text/javascript`, which a browser executes; reading the raw markup answered
+ *   "not an executable type" and admitted inline script the destination's own
+ *   policy blocked.
+ * - A MIME type is compared by its essence: parameters start at the first `;` and
+ *   surrounding whitespace is not part of it, so `text/javascript;charset=utf-8`
+ *   is still `text/javascript`. The raw comparison had the same gap in the other
+ *   direction: an encoded `&#59;` hid the parameter and the type read as a data
+ *   block.
+ *
+ * A `type` that is absent or empty names the classic script and stays executable,
+ * exactly as it was before: that is the element shape the screen refuses most
+ * of all.
+ */
+function readScriptMediaType(type: string | null): string {
+  if (type === null) return '';
+  const essence = decodeHtmlAttributeValue(type).split(';', 1)[0] ?? '';
+  return essence.trim().toLowerCase();
 }
 
 function readSnapshotAttributes(attrs: FaceAttributes): HtmlAttribute[] {
