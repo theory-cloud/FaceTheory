@@ -14,14 +14,24 @@
 //                                      acceptance decision produced
 //
 // What this is: a deterministic, dependency-free source check over the example
-// tree. What this is not: a semantic analyzer. It matches the shapes the four
+// tree. What this is not: a semantic analyzer. It matches the shapes the
 // invariants forbid, and an example that legitimately needs one of those shapes
 // must say so out loud with a reasoned annotation:
 //
 //   // examples-lint-allow: <rule-id> - <why this example is the exception>
+//   // examples-lint-allow-file: <rule-id> - <why this whole file is the exception>
 //
 // The annotation is per rule, per line, and needs a reason; the self-test proves
 // a bare annotation does not silence anything.
+//
+// An annotation is only honoured as its own line comment: the `//` must be the
+// first thing on the line, so the marker text cannot ride along inside a string
+// literal, a template literal, a block comment, or trailing code. That matters
+// because a suppression is a reviewable exemption, not a substring: before this
+// rule a single documentation string could silence an invariant for a whole
+// file. Every honoured exemption is enumerable through `--json`
+// (`annotations`), so a reviewer can audit the live set instead of trusting that
+// nobody quietly widened it.
 //
 // Usage:
 //   node scripts/examples-lint/lint.mjs            # scan the example tree
@@ -118,6 +128,18 @@ const FILE_ANNOTATION_RE =
   /examples-lint-allow-file:\s*([a-z0-9-]+)\s*(?:-|:)\s*(\S.*)$/;
 const MIN_ANNOTATION_REASON = 12;
 
+/**
+ * Returns the text a line contributes as a line comment, or `null` when the line
+ * is not a line comment. Only an own-line `//` counts: the marker is an
+ * exemption a reviewer reads in the source, never a substring of a string
+ * literal, a block comment, or trailing code.
+ */
+export function lineCommentText(line) {
+  const trimmed = String(line ?? '').trimStart();
+  if (!trimmed.startsWith('//')) return null;
+  return trimmed.slice(2);
+}
+
 const MUTATING_METHOD_PATTERNS = [
   /\.(?:post|put|patch|delete)\s*\(/,
   /method\s*:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/,
@@ -192,10 +214,12 @@ function matchingLines(file, patterns) {
 export function readSourceFile(relativePath, content) {
   const lines = content.split('\n');
   const annotations = new Map();
-  const fileAnnotations = new Set();
+  const fileAnnotations = new Map();
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    const fileMatch = FILE_ANNOTATION_RE.exec(line);
+    const comment = lineCommentText(lines[index]);
+    if (comment === null) continue;
+
+    const fileMatch = FILE_ANNOTATION_RE.exec(comment);
     if (fileMatch) {
       const [, ruleId, reason] = fileMatch;
       if (
@@ -203,17 +227,17 @@ export function readSourceFile(relativePath, content) {
         reason &&
         reason.trim().length >= MIN_ANNOTATION_REASON
       ) {
-        fileAnnotations.add(ruleId);
+        fileAnnotations.set(ruleId, reason.trim());
       }
       continue;
     }
 
-    const match = ANNOTATION_RE.exec(line);
+    const match = ANNOTATION_RE.exec(comment);
     if (!match) continue;
     const [, ruleId, reason] = match;
     if (!RULE_IDS.includes(ruleId)) continue;
     if (!reason || reason.trim().length < MIN_ANNOTATION_REASON) continue;
-    annotations.set(index + 1, ruleId);
+    annotations.set(index + 1, { ruleId, reason: reason.trim() });
   }
 
   return {
@@ -244,13 +268,41 @@ export function lintFile(file) {
   for (const rule of RULES) {
     if (file.fileAnnotations.has(rule.id)) continue;
     for (const entry of rule.check(file)) {
-      const annotatedOnLine = file.annotations.get(entry.line) === rule.id;
-      const annotatedAbove = file.annotations.get(entry.line - 1) === rule.id;
+      const annotatedOnLine = file.annotations.get(entry.line)?.ruleId === rule.id;
+      const annotatedAbove =
+        file.annotations.get(entry.line - 1)?.ruleId === rule.id;
       if (annotatedOnLine || annotatedAbove) continue;
       findings.push(entry);
     }
   }
   return findings;
+}
+
+/**
+ * Every honoured exemption in the scanned set, in path/line order. A suppression
+ * that cannot be enumerated cannot be reviewed, so the same pass that applies the
+ * annotations reports them.
+ */
+export function listAnnotations(file) {
+  const entries = [];
+  for (const [ruleId, reason] of file.fileAnnotations) {
+    entries.push({ path: file.path, line: 1, scope: 'file', ruleId, reason });
+  }
+  for (const [line, annotation] of file.annotations) {
+    entries.push({
+      path: file.path,
+      line,
+      scope: 'line',
+      ruleId: annotation.ruleId,
+      reason: annotation.reason,
+    });
+  }
+  return entries.sort(
+    (left, right) =>
+      left.path.localeCompare(right.path) ||
+      left.line - right.line ||
+      left.ruleId.localeCompare(right.ruleId),
+  );
 }
 
 export function listSourceFiles(target) {
@@ -274,6 +326,7 @@ export function listSourceFiles(target) {
 export function lintPaths(targets, options = {}) {
   const displayRoot = options.displayRoot ?? process.cwd();
   const findings = [];
+  const annotations = [];
   for (const target of targets) {
     for (const filePath of listSourceFiles(target)) {
       const relativePath = path
@@ -285,9 +338,10 @@ export function lintPaths(targets, options = {}) {
         : relativePath;
       const file = readSourceFile(reportedPath, readFileSync(filePath, 'utf8'));
       findings.push(...lintFile(file));
+      annotations.push(...listAnnotations(file));
     }
   }
-  return findings;
+  return { findings, annotations };
 }
 
 function repoRoot() {
@@ -315,10 +369,14 @@ function parseArgs(argv) {
 function main() {
   const options = parseArgs(process.argv.slice(2));
   const root = repoRoot();
-  const findings = lintPaths(options.paths, { displayRoot: root });
+  const { findings, annotations } = lintPaths(options.paths, {
+    displayRoot: root,
+  });
 
   if (options.json) {
-    console.log(JSON.stringify({ rules: RULE_IDS, findings }, null, 2));
+    console.log(
+      JSON.stringify({ rules: RULE_IDS, findings, annotations }, null, 2),
+    );
   } else if (findings.length === 0) {
     console.log(
       `examples-lint: PASS (${RULE_IDS.length} invariants, ${options.paths

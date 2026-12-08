@@ -105,6 +105,98 @@ test('examples-lint: a reasoned file annotation is the only exemption', async ()
   assert.match(bare.stderr, /no-hardcoded-authorized-guard/);
 });
 
+test('examples-lint: a line annotation is honoured only as its own line comment', async () => {
+  const annotated = await runLint([
+    '--path',
+    path.join(FIXTURES, 'no-hardcoded-authorized-guard/line-annotated.ts'),
+  ]);
+  assert.equal(annotated.code, 0, annotated.stderr);
+});
+
+// The negative controls for the annotation grammar. Each of these silenced the
+// rule before the marker was bound to an own-line comment, so each one is the
+// failing-first record for the suppression defect: a marker that is not a
+// reviewable annotation must never exempt anything.
+const NON_COMMENT_MARKERS = ['string-marker.ts', 'block-marker.ts', 'trailing-marker.ts'];
+
+for (const fixture of NON_COMMENT_MARKERS) {
+  test(`examples-lint: ${fixture} does not silence the rule`, async () => {
+    const result = await runLint([
+      '--path',
+      path.join(FIXTURES, 'no-hardcoded-authorized-guard', fixture),
+    ]);
+
+    assert.equal(result.code, 1, result.stdout);
+    assert.match(result.stderr, /no-hardcoded-authorized-guard/);
+  });
+}
+
+test('examples-lint: --json enumerates every honoured exemption', async () => {
+  const result = await runLint([
+    '--json',
+    '--path',
+    path.join(FIXTURES, 'no-hardcoded-authorized-guard/annotated.ts'),
+    '--path',
+    path.join(FIXTURES, 'no-hardcoded-authorized-guard/line-annotated.ts'),
+  ]);
+
+  assert.equal(result.code, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout) as {
+    annotations: Array<{
+      path: string;
+      line: number;
+      scope: string;
+      ruleId: string;
+      reason: string;
+    }>;
+  };
+  assert.deepEqual(
+    parsed.annotations.map((entry) => ({
+      file: path.basename(entry.path),
+      scope: entry.scope,
+      ruleId: entry.ruleId,
+    })),
+    [
+      {
+        file: 'annotated.ts',
+        scope: 'file',
+        ruleId: 'no-hardcoded-authorized-guard',
+      },
+      {
+        file: 'line-annotated.ts',
+        scope: 'line',
+        ruleId: 'no-hardcoded-authorized-guard',
+      },
+    ],
+  );
+  for (const entry of parsed.annotations) {
+    assert.ok(entry.reason.length >= 12, 'an exemption carries a reason');
+  }
+});
+
+test('examples-lint: the live example tree declares exactly one audited exemption', async () => {
+  const result = await runLint(['--json']);
+
+  assert.equal(result.code, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout) as {
+    annotations: Array<{ path: string; scope: string; ruleId: string }>;
+  };
+  assert.deepEqual(
+    parsed.annotations.map((entry) => ({
+      path: entry.path,
+      scope: entry.scope,
+      ruleId: entry.ruleId,
+    })),
+    [
+      {
+        path: 'ts/examples/control-plane-host-owned-contracts/handler.ts',
+        scope: 'file',
+        ruleId: 'no-hardcoded-authorized-guard',
+      },
+    ],
+  );
+});
+
 test('examples-lint: --json reports the rule ids and findings', async () => {
   const result = await runLint([
     '--json',
