@@ -82,9 +82,10 @@ test('repro_ADV-666-01: a session cookie minted from the public key is accepted 
     null,
     'a forged cookie must be accepted, because the key is public',
   );
-  assert.equal(exampleHydrationVariant({
+  const variant = exampleHydrationVariant({
     cookies: { [EXAMPLE_HYDRATION_SESSION_COOKIE]: forged },
-  }).hydrationSession, forged);
+  }) as { hydrationSession?: string | null };
+  assert.equal(variant.hydrationSession, forged);
 
   // Negative control: the signature still refuses a malformed cookie, which is
   // the only property the constant actually adds.
