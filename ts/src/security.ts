@@ -5,7 +5,6 @@ import {
   hasHtmlAttribute,
   htmlStartsWithAsciiCaseInsensitive,
   isHtmlEndTagBoundary,
-  isHtmlWhitespace,
   readHtmlAttributeValue,
   scanHtmlStartTags,
   type HtmlStartTag,

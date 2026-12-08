@@ -16,7 +16,7 @@ import test from 'node:test';
 
 import { createFaceApp } from '../../src/app.js';
 import { InMemoryHtmlStore, InMemoryIsrMetaStore } from '../../src/isr.js';
-import type { FaceMetricRecord } from '../../src/types.js';
+import type { FaceMetricRecord } from '../../src/ops.js';
 
 const SANCTIONED_METHOD_LABELS = new Set([
   'GET',

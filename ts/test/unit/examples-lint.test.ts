@@ -562,7 +562,7 @@ test('examples-lint: a genuinely unterminated construct still yields one state p
 // bogus comment the way a browser tokenizes them, and closes each the way a
 // browser closes it.
 test('repro_FT-R2R2-08: a markup comment frame keeps a script annotation readable', async () => {
-  const { LINE_STATE, scanLineStates } = await loadLintParser();
+  const { scanLineStates } = await loadLintParser();
 
   // The failing-first shape: one apostrophe in the comment text, a real
   // own-line annotation in the script below it.
