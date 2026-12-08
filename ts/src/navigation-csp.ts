@@ -579,11 +579,35 @@ function findHtmlAttributeValue(
  * A `type` that is absent or empty names the classic script and stays executable,
  * exactly as it was before: that is the element shape the screen refuses most
  * of all.
+ *
+ * The whitespace a MIME essence ignores is ASCII whitespace, not what
+ * `String.prototype.trim` removes. `trim()` also strips U+00A0 NO-BREAK SPACE, which
+ * is not whitespace to a MIME parser, so `type="text/javascript\u00A0"` used to read
+ * as `text/javascript` and be refused as an executable classic script — while a
+ * browser reads it as a media type no engine executes. Google Chrome 159.0.8154.59
+ * headless, appending one inline script per spelling: `text/javascript` and
+ * `text/javascript ` (ASCII space) run; `text/javascript\u00A0` and
+ * `\u00A0text/javascript` do not, and neither do the parameterised spellings below.
+ * jsdom agrees on the `type` property. Trimming only TAB, LF, FF, CR, and SPACE keeps
+ * the refusal on what a browser executes and stops refusing an inert data block.
  */
 function readScriptMediaType(type: string | null): string {
   if (type === null) return '';
   const essence = decodeHtmlAttributeValue(type).split(';', 1)[0] ?? '';
-  return essence.trim().toLowerCase();
+  return trimAsciiWhitespace(essence).toLowerCase();
+}
+
+/** Strips leading and trailing ASCII whitespace: TAB, LF, FF, CR, SPACE. */
+function trimAsciiWhitespace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && isAsciiWhitespaceCode(value.charCodeAt(start))) start += 1;
+  while (end > start && isAsciiWhitespaceCode(value.charCodeAt(end - 1))) end -= 1;
+  return value.slice(start, end);
+}
+
+function isAsciiWhitespaceCode(code: number): boolean {
+  return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
 }
 
 function readSnapshotAttributes(attrs: FaceAttributes): HtmlAttribute[] {
