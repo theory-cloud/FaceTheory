@@ -5,23 +5,23 @@
         "bash",
         "scripts/verify-examples-local.sh"
       ],
-      "durationSeconds": 235.241,
+      "durationSeconds": 236.934,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T03:00:40Z",
+      "finishedAt": "2026-12-08T11:37:48Z",
       "id": "examples-local-harness",
-      "inputsDigest": "sha256:868089f73b421cd60408df833b007c745dda2d87bc7920540ab12ed2c491be6a",
-      "logDigest": "sha256:c7d2cd22b6bd5ff966b57fc3a79f561d36574d9a737306b34a72e19146ab4b9c",
-      "logRef": "gov-infra/evidence/local/examples-local-examples-local-harness-20261208T025645Z-37294.log",
+      "inputsDigest": "sha256:83867f18ef082cc145a37d6607a691f677cf827c9567086d41b1f1d8d130b145",
+      "logDigest": "sha256:85528c15cac6487bed3876a04785fb062443e1066f8f128e880a2d311a71bdc8",
+      "logRef": "gov-infra/evidence/local/examples-local-examples-local-harness-20261208T113351Z-94473.log",
       "reused": false,
-      "startedAt": "2026-12-08T02:56:45Z"
+      "startedAt": "2026-12-08T11:33:51Z"
     }
   ],
   "consumed": [],
   "description": "Local examples harness: the harness self-test, every configured example and infra row through the released AppTheory local runner whose tag scripts/local/examples-local.json pins, and the teardown",
   "environment": {
     "go": "go1.27.4",
-    "node": "v24.21.0",
+    "node": "v24.13.1",
     "platform": {
       "arch": "arm64",
       "os": "darwin"
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-08T03:00:40Z",
+  "recordedAt": "2026-12-08T11:37:48Z",
   "releaseOnly": {
     "digest": "sha256:e6207b310cb4a25c7e9d1eb08e9ba4eb5db7fbd3c780c4766ad08b8c9f3e0e6e",
     "fileCount": 16,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:d2989e3236d9c42ad1ffeea282ed2604e353531eae592900421e6a04f3349ef3",
-    "fileCount": 610,
+    "digest": "sha256:40368033082699b9961bb633a54646a1c69ff5b5055f0e6c506782ea1f91fe4e",
+    "fileCount": 616,
     "paths": [
       ".go-version",
       "Makefile",
@@ -59,8 +59,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:9b87fc69ea6c3a1b59b1e7294c956510125262711d195c4bb1d620a41c6d9e92",
-    "fileCount": 848
+    "digest": "sha256:e5e6a6be15b55bdd5157aa8cdaa5f660b0ea2e161f4ac9597e29190e5b098e78",
+    "fileCount": 879
   },
   "verdict": "PASS"
 }

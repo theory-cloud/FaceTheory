@@ -1037,7 +1037,7 @@
         },
         "DestinationBucketKeyPrefix": "_facetheory/data",
         "WaitForDistributionInvalidation": true,
-        "Prune": false,
+        "Prune": true,
         "SystemMetadata": {
           "cache-control": "public,max-age=0,s-maxage=600"
         },

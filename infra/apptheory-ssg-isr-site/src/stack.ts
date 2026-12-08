@@ -162,14 +162,17 @@ export class FaceTheoryAppTheorySsgIsrSiteStack extends Stack {
     // `_facetheory/data/<page>.json`) is fetched through the `/_facetheory/data/*`
     // path pattern, which the edge routes to the assets bucket origin, not the ISR
     // html store. Deploy the sidecars to that bucket under the exact
-    // `_facetheory/data` prefix. The assets bucket is shared with the immutable
-    // assets and manifest deployments, so this deployment must not prune.
+    // `_facetheory/data` prefix. That prefix is the one the assets bucket gives
+    // this deployment exclusively - `assets/*` and the root manifest are written
+    // by the other deployments - so it is also the one prefix here that prunes:
+    // with pruning off, retiring a page left its hydration data readable at
+    // `/_facetheory/data/<page>.json` for as long as the bucket lives.
     const ssgSidecarDir = requireDir('ssg hydration sidecars', '../deploy/ssg/_facetheory/data');
     new s3deploy.BucketDeployment(this, 'AssetsDeploymentSsgSidecars', {
       sources: [s3deploy.Source.asset(ssgSidecarDir)],
       destinationBucket: assetsBucket,
       destinationKeyPrefix: '_facetheory/data',
-      prune: false,
+      prune: true,
       cacheControl: [s3deploy.CacheControl.fromString('public,max-age=0,s-maxage=600')],
     });
 

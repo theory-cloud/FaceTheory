@@ -8,8 +8,8 @@
 // token's request variant includes the session, so a replay without the cookie
 // is a variant mismatch and the framework answers 404.
 //
-// WHAT THIS IS NOT: authentication. The session here identifies a browsing
-// session, not a principal - operator identity is
+// WHAT THIS IS NOT: authentication, and not a security boundary. The session
+// here identifies a browsing session, not a principal - operator identity is
 // `example-operator-session.ts`, and a real deployment establishes this session
 // in its own transport middleware (or reuses the session its IdP already set).
 //
@@ -19,6 +19,16 @@
 // knob here is exactly the anti-pattern this milestone removes. A real
 // deployment supplies its own secret from its configuration store, which is a
 // host responsibility the example states instead of pretending to satisfy.
+//
+// The property these examples demonstrate, and the only one they carry, is
+// REPLAY BINDING: the sidecar token's variant hash is derived from the session
+// cookie, so a client that presents the URL without that cookie - or with a
+// different one - is a variant mismatch and the framework answers 404. Because
+// both example keys are public, this is not FORGERY RESISTANCE: a reader of this
+// source can mint a session cookie and the matching sidecar token themselves.
+// A public example constant cannot make a forged pair distinguishable from an
+// issued one, and claiming otherwise would teach the opposite of the host
+// responsibility above. `repro_ADV-666-01` pins both halves of that statement.
 
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
@@ -37,9 +47,11 @@ export const EXAMPLE_HYDRATION_SESSION_COOKIE =
 
 /**
  * EXAMPLE ONLY - NOT A SECRET. The session cookie is signed with this public
- * constant so a replay attempt cannot be distinguished from a forged cookie by
- * guessing the key; the security property is the *binding* between the URL and
- * the cookie, not the secrecy of this key.
+ * constant. The signature keeps a *malformed* cookie from being read as a
+ * session; it does not keep a *forged* one out, because the key is in this file.
+ * What the constant demonstrates is the binding between the sidecar URL and the
+ * cookie, and a deployment that wants the signature to mean something supplies
+ * its own secret.
  */
 export const EXAMPLE_ONLY_HYDRATION_SESSION_KEY =
   'facetheory-example-only-hydration-session-key-not-a-secret-do-not-reuse';
@@ -48,8 +60,9 @@ export const EXAMPLE_ONLY_HYDRATION_SESSION_KEY =
  * EXAMPLE ONLY - NOT A SECRET. The strict-CSP sidecar token is signed with this
  * public constant. It replaces the literal each example used to ship, which read
  * like a secret while being just as public; the honest form is a name and a note
- * that says so. A deployment supplies its own sidecar secret from its
- * configuration store.
+ * that says so. Anyone can sign a token with it, so the token proves which
+ * variant a sidecar belongs to and nothing about who asked for it. A deployment
+ * supplies its own sidecar secret from its configuration store.
  */
 export const EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET =
   'facetheory-example-only-strict-csp-sidecar-signing-key-not-a-secret-do-not-reuse';

@@ -25,7 +25,7 @@ This document is contract-only.
 
 The runnable examples are the reference curriculum: patterns that ship there get
 copied. FaceTheory enforces the same four example invariants as AppTheory and
-TableTheory:
+TableTheory, plus one of its own:
 
 | Invariant | Rule id | What it refuses |
 | --- | --- | --- |
@@ -33,6 +33,15 @@ TableTheory:
 | No public test seam | `no-public-test-seam` | a public `/_test`, `/_debug`, or `/_state` route without an environment gate |
 | No middleware-skipping route | `no-middleware-skipping-route` | a server that builds a FaceTheory app and then answers requests itself |
 | No hardcoded authorized guard | `no-hardcoded-authorized-guard` | `state: 'authorized'` / `ok: true` that no credential acceptance produced |
+| No wildcard bind (FaceTheory-local) | `no-wildcard-bind` | an example server that calls `listen(port)` — or binds `'0.0.0.0'`, `'::'`, or an environment-derived host — while advertising `localhost` |
+
+`no-wildcard-bind` is not shared with the sibling frameworks: it exists because
+this repository ships runnable example servers, and an example that binds the
+wildcard address while telling the reader to open `http://localhost:<port>` is
+reachable from every interface on the host. A loopback literal (`'127.0.0.1'`,
+`'::1'`, `'[::1]'`, `'localhost'`) is the accepted form, either as the second
+argument of `listen(port, host, cb)` or as `host:` inside a `listen({ … })`
+options object.
 
 Run it with `make examples-lint` (or `node scripts/examples-lint/lint.mjs`); the
 unit suite runs the same rules plus their positive and negative fixtures. An
@@ -43,7 +52,27 @@ example that genuinely needs one of these shapes must say why, in the file:
 ```
 
 A bare annotation, or a reason shorter than a sentence, does not silence the
-rule.
+rule. The annotation must also be its own line comment in code: the `//` has to
+be the first thing on the line, and the line has to begin in code rather than
+inside a string, a template literal, a block comment, JSX children, or Svelte
+markup. The linter parses the file's lexical state to decide that, so a
+documentation template that merely spells the marker — an own-line `//` inside a
+multiline template literal, say — is source content, not an exemption. A
+suppression is a reviewed exemption, not a substring.
+
+That parse gives every physical line exactly one start state, and it keeps one
+for a line a string or template line continuation swallows: a backslash at the
+end of a line continues the literal, so the next physical line begins still
+inside it, and a `//`-looking line there is literal text. The states are indexed
+by physical line, so a continuation that went unrecorded would slide every later
+line onto its predecessor's state and read literal text as code — which is why
+the self-test asserts the one-state-per-line count directly, over every fixture.
+The parse fails closed: a construct it cannot place in code is non-code, so an
+ambiguous line can refuse an exemption but never grant one.
+
+`node scripts/examples-lint/lint.mjs --json` lists every honoured exemption
+under `annotations`, so a reviewer can audit the live set instead of trusting
+that nobody quietly widened it.
 
 ## Documentation Expectations
 

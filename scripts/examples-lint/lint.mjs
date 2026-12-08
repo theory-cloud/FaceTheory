@@ -14,14 +14,34 @@
 //                                      acceptance decision produced
 //
 // What this is: a deterministic, dependency-free source check over the example
-// tree. What this is not: a semantic analyzer. It matches the shapes the four
+// tree. What this is not: a semantic analyzer. It matches the shapes the
 // invariants forbid, and an example that legitimately needs one of those shapes
 // must say so out loud with a reasoned annotation:
 //
 //   // examples-lint-allow: <rule-id> - <why this example is the exception>
+//   // examples-lint-allow-file: <rule-id> - <why this whole file is the exception>
 //
 // The annotation is per rule, per line, and needs a reason; the self-test proves
 // a bare annotation does not silence anything.
+//
+// An annotation is only honoured as its own line comment in code: the `//` must
+// be the first thing on the line, and the line must begin in code rather than in
+// a comment, a string, a template literal, or markup. That matters because a
+// suppression is a reviewable exemption, not a substring: a documentation string
+// or a block comment that happens to spell the marker must never silence an
+// invariant for a whole file. `scanLineStates` below does the actual source-state
+// parse (line and block comments, quoted strings, template literals with their
+// `${ … }` interpolations, regular-expression literals, and — for the extensions
+// that carry them — JSX element regions and Svelte markup, of which only
+// `<script>` content is code). Every physical line gets exactly one start state,
+// including a line that a string or template line continuation swallows: the
+// states are indexed by physical line, so a newline that went unrecorded would
+// slide every later line onto its predecessor and read literal text as code. The
+// scan fails closed: a construct it cannot place in code is treated as non-code,
+// so a marker there simply cannot exempt.
+// Every honoured exemption is enumerable through `--json` (`annotations`), so a
+// reviewer can audit the live set instead of trusting that nobody quietly
+// widened it.
 //
 // Usage:
 //   node scripts/examples-lint/lint.mjs            # scan the example tree
@@ -108,6 +128,34 @@ export const RULES = [
       return findings;
     },
   },
+  {
+    id: 'no-wildcard-bind',
+    summary:
+      'a runnable example server must bind a loopback interface explicitly',
+    /**
+     * `server.listen(port)` binds the wildcard address while the example tells
+     * the reader to open `http://localhost:<port>`: the journey works, and the
+     * server is reachable from every interface on the host in the meantime. An
+     * example is copy-pasted into deployments, so this rule requires the bind
+     * host to be a loopback literal — `'127.0.0.1'`, `'::1'` (or `'[::1]'`), or
+     * `'localhost'` — either as `listen(port, host, cb)` or as a `host:` entry
+     * in the `listen({ … })` options object. A wildcard (`'0.0.0.0'`, `'::'`,
+     * `''`), an environment-derived host, or a bare identifier is refused: an
+     * example that really needs a non-loopback bind annotates the line.
+     *
+     * This invariant is FaceTheory-local. It is not one of the four invariants
+     * the framework shares with AppTheory and TableTheory; it exists because
+     * this repository ships runnable example servers as part of its contract.
+     */
+    check(file) {
+      const findings = [];
+      for (const call of findListenCalls(file)) {
+        if (classifyListenHost(call.args) === null) continue;
+        findings.push(finding(file, call.line, 'no-wildcard-bind'));
+      }
+      return findings;
+    },
+  },
 ];
 
 export const RULE_IDS = RULES.map((rule) => rule.id);
@@ -117,6 +165,448 @@ const ANNOTATION_RE =
 const FILE_ANNOTATION_RE =
   /examples-lint-allow-file:\s*([a-z0-9-]+)\s*(?:-|:)\s*(\S.*)$/;
 const MIN_ANNOTATION_REASON = 12;
+
+/**
+ * The lexical state a source line begins in. Only `code` can hold a line
+ * comment, so only `code` can hold an annotation.
+ */
+export const LINE_STATE = Object.freeze({
+  code: 'code',
+  comment: 'comment',
+  string: 'string',
+  template: 'template',
+  regex: 'regex',
+  markup: 'markup',
+});
+
+/**
+ * Returns the text a line contributes as a line comment, or `null` when the line
+ * is not an own-line line comment. Only an own-line `//` counts: the marker is an
+ * exemption a reviewer reads in the source, never a substring of a string
+ * literal, a block comment, or trailing code.
+ *
+ * An own-line `//` is necessary but not sufficient. `readSourceFile` also
+ * requires `scanLineStates` to classify the line as code, which is what keeps
+ * template-literal text, block-comment bodies, JSX children, and Svelte markup
+ * from becoming annotations.
+ */
+export function lineCommentText(line) {
+  const trimmed = String(line ?? '').trimStart();
+  if (!trimmed.startsWith('//')) return null;
+  return trimmed.slice(2);
+}
+
+const JSX_EXTENSIONS = new Set(['.tsx', '.jsx']);
+const SVELTE_EXTENSIONS = new Set(['.svelte']);
+const WORD_CHARACTER = /[A-Za-z0-9_$]/;
+
+/**
+ * Characters and words after which a `/` begins a regular expression and a `<`
+ * may begin a JSX element: the positions where an operand is expected. Anything
+ * else — an identifier, a closing bracket, a literal — is a division or a
+ * comparison, so no new construct opens there.
+ */
+const EXPRESSION_START_CHARACTERS = new Set([
+  '',
+  '(',
+  ',',
+  '=',
+  ':',
+  '!',
+  '&',
+  '|',
+  '?',
+  '{',
+  '}',
+  '[',
+  ';',
+  '<',
+  '>',
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '~',
+  '^',
+]);
+const EXPRESSION_START_WORDS = new Set([
+  'await',
+  'case',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+]);
+
+function stateNameOfFrame(frame) {
+  switch (frame.kind) {
+    case 'lineComment':
+    case 'blockComment':
+      return LINE_STATE.comment;
+    case 'string':
+      return LINE_STATE.string;
+    case 'template':
+      return LINE_STATE.template;
+    case 'regex':
+      return LINE_STATE.regex;
+    case 'element':
+    case 'markup':
+    case 'style':
+      return LINE_STATE.markup;
+    default:
+      return LINE_STATE.code;
+  }
+}
+
+function startsExpression(previousSignificant, word) {
+  if (previousSignificant === '') return true;
+  if (EXPRESSION_START_CHARACTERS.has(previousSignificant)) return true;
+  return EXPRESSION_START_WORDS.has(word);
+}
+
+function isElementStart(source, index, previousSignificant, word) {
+  const next = source[index + 1];
+  if (next === undefined) return false;
+  if (next !== '>' && !/[A-Za-z]/.test(next)) return false;
+  return startsExpression(previousSignificant, word);
+}
+
+function startTag(source, index) {
+  const rest = source.slice(index + 1);
+  const closing = rest.startsWith('/');
+  const body = closing ? rest.slice(1) : rest;
+  const name = /^[A-Za-z][\w:.-]*/.exec(body);
+  return { closing, selfClosing: false, quote: null, name: name ? name[0] : '' };
+}
+
+/**
+ * Classifies the state each line of a source file begins in, so an annotation can
+ * be bound to real code. The scan tracks line and block comments, single- and
+ * double-quoted strings, template literals (including `${ … }` interpolations),
+ * regular-expression literals, and — for `.tsx`/`.jsx` and `.svelte` — JSX
+ * element regions and Svelte markup, of which only `<script>` content is code.
+ *
+ * The returned array holds exactly one entry per physical line of `content`:
+ * `result[i]` is the state the line `content.split('\n')[i]` begins in, and
+ * `result.length === content.split('\n').length`. A newline swallowed by a string,
+ * template, regex, or quoted-attribute line continuation therefore records the
+ * continued line's state too, so the caller may index the two arrays in step.
+ *
+ * The scan is deliberately conservative. It reports non-code whenever it cannot
+ * place a character in code: an unterminated construct, a TypeScript generic
+ * arrow that reads as a tag, or JSX expression content all land on non-code. A
+ * marker there therefore fails closed and cannot suppress a finding; it can only
+ * refuse to exempt, which is the safe direction.
+ */
+export function scanLineStates(relativePath, content) {
+  const extension = path.extname(String(relativePath ?? '')).toLowerCase();
+  const jsxEnabled = JSX_EXTENSIONS.has(extension);
+  const svelte = SVELTE_EXTENSIONS.has(extension);
+  const source = String(content ?? '');
+  const states = [];
+  const stack = [{ kind: svelte ? 'markup' : 'code' }];
+  let index = 0;
+  let previousSignificant = '';
+  let word = '';
+
+  const report = () => stateNameOfFrame(stack[stack.length - 1]);
+
+  const advance = (count) => {
+    index += count;
+  };
+
+  /**
+   * Records the state of the physical line that begins after a newline. The
+   * returned array is indexed by physical line, so *every* newline must call this
+   * exactly once — including a newline that a string, template literal, regular
+   * expression, or quoted attribute swallows as a line continuation. A newline
+   * that advances without a push would leave the array one entry short and slide
+   * every later line's state onto its predecessor, so a line of literal text
+   * would be read as code and an annotation inside it would be honoured.
+   */
+  const startPhysicalLine = () => {
+    states.push(report());
+  };
+
+  /**
+   * Steps over a backslash and the character it escapes. A backslash as the last
+   * character of a line continues a string, template literal, regular expression,
+   * or quoted attribute onto the next physical line. The construct stays open, so
+   * the next line begins in that construct's state — recorded here, because this
+   * loop step is the only place a newline is consumed without reaching the
+   * newline branch below.
+   */
+  const skipEscapedCharacter = () => {
+    advance(1); // the backslash itself
+    if (source[index] === '\r' && source[index + 1] === '\n') {
+      advance(2);
+      startPhysicalLine();
+      return;
+    }
+    if (source[index] === '\n') {
+      advance(1);
+      startPhysicalLine();
+      return;
+    }
+    advance(1);
+  };
+
+  startPhysicalLine();
+
+  const finishTag = (frame) => {
+    if (frame.tag.closing) {
+      frame.depth -= 1;
+      if (frame.depth <= 0) stack.pop();
+      else frame.submode = 'markup';
+      return;
+    }
+    if (frame.tag.selfClosing) {
+      if (frame.depth === 0) stack.pop();
+      return;
+    }
+    frame.depth += 1;
+    const name = frame.tag.name.toLowerCase();
+    if (svelte && (name === 'script' || name === 'style')) {
+      stack.pop();
+      stack.push({ kind: name === 'script' ? 'code' : 'style' });
+      return;
+    }
+    frame.submode = 'markup';
+  };
+
+  while (index < source.length) {
+    const frame = stack[stack.length - 1];
+    const character = source[index];
+
+    if (character === '\n') {
+      // A line comment, an *unescaped* quote, and a regex all end with the line.
+      // An escaped newline never reaches here: the escape branches above consume
+      // it and record the next line's state themselves.
+      if (
+        frame.kind === 'lineComment' ||
+        frame.kind === 'string' ||
+        frame.kind === 'regex'
+      ) {
+        stack.pop();
+      }
+      advance(1);
+      startPhysicalLine();
+      continue;
+    }
+
+    if (frame.kind === 'lineComment') {
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'blockComment') {
+      if (character === '*' && source[index + 1] === '/') {
+        stack.pop();
+        advance(2);
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'string') {
+      if (character === '\\') {
+        skipEscapedCharacter();
+        continue;
+      }
+      if (character === frame.quote) stack.pop();
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'regex') {
+      if (character === '\\') {
+        skipEscapedCharacter();
+        continue;
+      }
+      if (character === '[') frame.inClass = true;
+      else if (character === ']') frame.inClass = false;
+      else if (character === '/' && frame.inClass !== true) {
+        stack.pop();
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'template') {
+      if (character === '\\') {
+        skipEscapedCharacter();
+        continue;
+      }
+      if (character === '`') {
+        stack.pop();
+        advance(1);
+        continue;
+      }
+      if (character === '$' && source[index + 1] === '{') {
+        stack.push({ kind: 'templateExpression', depth: 1 });
+        advance(2);
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'markup') {
+      if (character === '<') {
+        stack.push({
+          kind: 'element',
+          depth: 0,
+          submode: 'tag',
+          tag: startTag(source, index),
+        });
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'style') {
+      if (source.slice(index, index + 7).toLowerCase() === '</style') {
+        stack.pop();
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'element') {
+      if (frame.submode === 'markup') {
+        if (character === '<') {
+          frame.tag = startTag(source, index);
+          frame.submode = 'tag';
+        }
+        advance(1);
+        continue;
+      }
+      if (frame.tag.quote !== null) {
+        if (character === '\\') {
+          skipEscapedCharacter();
+          continue;
+        }
+        if (character === frame.tag.quote) frame.tag.quote = null;
+        advance(1);
+        continue;
+      }
+      if (character === '"' || character === "'" || character === '`') {
+        frame.tag.quote = character;
+        advance(1);
+        continue;
+      }
+      if (character === '/' && source[index + 1] === '>') {
+        frame.tag.selfClosing = true;
+        advance(2);
+        finishTag(frame);
+        continue;
+      }
+      if (character === '>') {
+        advance(1);
+        finishTag(frame);
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    // Code: either top-level code or the expression body of a `${ … }`.
+    if (frame.kind === 'templateExpression') {
+      if (character === '{') {
+        frame.depth += 1;
+        advance(1);
+        continue;
+      }
+      if (character === '}') {
+        frame.depth -= 1;
+        advance(1);
+        if (frame.depth === 0) stack.pop();
+        continue;
+      }
+    }
+
+    if (svelte && source.slice(index, index + 8).toLowerCase() === '</script') {
+      stack.pop();
+      continue;
+    }
+
+    if (character === '/' && source[index + 1] === '/') {
+      stack.push({ kind: 'lineComment' });
+      word = '';
+      previousSignificant = '';
+      advance(2);
+      continue;
+    }
+
+    if (character === '/' && source[index + 1] === '*') {
+      stack.push({ kind: 'blockComment' });
+      advance(2);
+      continue;
+    }
+
+    if (character === '"' || character === "'") {
+      stack.push({ kind: 'string', quote: character });
+      advance(1);
+      continue;
+    }
+
+    if (character === '`') {
+      stack.push({ kind: 'template' });
+      advance(1);
+      continue;
+    }
+
+    if (character === '/' && startsExpression(previousSignificant, word)) {
+      stack.push({ kind: 'regex', inClass: false });
+      advance(1);
+      continue;
+    }
+
+    if (
+      character === '<' &&
+      jsxEnabled &&
+      isElementStart(source, index, previousSignificant, word)
+    ) {
+      stack.push({
+        kind: 'element',
+        depth: 0,
+        submode: 'tag',
+        tag: startTag(source, index),
+      });
+      advance(1);
+      continue;
+    }
+
+    if (/\s/.test(character)) {
+      advance(1);
+      continue;
+    }
+
+    if (WORD_CHARACTER.test(character)) {
+      word += character;
+      previousSignificant = character;
+      advance(1);
+      continue;
+    }
+
+    previousSignificant = character;
+    word = '';
+    advance(1);
+  }
+
+  return states;
+}
 
 const MUTATING_METHOD_PATTERNS = [
   /\.(?:post|put|patch|delete)\s*\(/,
@@ -166,6 +656,121 @@ const FACE_APP_IMPORT_MARKERS = [
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'dist-static']);
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.svelte'];
 
+/**
+ * A loopback bind host written as a literal. `localhost` is accepted because it
+ * resolves to loopback through the hosts file on every platform FaceTheory
+ * supports; anything else has to be annotated.
+ */
+const LOOPBACK_HOST_LITERAL =
+  /^(['"`])(?:127\.0\.0\.1|::1|\[::1\]|localhost)\1$/;
+
+const MAX_LISTEN_CALL_LINES = 12;
+
+/**
+ * Every `.listen(` call in a file, with the file line it starts on and its
+ * top-level arguments. Multi-line option objects are folded back into one call
+ * body so an options-shaped call is classified as a whole.
+ */
+export function findListenCalls(file) {
+  const calls = [];
+  for (let index = 0; index < file.lines.length; index += 1) {
+    const first = file.lines[index];
+    if (first.trimStart().startsWith('//')) continue;
+    const match = /\.listen\s*\(/.exec(first);
+    if (!match) continue;
+
+    const openIndex = match.index + match[0].length - 1;
+    const segments = [first.slice(openIndex + 1)];
+    let depth = 1;
+    let cursor = 0;
+    let endLine = index;
+    while (depth > 0) {
+      const segment = segments[cursor];
+      let consumed = 0;
+      for (let position = 0; position < segment.length; position += 1) {
+        const character = segment[position];
+        if (character === '(' || character === '[' || character === '{') depth += 1;
+        else if (character === ')' || character === ']' || character === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            consumed = position;
+            break;
+          }
+        }
+      }
+      if (depth === 0) {
+        segments[cursor] = segment.slice(0, consumed);
+        break;
+      }
+      endLine = Math.min(index + cursor + 1, file.lines.length - 1);
+      if (cursor + 1 >= MAX_LISTEN_CALL_LINES) break;
+      cursor += 1;
+      segments.push(file.lines[index + cursor] ?? '');
+      endLine = index + cursor;
+    }
+
+    calls.push({
+      line: index + 1,
+      args: splitTopLevelArgs(segments.join('\n')),
+    });
+    index = endLine >= index ? endLine : index;
+  }
+  return calls;
+}
+
+/** Splits a call body into its top-level comma-separated arguments. */
+function splitTopLevelArgs(body) {
+  const args = [];
+  let depth = 0;
+  let quote = null;
+  let current = '';
+  for (const character of body) {
+    if (quote !== null) {
+      current += character;
+      if (character === quote) quote = null;
+      continue;
+    }
+    if (character === '"' || character === "'" || character === '`') {
+      quote = character;
+      current += character;
+      continue;
+    }
+    if (character === '{' || character === '[' || character === '(') depth += 1;
+    if (character === '}' || character === ']' || character === ')') depth -= 1;
+    if (character === ',' && depth === 0) {
+      args.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  if (current.trim() !== '') args.push(current.trim());
+  return args.filter((argument) => argument !== '');
+}
+
+const CALLBACK_SHAPES = [/^function\b/, /^async\b/, /=>/];
+
+/**
+ * Returns `null` when the call binds a loopback literal, otherwise a short
+ * reason the finding stands. A callback in the host position counts as an
+ * omitted host: `listen(port, () => …)` binds the wildcard address.
+ */
+export function classifyListenHost(args) {
+  if (args.length === 0) return 'no-arguments';
+
+  if (args[0].startsWith('{')) {
+    const host = /(?:^|[{,\s])host\s*:\s*([^,}\n]+)/.exec(args[0]);
+    if (!host) return 'missing-host';
+    const value = host[1].trim();
+    return LOOPBACK_HOST_LITERAL.test(value) ? null : 'non-loopback-host';
+  }
+
+  if (args.length < 2) return 'missing-host';
+  const host = args[1].trim();
+  if (CALLBACK_SHAPES.some((shape) => shape.test(host))) return 'missing-host';
+  return LOOPBACK_HOST_LITERAL.test(host) ? null : 'non-loopback-host';
+}
+
 function finding(file, lineNumber, ruleId) {
   return {
     ruleId,
@@ -188,14 +793,31 @@ function matchingLines(file, patterns) {
 /**
  * Reads one source file into the shape the rules need: its lines, the markers
  * that make an invariant satisfied, and the annotations that exempt a line.
+ *
+ * An annotation is read only from a line the source-state scan places in code,
+ * so a marker written inside a string, a template literal, a block comment, JSX
+ * children, or Svelte markup is source content rather than an exemption.
+ *
+ * The scan's states are indexed by physical line, so the file's exemptions depend
+ * on that count matching `content.split('\n')`. `scanLineStates` guarantees one
+ * state per physical line, including lines a string or template continuation
+ * swallowed; if the two ever disagree, every state is suspect and the file simply
+ * loses its exemptions. That direction is deliberate: a lost exemption reports a
+ * finding a reviewer can see, while a slid state would let a line of literal text
+ * suppress one silently.
  */
 export function readSourceFile(relativePath, content) {
   const lines = content.split('\n');
+  const lineStates = scanLineStates(relativePath, content);
   const annotations = new Map();
-  const fileAnnotations = new Set();
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    const fileMatch = FILE_ANNOTATION_RE.exec(line);
+  const fileAnnotations = new Map();
+  const statesAreLineAligned = lineStates.length === lines.length;
+  for (let index = 0; statesAreLineAligned && index < lines.length; index += 1) {
+    if (lineStates[index] !== LINE_STATE.code) continue;
+    const comment = lineCommentText(lines[index]);
+    if (comment === null) continue;
+
+    const fileMatch = FILE_ANNOTATION_RE.exec(comment);
     if (fileMatch) {
       const [, ruleId, reason] = fileMatch;
       if (
@@ -203,17 +825,17 @@ export function readSourceFile(relativePath, content) {
         reason &&
         reason.trim().length >= MIN_ANNOTATION_REASON
       ) {
-        fileAnnotations.add(ruleId);
+        fileAnnotations.set(ruleId, reason.trim());
       }
       continue;
     }
 
-    const match = ANNOTATION_RE.exec(line);
+    const match = ANNOTATION_RE.exec(comment);
     if (!match) continue;
     const [, ruleId, reason] = match;
     if (!RULE_IDS.includes(ruleId)) continue;
     if (!reason || reason.trim().length < MIN_ANNOTATION_REASON) continue;
-    annotations.set(index + 1, ruleId);
+    annotations.set(index + 1, { ruleId, reason: reason.trim() });
   }
 
   return {
@@ -244,13 +866,41 @@ export function lintFile(file) {
   for (const rule of RULES) {
     if (file.fileAnnotations.has(rule.id)) continue;
     for (const entry of rule.check(file)) {
-      const annotatedOnLine = file.annotations.get(entry.line) === rule.id;
-      const annotatedAbove = file.annotations.get(entry.line - 1) === rule.id;
+      const annotatedOnLine = file.annotations.get(entry.line)?.ruleId === rule.id;
+      const annotatedAbove =
+        file.annotations.get(entry.line - 1)?.ruleId === rule.id;
       if (annotatedOnLine || annotatedAbove) continue;
       findings.push(entry);
     }
   }
   return findings;
+}
+
+/**
+ * Every honoured exemption in the scanned set, in path/line order. A suppression
+ * that cannot be enumerated cannot be reviewed, so the same pass that applies the
+ * annotations reports them.
+ */
+export function listAnnotations(file) {
+  const entries = [];
+  for (const [ruleId, reason] of file.fileAnnotations) {
+    entries.push({ path: file.path, line: 1, scope: 'file', ruleId, reason });
+  }
+  for (const [line, annotation] of file.annotations) {
+    entries.push({
+      path: file.path,
+      line,
+      scope: 'line',
+      ruleId: annotation.ruleId,
+      reason: annotation.reason,
+    });
+  }
+  return entries.sort(
+    (left, right) =>
+      left.path.localeCompare(right.path) ||
+      left.line - right.line ||
+      left.ruleId.localeCompare(right.ruleId),
+  );
 }
 
 export function listSourceFiles(target) {
@@ -274,6 +924,7 @@ export function listSourceFiles(target) {
 export function lintPaths(targets, options = {}) {
   const displayRoot = options.displayRoot ?? process.cwd();
   const findings = [];
+  const annotations = [];
   for (const target of targets) {
     for (const filePath of listSourceFiles(target)) {
       const relativePath = path
@@ -285,9 +936,10 @@ export function lintPaths(targets, options = {}) {
         : relativePath;
       const file = readSourceFile(reportedPath, readFileSync(filePath, 'utf8'));
       findings.push(...lintFile(file));
+      annotations.push(...listAnnotations(file));
     }
   }
-  return findings;
+  return { findings, annotations };
 }
 
 function repoRoot() {
@@ -315,10 +967,14 @@ function parseArgs(argv) {
 function main() {
   const options = parseArgs(process.argv.slice(2));
   const root = repoRoot();
-  const findings = lintPaths(options.paths, { displayRoot: root });
+  const { findings, annotations } = lintPaths(options.paths, {
+    displayRoot: root,
+  });
 
   if (options.json) {
-    console.log(JSON.stringify({ rules: RULE_IDS, findings }, null, 2));
+    console.log(
+      JSON.stringify({ rules: RULE_IDS, findings, annotations }, null, 2),
+    );
   } else if (findings.length === 0) {
     console.log(
       `examples-lint: PASS (${RULE_IDS.length} invariants, ${options.paths

@@ -149,9 +149,14 @@ test('H2: AppTheorySsrSite stack synth is snapshotted', async () => {
     'the manifest deployment shares the bucket root and must not prune other deployments',
   );
   assert.equal(
+    ssgDataDeployment.Properties?.DestinationBucketKeyPrefix,
+    '_facetheory/data',
+    'the SSG data deployment is scoped to the prefix it owns instead of the shared bucket root',
+  );
+  assert.equal(
     ssgDataDeployment.Properties?.Prune,
-    false,
-    'the SSG data deployment shares the bucket root and must not prune other deployments',
+    true,
+    'the SSG data deployment retires the hydration data of a page it no longer ships',
   );
 
   const actual = `${JSON.stringify(template, null, 2)}\n`;

@@ -352,10 +352,12 @@ viewer protocol enforcement. The stack configures no `CustomErrorResponses`, so
 there is no custom error page to assert; the origin 403 and the handler 404 are
 the behaviours the distribution exposes.
 
-Both the manifest and the SSG data deployments write at the bucket root, so they
-must not prune: a root prune would delete the other deployment's objects. The
-stack sets `prune: false` on those two deployments and the snapshot test pins
-it; the prefix-scoped assets deployment still prunes stale assets.
+The manifest deployment writes the assets bucket root, so it must not prune: a
+root prune would delete the other deployment's objects. The stack sets
+`prune: false` on it and the snapshot test pins that. The SSG hydration data is
+deployed under the `_facetheory/data` prefix it owns alone and does prune, so a
+retired page's data stops being fetchable; the prefix-scoped assets deployment
+prunes stale assets in the same way.
 
 ## The FT3 rows: real local storage
 
