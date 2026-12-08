@@ -739,6 +739,19 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
   // that decide a content mode are tracked, which is enough to know whether a
   // `title`, `style`, `script`, or `<![CDATA[` carries markup or text — and it is
   // this state that keeps an SVG/MathML body from being skipped as inert text.
+  //
+  // `template` is the one element whose content this scan reads as markup that a
+  // browser does not connect: the tree builder parses a `template` body into a
+  // detached `DocumentFragment`, so a handler attribute, a `script`, or a `style`
+  // inside one runs nowhere in the served document. The scan still reports those
+  // tags, and both consumers still refuse them, because the body exists to be
+  // cloned and a clone is connected: the same handler and the same script run as
+  // soon as a consumer appends a clone of `template.content` to the document
+  // (Chrome 156 and jsdom agree, and `repro_FT-R4-03` pins both readings). A scan
+  // that answered "inert" would be answering about the initial document while
+  // saying nothing about the clone it cannot see, so it takes the reading in which
+  // the body can become active. The bound is that only active markup inside a
+  // template is refused — ordinary template content is accepted.
   const open: OpenHtmlElements = { counts: new Map(), elements: [] };
   let cursor = 0;
   while (cursor < html.length) {
