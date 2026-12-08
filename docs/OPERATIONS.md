@@ -76,7 +76,7 @@ FaceTheory `createFaceApp({ observability: ... })` supports:
 - `observability.onError(err, ctx)`:
   - Receives the original thrown value when FaceTheory converts an internal failure into a deterministic response, fallback fragment, sidecar miss, or degraded ISR state.
   - The hook is for telemetry only; rendered error HTML remains bounded and does not include the thrown message or stack.
-  - `ctx.phase` names the failure surface (`render`, `stream-preflight`, `resource`, `ssr-hydration-sidecar`, `control-plane-section`, `control-plane-section-validation`, or `isr-metadata`), and `ctx.errorClass` matches the request metric tag.
+  - `ctx.phase` names the failure surface (`render`, `stream-preflight`, `resource`, `ssr-hydration-sidecar`, `control-plane-section`, `control-plane-section-validation`, `isr-metadata`, or `isr-supersede`), and `ctx.errorClass` matches the request metric tag.
   - Face contract warnings are not emitted in v4: invalid ISR/SSG Face declarations throw during `createFaceApp()` before a request log record exists.
 
 ### Client hydration failure beacons
@@ -214,7 +214,8 @@ Operational guidance:
 
 - Local/in-memory invalidation deletes the metadata record; the next request regenerates and writes a new HTML pointer.
 - The TableTheory adapter throws `IsrInvalidateUnsupportedError` until TableTheory provides a coordinated invalidation/delete operation for the FaceTheory ISR metadata model. Do not patch around it with raw DynamoDB writes from FaceTheory.
-- For S3-backed HTML stores, configure lifecycle expiration for the ISR HTML prefix (and strict-CSP ISR hydration sidecar suffixes) so metadata-invalidated or superseded objects age out automatically. Choose the lifecycle window longer than your maximum rollback/debugging window and longer than any CloudFront/S3 cache horizon for the same keys.
+- A successful regeneration retires the generation it superseded: the runtime deletes that generation's HTML object and its hydration sidecar through `HtmlStore.delete`, and only objects directly inside that cache key's own generation directory (`<htmlPointerPrefix><cache-key digest>/<file>`) can be deleted. The current generation, another cache key's objects, another prefix, and any nested key are never touched; a delete that fails is reported through `observability.onError` with `phase: "isr-supersede"` and never fails the request that already committed.
+- An `HtmlStore` that does not implement `delete` keeps the previous objects, exactly as before; for those stores, configure lifecycle expiration for the ISR HTML prefix (and strict-CSP ISR hydration sidecar suffixes) so metadata-invalidated or superseded objects age out automatically. Keep the lifecycle rule configured even with deletion enabled: it is the backstop for a failed delete and for objects written before the runtime deleted them. Choose the lifecycle window longer than your maximum rollback/debugging window and longer than any CloudFront/S3 cache horizon for the same keys.
 - If you need emergency removal of sensitive HTML, coordinate both sides: invalidate or remove the metadata pointer through the supported meta-store path, remove or deny the S3 object, and invalidate CloudFront for affected paths.
 
 ### SSG cache invalidation strategy

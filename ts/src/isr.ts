@@ -111,6 +111,15 @@ export interface HtmlStoreReadResult {
 export interface HtmlStore {
   read: (key: string) => Promise<HtmlStoreReadResult | null>;
   write: (input: HtmlStoreWriteInput) => Promise<HtmlStoreWriteResult>;
+  /**
+   * Optional. Removes one object this runtime wrote. The runtime calls it to
+   * retire the generation a successful regeneration superseded: the previous
+   * HTML object and its hydration sidecar, and nothing else. A store that does
+   * not implement it keeps the old objects until the deployment's object
+   * lifecycle policy expires them; a throw is contained and never fails the
+   * regeneration that already committed.
+   */
+  delete?: (key: string) => Promise<void>;
 }
 
 /**
@@ -388,6 +397,10 @@ export class InMemoryHtmlStore implements HtmlStore {
     });
     return { etag };
   }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
 }
 
 /**
@@ -518,6 +531,12 @@ export interface S3HtmlStoreClient {
     cacheControl?: string;
     metadata?: Record<string, string>;
   }) => Promise<{ etag?: string | null }>;
+  /**
+   * Optional. Deletes one object. A client that omits it makes `S3HtmlStore`
+   * refuse a delete, which the runtime contains and reports; it never fails a
+   * regeneration.
+   */
+  deleteObject?: (input: { bucket: string; key: string }) => Promise<void>;
 }
 
 /**
@@ -574,6 +593,18 @@ export class S3HtmlStore implements HtmlStore {
     return {
       ...(output.etag !== undefined ? { etag: output.etag ?? null } : {}),
     };
+  }
+
+  async delete(key: string): Promise<void> {
+    if (!this.client.deleteObject) {
+      throw new Error(
+        'FaceTheory S3HtmlStore cannot delete an ISR object: the S3 client does not implement deleteObject',
+      );
+    }
+    await this.client.deleteObject({
+      bucket: this.bucket,
+      key: this.objectKey(key),
+    });
   }
 
   private objectKey(key: string): string {
@@ -1083,6 +1114,14 @@ async function regenerateAndCommit(
 
     regenerationOutcome = 'success';
 
+    await deleteSupersededGeneration(
+      runtimeOptions,
+      input,
+      cacheKey,
+      staleRecord.htmlPointer,
+      htmlPointer,
+    );
+
     const committedRecord: IsrMetaRecord = {
       ...createDefaultMetaRecord(cacheKey, revalidateSeconds),
       htmlPointer,
@@ -1297,6 +1336,71 @@ function requestVariantIdentity(
     .sort()
     .map((key) => [key, [...(query[key] ?? [])].map(String)]);
   return JSON.stringify([route, tenant, sortedParams, sortedQuery]);
+}
+
+/**
+ * Retires the generation a successful commit superseded: the previous HTML object
+ * and its hydration sidecar.
+ *
+ * Ownership is explicit and narrow. A key is deleted only when it sits directly
+ * under this commit's own generation directory — `<htmlPointerPrefix><cache-key
+ * digest>/<file>` — so no other cache key's objects, no other prefix, and no
+ * current object is ever touched. The sidecar base of a superseded pointer is both
+ * objects a generation owns; nothing else belongs to it.
+ *
+ * Best-effort by design: the commit already happened and the metadata record
+ * already points at the new generation, so a delete failure — including a store
+ * that does not implement `delete` — is reported through the observability hook
+ * and never fails the request. The deployment's object lifecycle policy stays the
+ * backstop for objects a failed delete leaves behind.
+ */
+async function deleteSupersededGeneration(
+  runtimeOptions: CreateIsrRuntimeOptions,
+  input: HandleIsrFaceInput,
+  cacheKey: string,
+  supersededHtmlPointer: string | null,
+  currentHtmlPointer: string,
+): Promise<void> {
+  const store = runtimeOptions.htmlStore;
+  if (typeof store.delete !== 'function') return;
+  if (!supersededHtmlPointer) return;
+  if (supersededHtmlPointer === currentHtmlPointer) return;
+
+  const generationDirectory = `${runtimeOptions.htmlPointerPrefix}${cacheKeyDigest(cacheKey)}/`;
+  for (const key of [
+    supersededHtmlPointer,
+    buildHydrationSidecarPointerFromHtmlPointer(supersededHtmlPointer),
+  ]) {
+    if (!isGenerationObjectKey(key, generationDirectory)) continue;
+    try {
+      await store.delete(key);
+    } catch (err) {
+      reportFaceError(runtimeOptions.observability, err, {
+        requestId: String(input.ctx.request.headers['x-request-id']?.[0] ?? ''),
+        method: boundedIsrMethodLabel(input.ctx.request.method),
+        path: input.ctx.request.path,
+        routePattern: input.routePattern,
+        mode: 'isr',
+        phase: 'isr-supersede',
+        status: null,
+        isrState: null,
+      });
+    }
+  }
+}
+
+/**
+ * Reports whether a key is one object directly inside a generation directory. The
+ * check is what makes deletion owned rather than prefix-blind: a key that escapes
+ * the directory, names a nested path, or resolves upward is not deleted.
+ */
+function isGenerationObjectKey(key: string, generationDirectory: string): boolean {
+  if (!key.startsWith(generationDirectory)) return false;
+  const relative = key.slice(generationDirectory.length);
+  if (relative.length === 0) return false;
+  if (relative.includes('/') || relative.includes('\\')) return false;
+  if (relative === '.' || relative === '..' || relative.includes('..')) return false;
+  return true;
 }
 
 /**
