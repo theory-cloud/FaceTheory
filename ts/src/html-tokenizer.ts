@@ -352,14 +352,6 @@ function readStartTagNamespace(
   // model applies: an SVG `title`, `desc`, or `foreignObject` below it is an HTML
   // integration point again. Reading it as MathML kept the title foreign, so an
   // inert raw-text body under it was scanned as markup and refused.
-
-  // The tree-construction dispatcher hands a `svg` start tag to the HTML rules
-  // whenever the adjusted current node is a MathML `annotation-xml` element,
-  // whether or not that element is an HTML integration point. The element is
-  // therefore an SVG element even under a foreign encoding, and SVG's content
-  // model applies: an SVG `title`, `desc`, or `foreignObject` below it is an HTML
-  // integration point again. Reading it as MathML kept the title foreign, so an
-  // inert raw-text body under it was scanned as markup and refused.
   if (
     innermost?.namespace === 'mathml' &&
     innermost.name === ANNOTATION_XML_ELEMENT_NAME &&
@@ -431,15 +423,19 @@ function readChildrenContentMode(
   // equality, so padding written as `&#32;` and a charset suffix stay foreign.
   const encoding = readHtmlAttributeValue(attrs, 'encoding');
   if (encoding === null) return 'foreign';
-  const decodedEncoding = decodeHtmlCharacterReferences(encoding);
+  const decodedEncoding = decodeHtmlAttributeValue(encoding);
   return equalsAsciiCaseInsensitive(decodedEncoding, 'text/html') ||
     equalsAsciiCaseInsensitive(decodedEncoding, 'application/xhtml+xml')
     ? 'html'
     : 'foreign';
 }
 
-/** Exact ASCII case-insensitive comparison, as the HTML parsing rules compare them. */
-function equalsAsciiCaseInsensitive(value: string, expected: string): boolean {
+/**
+ * Exact ASCII case-insensitive comparison, as the HTML parsing rules compare
+ * attribute values against fixed keywords. It is equality, not a prefix match and
+ * not a trim, on the value the caller already resolved.
+ */
+export function equalsAsciiCaseInsensitive(value: string, expected: string): boolean {
   if (value.length !== expected.length) return false;
   for (let offset = 0; offset < expected.length; offset += 1) {
     const actualCode = value.charCodeAt(offset);
@@ -451,11 +447,33 @@ function equalsAsciiCaseInsensitive(value: string, expected: string): boolean {
 
 /**
  * The named character references that can contribute a character of a compared
- * encoding name. `&sol;` is `/` and `&plus;` is `+`, the only two entries of the
- * WHATWG table that produce a character of `text/html` or `application/xhtml+xml`.
+ * attribute value.
+ *
+ * Every attribute value this module's decoder is used for is compared against a
+ * fixed vocabulary — an `annotation-xml` encoding name, a base64 CSP nonce value,
+ * or a script media type — and those vocabularies are built from ASCII letters
+ * and digits plus `/`, `+`, `-`, `_`, `=`, `;`, and ASCII whitespace. Of the 2125
+ * semicolon-terminated named references in the WHATWG table, exactly the entries
+ * below produce a character in that set; every other reference decodes to a
+ * character outside every compared vocabulary, so decoding it or leaving it
+ * literal cannot change any comparison's answer. That keeps a 2200-entry table
+ * out of a module that ships to the browser.
+ *
+ * The set is the union over those comparisons, not one of their minimums:
+ * `&sol;` and `&plus;` matter to an encoding name, `&equals;`, `&lowbar;`, and
+ * `&UnderBar;` to a base64 nonce value, and `&semi;`, `&Tab;`, and `&NewLine;` to
+ * a media type — its parameter separator, and the whitespace a MIME type's
+ * essence ignores. `&period;` is deliberately absent because no compared value
+ * contains `.`.
  */
 const DECODABLE_NAMED_CHARACTER_REFERENCES = new Map<string, string>([
+  ['NewLine', '\n'],
+  ['Tab', '\t'],
+  ['UnderBar', '_'],
+  ['equals', '='],
+  ['lowbar', '_'],
   ['plus', '+'],
+  ['semi', ';'],
   ['sol', '/'],
 ]);
 
@@ -465,23 +483,25 @@ const DECODABLE_NAMED_CHARACTER_REFERENCES = new Map<string, string>([
  *
  * A browser decodes character references in an attribute value before anything
  * reads it, so a comparison against raw markup answers a question no user agent
- * asks: `encoding="text&#47;html"` is `text/html` to every one of them.
+ * asks: `encoding="text&#47;html"` is `text/html` to every one of them, and
+ * `nonce="a&#47;b"` is the nonce `a/b` the policy grants.
  *
- * The decoder is bounded by the comparison it serves. The two compared values are
- * encoding names, so the only references that can change an answer are the ones
- * that produce a character of those names. Numeric references can produce any
+ * The decoder is bounded by the comparisons it serves, and the bound is argued
+ * from characters rather than from samples. Numeric references can produce any
  * character and all of them are decoded, in the forms an attribute value accepts
  * (`&#47;`, `&#047;`, `&#x2F;`, with or without the trailing semicolon, and with
- * the replacement character for a value an attribute cannot carry). Of the 2125
- * semicolon-terminated named references in the WHATWG table, exactly two produce
- * a character that appears in either name, and only those two are decoded: every
- * other reference decodes to a character outside both names, so decoding it or
- * leaving it literal cannot make a comparison succeed. That keeps a 2200-entry
- * table out of a module that ships to the browser, and no comparison can tell the
- * difference. A named reference without its semicolon is never decoded, because
- * neither of these two is one of the legacy no-semicolon forms.
+ * the replacement character for a value an attribute cannot carry). Named
+ * references are decoded from the set above, which is every entry of the WHATWG
+ * table that can produce a character any compared value is built from. A named
+ * reference without its semicolon is never decoded, because none of them is one
+ * of the legacy no-semicolon forms.
+ *
+ * One caller compares the decoded value for *equality* against a single expected
+ * spelling (`encoding`), and one compares a decoded nonce for equality against a
+ * policy value, so decoding never widens a comparison on its own: it only lets a
+ * comparison see the value a browser sees.
  */
-function decodeHtmlCharacterReferences(value: string): string {
+export function decodeHtmlAttributeValue(value: string): string {
   if (!value.includes('&')) return value;
 
   let out = '';
@@ -711,6 +731,19 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
   // that decide a content mode are tracked, which is enough to know whether a
   // `title`, `style`, `script`, or `<![CDATA[` carries markup or text — and it is
   // this state that keeps an SVG/MathML body from being skipped as inert text.
+  //
+  // `template` is the one element whose content this scan reads as markup that a
+  // browser does not connect: the tree builder parses a `template` body into a
+  // detached `DocumentFragment`, so a handler attribute, a `script`, or a `style`
+  // inside one runs nowhere in the served document. The scan still reports those
+  // tags, and both consumers still refuse them, because the body exists to be
+  // cloned and a clone is connected: the same handler and the same script run as
+  // soon as a consumer appends a clone of `template.content` to the document
+  // (Chrome 156 and jsdom agree, and `repro_FT-R4-03` pins both readings). A scan
+  // that answered "inert" would be answering about the initial document while
+  // saying nothing about the clone it cannot see, so it takes the reading in which
+  // the body can become active. The bound is that only active markup inside a
+  // template is refused — ordinary template content is accepted.
   const open: OpenHtmlElements = { counts: new Map(), elements: [] };
   let cursor = 0;
   while (cursor < html.length) {

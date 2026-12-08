@@ -99,6 +99,15 @@ must remain in `<head>`, use `type="application/ld+json"`, and carry the
 matching nonce. This allowance does not apply to inline hydration data or generic
 inline scripts.
 
+Both compared attributes are read as a browser reads them: character references are
+resolved before the comparison, so `type="application/ld&#43;json"` and
+`nonce="a&#47;b"` are the `application/ld+json` type and the `a/b` nonce, and a
+document that spells them that way validates. The comparison itself stays exact.
+The `type` must be that spelling — case-insensitively, with no padding and no MIME
+parameters, so `type="application/ld+json; charset=utf-8"` is refused even though
+a browser treats it as the same inert data block — and the nonce comparison is
+case-sensitive and untrimmed. Emit both exactly as the head primitive does.
+
 ## Document validation
 
 For defense in depth, FaceTheory can validate the rendered document against the policy before emitting it:
@@ -168,7 +177,7 @@ inert. An `svg` start tag inside `math` itself is not that case: it is inserted 
 the MathML namespace, its children stay foreign, and a `style` or `title` below it
 carries markup.
 
-Two refusals are deliberately wider than a browser's reading. Each is narrow, and
+Three refusals are deliberately wider than a browser's reading. Each is narrow, and
 each is pinned by a test:
 
 - **`noscript` bodies.** A parser whose scripting flag is enabled reads a
@@ -185,6 +194,14 @@ each is pinned by a test:
   engine ever gives a MathML `script` execution semantics. A `script` inside a
   MathML *text* integration point such as `<math><mtext>` is an HTML element and
   executes, so that form is refused as inline script.
+- **`template` bodies.** A template's content is parsed into a detached fragment
+  and runs nothing as the document is served, so a handler attribute, a `style`
+  attribute, or a `style`/`script` element inside one is inert *there*. It is
+  refused anyway, because template content exists to be cloned and a clone is
+  connected: the same handler and the same script run as soon as a consumer appends
+  a clone of `template.content` to the document. Ordinary template content — text,
+  handler-free elements, links, images, form controls, nested templates — is
+  accepted.
 
 ## Sidecar hydration
 

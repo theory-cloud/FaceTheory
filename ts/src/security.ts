@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
 import {
+  decodeHtmlAttributeValue,
+  equalsAsciiCaseInsensitive,
   findInlineEventAttribute,
   hasHtmlAttribute,
   hasInlineScriptBody,
@@ -412,18 +414,49 @@ function isNonceCarriedHeadJsonLdScript(
 ): boolean {
   if (hasHtmlAttribute(startTag.attrs, 'src')) return false;
 
-  const type = readHtmlAttributeValue(startTag.attrs, 'type');
-  if (normalizeScriptType(type) !== 'application/ld+json') return false;
+  if (!isJsonLdScriptType(readHtmlAttributeValue(startTag.attrs, 'type'))) return false;
 
   const nonce = readHtmlAttributeValue(startTag.attrs, 'nonce');
-  if (!nonce) return false;
-  if (expectedNonce && nonce !== expectedNonce) return false;
+  if (nonce === null) return false;
+  // The nonce a user agent compares is the *parsed* attribute value, so a
+  // character reference is resolved first: `nonce="a&#47;b"` is the nonce `a/b`,
+  // which a policy naming `a/b` grants and a browser therefore runs. Comparing the
+  // raw markup refused that head script and refused a legitimate document.
+  // Decoding does not loosen the comparison: the decoded value is still matched
+  // exactly, untrimmed, and case-sensitively against the request nonce, so a
+  // value that decodes to anything the policy does not name stays refused.
+  const decodedNonce = decodeHtmlAttributeValue(nonce);
+  if (!decodedNonce) return false;
+  if (expectedNonce && decodedNonce !== expectedNonce) return false;
   return isInsideHead(startTag.start);
 }
 
-function normalizeScriptType(value: string | null): string {
-  const [mediaType = ''] = String(value ?? '').split(';', 1);
-  return mediaType.trim().toLowerCase();
+/**
+ * The one script `type` the inline-script rule allows, and the reading it gets.
+ *
+ * The allowance exists for FaceTheory's own nonce-carried `<head>` JSON-LD data
+ * block, which the head primitive emits with exactly this `type`, so the
+ * comparison is that spelling and no other: the *parsed* attribute value — a
+ * browser resolves character references before any script step reads `type`, so
+ * `type="application/ld&#43;json"` is `application/ld+json` and is the data block
+ * the exemption is for — compared case-insensitively, untrimmed, and for
+ * equality.
+ *
+ * Everything the comparison could otherwise let through stays out: no trim, so a
+ * padded value is a different value; no prefix or suffix match, so a type that
+ * merely starts with this one is not it; and no MIME parameter reading, so
+ * `application/ld+json; charset=utf-8` is not the spelling FaceTheory emits. That
+ * last bound is a deliberate over-strictness: such a data block carries no
+ * executable content, and a caller that writes one is refused and can drop the
+ * parameter. The alternative — reading `type` as a MIME essence here — would make
+ * the exemption depend on parameter parsing, which is a wider allowance than the
+ * primitive needs.
+ */
+const JSON_LD_SCRIPT_TYPE = 'application/ld+json';
+
+function isJsonLdScriptType(rawType: string | null): boolean {
+  if (rawType === null) return false;
+  return equalsAsciiCaseInsensitive(decodeHtmlAttributeValue(rawType), JSON_LD_SCRIPT_TYPE);
 }
 
 interface HtmlRange {
