@@ -149,28 +149,41 @@ test('security: strict CSP document validator rejects inline document scripts an
   );
 });
 
-test('security: strict CSP document validator rejects malformed script end tag bodies', () => {
+test('security: strict CSP document validator reads a src script body as inert text', () => {
   const policy = { inlineScripts: false, rawHead: false } as const;
 
-  assert.throws(
-    () =>
-      validateStrictCspDocument(
-        '<!doctype html><html><body><script src="/app.js"></script=not-end>alert(1)</script></body></html>',
-        { policy },
-      ),
-    /inline script tags in document/,
+  // A malformed end-tag candidate does not end the element, so the text up to the
+  // real `</script>` is the element's body — and a browser ignores a body when the
+  // element has `src`, so none of it runs. THE-3798 is the record of that reading.
+  assert.doesNotThrow(() =>
+    validateStrictCspDocument(
+      '<!doctype html><html><body><script src="/app.js"></script=not-end>alert(1)</script></body></html>',
+      { policy },
+    ),
   );
-  assert.throws(
-    () =>
-      validateStrictCspDocument(
-        '<!doctype html><html><body><script src="/app.js"></script-foo>alert(1)</script></body></html>',
-        { policy },
-      ),
-    /inline script tags in document/,
+  assert.doesNotThrow(() =>
+    validateStrictCspDocument(
+      '<!doctype html><html><body><script src="/app.js"></script-foo>alert(1)</script></body></html>',
+      { policy },
+    ),
+  );
+
+  // The body really is still open at the malformed candidate, which is what makes
+  // the text inert: if `</script=not-end>` ended the element, the markup-shaped
+  // text after it would be an element and this data block could not be read as
+  // data. It stays accepted, so the scan keeps reading the body to the real end
+  // tag.
+  assert.doesNotThrow(() =>
+    validateStrictCspDocument(
+      '<!doctype html><html><head>' +
+        '<script type="application/ld+json" nonce="n">{"a":"</script=not-end><div onclick=x>"}</script>' +
+        '</head><body></body></html>',
+      { policy, cspNonce: 'n' },
+    ),
   );
 });
 
-test('security: strict CSP document validator accepts only empty external script bodies', () => {
+test('security: strict CSP document validator accepts an external script fallback body', () => {
   const policy = { inlineScripts: false, rawHead: false } as const;
 
   assert.doesNotThrow(() =>
@@ -191,10 +204,19 @@ test('security: strict CSP document validator accepts only empty external script
       { policy },
     ),
   );
+  // A non-empty body on a `src` script is the fallback the element never runs, so
+  // it is accepted; the same body on a `src`-less script is inline code and is
+  // refused.
+  assert.doesNotThrow(() =>
+    validateStrictCspDocument(
+      '<!doctype html><html><body><script src="/app.js">alert(1)</script data-ignored="yes"></body></html>',
+      { policy },
+    ),
+  );
   assert.throws(
     () =>
       validateStrictCspDocument(
-        '<!doctype html><html><body><script src="/app.js">alert(1)</script data-ignored="yes"></body></html>',
+        '<!doctype html><html><body><script>alert(1)</script data-ignored="yes"></body></html>',
         { policy },
       ),
     /inline script tags in document/,

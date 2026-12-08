@@ -2,9 +2,11 @@
  * Browser-safe HTML start-tag and attribute scanning shared by server-side
  * strict-CSP validation and client-side SPA navigation. The scanners follow the
  * states a browser tokenizer reaches — attribute states, so a quoted `>` cannot
- * hide attributes that follow it, and the markup regions that never become tags,
- * so a comment, a CDATA section, a bogus comment, or a raw-text element body
- * cannot hide a real start tag behind inert text or be reported as one.
+ * hide attributes that follow it, the markup regions that never become tags, so a
+ * comment, a CDATA section, a bogus comment, or a raw-text element body cannot
+ * hide a real start tag behind inert text or be reported as one, and the content
+ * mode an open `svg` or `math` element puts the tokenizer in, so a body a browser
+ * parses as markup is never skipped as text.
  */
 
 export interface HtmlStartTag {
@@ -71,6 +73,11 @@ function findHtmlStartTagEnd(html: string, from: number): number {
  * Element names whose content a browser tokenizes as text rather than as markup:
  * the raw-text and RCDATA elements, the elements that take the generic raw-text
  * algorithm, and `plaintext`, whose content runs to the end of the document.
+ *
+ * The set is an *HTML content* rule. A browser enters those states only when the
+ * tree builder inserts an element in the HTML namespace, so the same names carry
+ * markup when they name an SVG or MathML element — `<svg><title>` is an SVG title
+ * whose content is a sequence of tokens, not RCDATA.
  */
 const RAW_TEXT_TAG_NAMES = new Set([
   'iframe',
@@ -85,20 +92,338 @@ const RAW_TEXT_TAG_NAMES = new Set([
 ]);
 
 /**
+ * The namespace a start tag's element is inserted in. Only these three are
+ * reachable from an HTML document: `svg` and `math` switch the tokenizer into
+ * foreign content, and every other tag is HTML unless it is inside one of them.
+ */
+type HtmlNamespace = 'html' | 'mathml' | 'svg';
+
+/**
+ * How a browser treats an element's children. `html` and `mathml-text` are the
+ * two integration points: both hand the children to the HTML rules, but only a
+ * MathML text integration point has the `mglyph`/`malignmark` exception, so the
+ * two cannot be collapsed into one boolean without giving those two element
+ * names an HTML reading a browser never gives them.
+ */
+type ChildrenContentMode = 'foreign' | 'html' | 'mathml-text';
+
+/**
+ * One element the scan has entered, in the order a tree builder would open it.
+ * `childrenContent` records whether the foreign element is an integration point
+ * whose *children* a browser parses as HTML again, which is what decides whether
+ * a nested `title`, `style`, or `script` takes a raw-text body or carries markup.
+ */
+interface OpenHtmlElement {
+  childrenContent: ChildrenContentMode;
+  name: string;
+  namespace: HtmlNamespace;
+}
+
+/**
+ * The elements a browser would have open at the scan position, with a count per
+ * name so closing an element only walks the elements it actually closes.
+ *
+ * The stack holds nothing while no foreign element is open: an HTML document's
+ * content mode is HTML whatever its nesting is, so an HTML element is only worth
+ * remembering once foreign content has started. That keeps the scan's work
+ * linear in the document for the ordinary case, and the per-name count keeps an
+ * end tag with no open match from walking a deep stack.
+ */
+interface OpenHtmlElements {
+  counts: Map<string, number>;
+  elements: OpenHtmlElement[];
+}
+
+/**
+ * SVG elements that are HTML integration points: a browser processes their
+ * children as HTML content, so `<svg><title><a onclick="…">` creates an HTML
+ * anchor whose handler is live even though the title is an SVG element.
+ */
+const SVG_HTML_INTEGRATION_POINT_TAG_NAMES = new Set([
+  'desc',
+  'foreignobject',
+  'title',
+]);
+
+/**
+ * MathML text integration points. A browser processes their children as HTML
+ * content, with one exception: a `mglyph` or `malignmark` start tag is still a
+ * MathML element, so `<math><mtext><mglyph>` inserts foreign content and a
+ * `style` or `title` inside it keeps its foreign reading.
+ */
+const MATHML_TEXT_INTEGRATION_POINT_TAG_NAMES = new Set([
+  'mi',
+  'mn',
+  'mo',
+  'ms',
+  'mtext',
+]);
+
+/**
+ * The two MathML element names a text integration point does *not* hand to the
+ * HTML rules. They stay in the MathML namespace, and the elements they contain
+ * are foreign content again — so a `<style>` or `<title>` below one is a foreign
+ * element whose body a browser tokenizes as markup, never as raw text.
+ */
+const MATHML_FOREIGN_CONTENT_CHILD_TAG_NAMES = new Set(['malignmark', 'mglyph']);
+
+/**
+ * HTML start tags that end foreign content. A browser pops the foreign elements
+ * off the stack and reprocesses one of these in HTML content, so `<svg><g><div>`
+ * is an HTML `div` with an HTML-namespace handler.
+ */
+const FOREIGN_CONTENT_BREAKOUT_TAG_NAMES = new Set([
+  'b',
+  'big',
+  'blockquote',
+  'body',
+  'br',
+  'center',
+  'code',
+  'dd',
+  'div',
+  'dl',
+  'dt',
+  'em',
+  'embed',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'head',
+  'hr',
+  'i',
+  'img',
+  'li',
+  'listing',
+  'menu',
+  'meta',
+  'nobr',
+  'ol',
+  'p',
+  'pre',
+  'ruby',
+  's',
+  'small',
+  'span',
+  'strike',
+  'strong',
+  'sub',
+  'sup',
+  'table',
+  'tt',
+  'u',
+  'ul',
+  'var',
+]);
+
+/** HTML elements that never have children, so they are never left open. */
+const VOID_TAG_NAMES = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+/**
+ * Reports whether a browser parses the children of the innermost open element as
+ * HTML content. Nothing open, an HTML element, and a foreign integration point
+ * all mean HTML; any other foreign element means foreign content.
+ */
+function childrenAreHtmlContent(open: OpenHtmlElements): boolean {
+  const innermost = open.elements[open.elements.length - 1];
+  if (innermost === undefined) return true;
+  return innermost.namespace === 'html' || innermost.childrenContent !== 'foreign';
+}
+
+/**
+ * Reports whether a start tag is the one case a MathML text integration point
+ * does not hand to the HTML rules. The element must be the text integration
+ * point itself — an HTML descendant of it is an ordinary HTML context, where
+ * `mglyph` is just an unknown HTML element — and an *HTML* integration point
+ * (`annotation-xml` with an HTML encoding) has no such exception at all, so its
+ * `mglyph` children are HTML content like every other start tag.
+ */
+function staysForeignContentInsideTextIntegrationPoint(
+  innermost: OpenHtmlElement | undefined,
+  tagName: string,
+): boolean {
+  return (
+    innermost?.namespace === 'mathml' &&
+    innermost.childrenContent === 'mathml-text' &&
+    MATHML_FOREIGN_CONTENT_CHILD_TAG_NAMES.has(tagName)
+  );
+}
+
+/**
+ * Reports whether the innermost open element is outside the HTML namespace. This
+ * is the condition the tokenizer uses for a `<![CDATA[` section, which is a real
+ * CDATA section in foreign content and a bogus comment in HTML content.
+ */
+function inForeignNamespace(open: OpenHtmlElements): boolean {
+  const innermost = open.elements[open.elements.length - 1];
+  return innermost !== undefined && innermost.namespace !== 'html';
+}
+
+/**
+ * Resolves the namespace a start tag's element is inserted in, popping the
+ * elements a browser pops first. In HTML content, only `svg` and `math` enter
+ * foreign content. In foreign content, a breakout tag leaves it.
+ */
+function readStartTagNamespace(
+  tagName: string,
+  attrs: string,
+  open: OpenHtmlElements,
+): HtmlNamespace {
+  const innermost = open.elements[open.elements.length - 1];
+  if (childrenAreHtmlContent(open)) {
+    if (staysForeignContentInsideTextIntegrationPoint(innermost, tagName)) {
+      return 'mathml';
+    }
+    if (tagName === 'svg') return 'svg';
+    if (tagName === 'math') return 'mathml';
+    return 'html';
+  }
+
+  if (breaksOutOfForeignContent(tagName, attrs)) {
+    // A browser pops foreign elements until the current node is an HTML
+    // element, an HTML integration point, or a MathML text integration point,
+    // then reprocesses the tag in HTML content.
+    while (open.elements.length > 0) {
+      const popped = open.elements[open.elements.length - 1];
+      if (popped === undefined) break;
+      if (popped.namespace === 'html' || popped.childrenContent !== 'foreign') break;
+      popHtmlElement(open);
+    }
+    return 'html';
+  }
+
+  return innermost?.namespace === 'mathml' ? 'mathml' : 'svg';
+}
+
+/**
+ * Reports whether a start tag breaks out of foreign content: the HTML elements a
+ * browser reprocesses in HTML content, plus `font`, which breaks out only when it
+ * carries one of its legacy presentation attributes.
+ */
+function breaksOutOfForeignContent(tagName: string, attrs: string): boolean {
+  if (FOREIGN_CONTENT_BREAKOUT_TAG_NAMES.has(tagName)) return true;
+  if (tagName !== 'font') return false;
+  return (
+    hasHtmlAttribute(attrs, 'color') ||
+    hasHtmlAttribute(attrs, 'face') ||
+    hasHtmlAttribute(attrs, 'size')
+  );
+}
+
+/**
+ * Reports how a browser treats a foreign element's children: as HTML content
+ * (an HTML integration point), as HTML content with the `mglyph`/`malignmark`
+ * exception (a MathML text integration point), or as foreign content.
+ */
+function readChildrenContentMode(
+  tagName: string,
+  namespace: HtmlNamespace,
+  attrs: string,
+): ChildrenContentMode {
+  if (namespace === 'svg') {
+    return SVG_HTML_INTEGRATION_POINT_TAG_NAMES.has(tagName) ? 'html' : 'foreign';
+  }
+  if (namespace !== 'mathml') return 'foreign';
+  if (MATHML_TEXT_INTEGRATION_POINT_TAG_NAMES.has(tagName)) return 'mathml-text';
+  if (tagName !== 'annotation-xml') return 'foreign';
+
+  // `annotation-xml` is an HTML integration point only for an HTML encoding, and
+  // a browser compares the attribute value with an ASCII case-insensitive *exact*
+  // match. Surrounding whitespace is part of the value, so `encoding=" text/html "`
+  // is not an HTML encoding and the element's children stay foreign content — a
+  // `<style>` or `<title>` below it is a foreign element whose body a browser
+  // tokenizes as markup. Trimming the value here would hide that markup.
+  const encoding = readHtmlAttributeValue(attrs, 'encoding');
+  if (encoding === null) return 'foreign';
+  return equalsAsciiCaseInsensitive(encoding, 'text/html') ||
+    equalsAsciiCaseInsensitive(encoding, 'application/xhtml+xml')
+    ? 'html'
+    : 'foreign';
+}
+
+/** Exact ASCII case-insensitive comparison, as the HTML parsing rules compare them. */
+function equalsAsciiCaseInsensitive(value: string, expected: string): boolean {
+  if (value.length !== expected.length) return false;
+  for (let offset = 0; offset < expected.length; offset += 1) {
+    const actualCode = value.charCodeAt(offset);
+    const lowered = actualCode >= 65 && actualCode <= 90 ? actualCode + 32 : actualCode;
+    if (lowered !== expected.charCodeAt(offset)) return false;
+  }
+  return true;
+}
+
+/** Records an element as open, counting it by name. */
+function pushHtmlElement(open: OpenHtmlElements, element: OpenHtmlElement): void {
+  open.elements.push(element);
+  open.counts.set(element.name, (open.counts.get(element.name) ?? 0) + 1);
+}
+
+/** Closes the innermost open element. */
+function popHtmlElement(open: OpenHtmlElements): void {
+  const closed = open.elements.pop();
+  if (closed === undefined) return;
+  const remaining = (open.counts.get(closed.name) ?? 1) - 1;
+  if (remaining > 0) open.counts.set(closed.name, remaining);
+  else open.counts.delete(closed.name);
+}
+
+/**
+ * Closes the innermost open element named by an end tag, exactly as a browser's
+ * "any other end tag" steps do: the matching element and everything opened after
+ * it are closed, and an end tag with no matching open element closes nothing.
+ */
+function closeHtmlElement(open: OpenHtmlElements, tagName: string): void {
+  if (!open.counts.has(tagName)) return;
+  while (open.elements.length > 0) {
+    const closed = open.elements[open.elements.length - 1];
+    popHtmlElement(open);
+    if (closed?.name === tagName) return;
+  }
+}
+
+/**
  * Returns the index just past an inert markup region that begins at `index`, or
  * `null` when this `<` does not begin one. The regions follow the tokenizer
  * states a browser reaches: `<!--` starts a comment that ends at `-->`, at
  * `--!>`, or — for the two abrupt-closing forms `<!-->` and `<!--->` — at once;
- * any other `<!` (including a `<![CDATA[` section in HTML content) or a `<?` is
- * a bogus comment that ends at the first `>`; and an HTML end tag ends at its
- * own quote-aware `>`.
+ * any other `<!` is a bogus comment that ends at the first `>`; and a `<?` is a
+ * bogus comment too.
  * None of them produces an element, so nothing inside them is scanned as one.
+ *
+ * `<![CDATA[` is where the two content modes part. In HTML content a browser
+ * reads it as a bogus comment that ends at the first `>`. In foreign content it
+ * is a real CDATA section that ends at `]]>`, and everything before that
+ * terminator is text no element is created from — so reading it as a
+ * `>`-terminated bogus comment there would report markup a browser never
+ * creates, which is over-rejection in the opposite direction.
  *
  * The abrupt-closing forms are load-bearing: a scanner that waited for a later
  * `-->` would treat real markup after `<!-->` as comment text and miss an active
  * attribute there.
  */
-function findInertMarkupEnd(html: string, index: number): number | null {
+function findInertMarkupEnd(
+  html: string,
+  index: number,
+  foreignContent: boolean,
+): number | null {
   if (html.startsWith('<!--', index)) {
     const abruptEnd = index + 4;
     if (html[abruptEnd] === '>') return abruptEnd + 1;
@@ -108,10 +433,15 @@ function findInertMarkupEnd(html: string, index: number): number | null {
   }
   const next = html[index + 1];
   // In HTML content a `<![CDATA[` section is a bogus comment too, and it ends at
-  // the first `>`: treating it as a `]]>`-terminated region would swallow real
-  // markup that a browser creates after that `>`. The earlier terminator is the
-  // safe one.
+  // the first `>`: treating it as a `]]>`-terminated region there would swallow
+  // real markup that a browser creates after that `>`. The earlier terminator is
+  // the safe one in HTML content, and the only correct one in foreign content is
+  // its real `]]>` terminator.
   if (next === '!') {
+    if (foreignContent && html.startsWith('<![CDATA[', index)) {
+      const cdataClose = html.indexOf(']]>', index + 9);
+      return cdataClose === -1 ? html.length : cdataClose + 3;
+    }
     const close = html.indexOf('>', index + 2);
     return close === -1 ? html.length : close + 1;
   }
@@ -121,17 +451,14 @@ function findInertMarkupEnd(html: string, index: number): number | null {
   }
   if (next === '/') {
     const nameChar = html.charCodeAt(index + 2);
-    if (!isAsciiAlpha(nameChar)) {
-      // `</>` is a bogus comment that ends at the first `>`.
-      const close = html.indexOf('>', index + 2);
-      return close === -1 ? html.length : close + 1;
+    if (isAsciiAlpha(nameChar)) {
+      // A well-formed end tag: the scan consumes it itself, because it closes the
+      // element the content-mode state is tracking.
+      return null;
     }
-    let nameEnd = index + 3;
-    while (nameEnd < html.length && isHtmlTagNameChar(html.charCodeAt(nameEnd))) {
-      nameEnd += 1;
-    }
-    const tagEnd = findHtmlStartTagEnd(html, nameEnd);
-    return tagEnd === -1 ? html.length : tagEnd + 1;
+    // `</>` is a bogus comment that ends at the first `>`.
+    const close = html.indexOf('>', index + 2);
+    return close === -1 ? html.length : close + 1;
   }
   return null;
 }
@@ -176,12 +503,17 @@ function findRawTextEnd(html: string, from: number, tagName: string): number {
 }
 
 export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
+  // The elements a browser would have open at the scan position. Only the ones
+  // that decide a content mode are tracked, which is enough to know whether a
+  // `title`, `style`, `script`, or `<![CDATA[` carries markup or text — and it is
+  // this state that keeps an SVG/MathML body from being skipped as inert text.
+  const open: OpenHtmlElements = { counts: new Map(), elements: [] };
   let cursor = 0;
   while (cursor < html.length) {
     const tagStart = html.indexOf('<', cursor);
     if (tagStart === -1) return;
 
-    const inertEnd = findInertMarkupEnd(html, tagStart);
+    const inertEnd = findInertMarkupEnd(html, tagStart, inForeignNamespace(open));
     if (inertEnd !== null) {
       cursor = inertEnd;
       continue;
@@ -189,6 +521,20 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
 
     const nameStart = tagStart + 1;
     const firstNameChar = html.charCodeAt(nameStart);
+    if (firstNameChar === 47 && isAsciiAlpha(html.charCodeAt(nameStart + 1))) {
+      let nameEnd = nameStart + 2;
+      while (
+        nameEnd < html.length &&
+        isHtmlTagNameChar(html.charCodeAt(nameEnd))
+      ) {
+        nameEnd += 1;
+      }
+      const endTagEnd = findHtmlStartTagEnd(html, nameEnd);
+      if (endTagEnd === -1) return;
+      closeHtmlElement(open, html.slice(nameStart + 1, nameEnd).toLowerCase());
+      cursor = endTagEnd + 1;
+      continue;
+    }
     if (!isAsciiAlpha(firstNameChar)) {
       cursor = nameStart;
       continue;
@@ -206,16 +552,42 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
     if (tagEnd === -1) return;
 
     const tagName = html.slice(nameStart, nameEnd);
+    const attrs = html.slice(nameEnd, tagEnd);
     yield {
-      attrs: html.slice(nameEnd, tagEnd),
+      attrs,
       end: tagEnd + 1,
       start: tagStart,
       tagName,
     };
+
     const lowered = tagName.toLowerCase();
-    cursor = RAW_TEXT_TAG_NAMES.has(lowered)
-      ? findRawTextEnd(html, tagEnd + 1, lowered)
-      : tagEnd + 1;
+    const namespace = readStartTagNamespace(lowered, attrs, open);
+    if (namespace === 'html') {
+      // The self-closing flag is ignored on an HTML element, so only a void
+      // element is left out of the open stack. An HTML element is remembered only
+      // while foreign content is open above it: outside that, every child is HTML
+      // content whatever the nesting is.
+      if (!VOID_TAG_NAMES.has(lowered) && open.elements.length > 0) {
+        pushHtmlElement(open, {
+          childrenContent: 'foreign',
+          name: lowered,
+          namespace,
+        });
+      }
+    } else if (!attrs.endsWith('/')) {
+      // In foreign content the self-closing flag is honored, so `<path/>` is
+      // complete and `<g>` stays open.
+      pushHtmlElement(open, {
+        childrenContent: readChildrenContentMode(lowered, namespace, attrs),
+        name: lowered,
+        namespace,
+      });
+    }
+
+    cursor =
+      namespace === 'html' && RAW_TEXT_TAG_NAMES.has(lowered)
+        ? findRawTextEnd(html, tagEnd + 1, lowered)
+        : tagEnd + 1;
   }
 }
 

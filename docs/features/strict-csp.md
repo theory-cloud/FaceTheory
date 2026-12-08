@@ -114,7 +114,13 @@ if (requiresStrictCspDocumentValidation(policy)) {
 }
 ```
 
-The validator throws on inline `<script>` bodies, inline `style` attributes, and raw head HTML that the policy forbids.
+The validator throws on inline `<script>` elements, inline `style` attributes, and raw head HTML that the policy forbids.
+
+An inline script element is a `script` with no `src`. A `script` with a `src`
+attribute never runs its body — the body is the fallback a document supplies in
+case the external asset never loads — so `<script src="/assets/app.js">fallback</script>`
+is accepted, and only the `src`-less element is refused. The nonce-carried head
+JSON-LD allowance above is unchanged.
 
 The scan reads the document the way a browser tokenizer does, so it only reports
 a start tag where a browser creates an element. Markup-shaped text inside an HTML
@@ -125,6 +131,22 @@ is inert and is not reported. Each of those regions ends where a browser ends it
 `-->` or `--!>` for a comment (and at once for the abrupt `<!-->` and `<!--->`
 forms), the first `>` for a bogus comment, and the first parser-accepted end tag
 for a raw-text body — so active content after the real close is still refused.
+
+The same scan tracks the content mode an open `svg` or `math` element puts the
+tokenizer in, because the raw-text rule is an HTML-content rule. An SVG `<title>`
+is not an HTML title: its children are HTML content, so
+`<svg><title><a onclick="alert(1)">` creates an HTML anchor with a live handler
+and is refused, while `<svg><title>Revenue</title>` is ordinary markup and is
+accepted. `desc`, `foreignObject`, and `annotation-xml` with an HTML encoding
+(`text/html` or `application/xhtml+xml`, compared ASCII case-insensitively and
+exactly — `encoding=" text/html "` is not an HTML encoding) are integration
+points on the same terms, and MathML `mi`/`mn`/`mo`/`ms`/`mtext` parse their
+children as HTML. A `mglyph` or `malignmark` start tag is the one exception: it
+stays a MathML element, so the elements below it are foreign content again and a
+`style` or `title` there carries markup rather than raw text. An HTML breakout
+element such as `div` leaves foreign content, and `<![CDATA[…]]>` is a real CDATA
+section there — text, not markup — where in HTML content it stays a bogus comment
+that ends at its first `>`.
 
 ## Sidecar hydration
 

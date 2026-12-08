@@ -591,8 +591,9 @@ Core strict-CSP exports:
 
 - `DEFAULT_STRICT_CSP_STREAMING_BODY_LIMIT_BYTES` is the default maximum raw body size FaceTheory will collect from a
   strict no-inline streaming render result before whole-document validation. The default is 5 MiB.
-- `FaceCspPolicy` is the route-level render policy surface. `inlineScripts:false` rejects inline script bodies,
-  inline hydration JSON, inline event-handler attributes, and cross-origin bootstrap/data URLs. `inlineStyles:false`
+- `FaceCspPolicy` is the route-level render policy surface. `inlineScripts:false` rejects inline script elements
+  (a `script` with no `src`; a `src` element's body is the fallback a browser never runs), inline hydration JSON,
+  inline event-handler attributes, and cross-origin bootstrap/data URLs. `inlineStyles:false`
   rejects inline style tags and `style` attributes. `rawHead:false` rejects caller-owned raw head HTML.
 - `jsonLd(data)` returns a safe `application/ld+json` head tag. Under `inlineScripts:false`, this is the only
   nonce-carried inline script body FaceTheory permits: the rendered tag must stay in `<head>`, carry the matching
@@ -840,7 +841,7 @@ Recommended host pattern:
 - export `hydrateFaceNavigation(context)` from the client bootstrap module when you need persistent app state across navigations
 - rely on the default module reload only as a compatibility fallback for existing entry modules that hydrate by top-level side effect
 - keep SPA navigation same-origin; redirects to another origin and remote hydration modules fail closed
-- a destination response that declares a `Content-Security-Policy` is enforced before injection: inline event handlers, `javascript:`/`vbscript:` URLs, `iframe srcdoc`, inline styles or style elements, and inline `<script>` elements (no `src`, executable `type` or none, no policy-matching nonce) are refused instead of injected; external scripts and non-executable data blocks such as JSON-LD or import maps stay allowed. Fetch cannot install response CSP headers on the active document, so the default controller reports the refusal through `onError`; fall back to a full navigation (`window.location.assign(url)`) there if the destination legitimately needs that content. A destination that complies with its own policy, including FaceTheory's strict-CSP output, navigates unchanged.
+- a destination response that declares a `Content-Security-Policy` is enforced before injection: inline event handlers, `javascript:`/`vbscript:` URLs, `iframe srcdoc`, inline styles or style elements, and inline `<script>` elements (no `src`, executable `type` or none, no nonce value the destination policy grants) are refused instead of injected; external scripts and non-executable data blocks such as JSON-LD or import maps stay allowed. Fetch cannot install response CSP headers on the active document, so the default controller reports the refusal through `onError`; fall back to a full navigation (`window.location.assign(url)`) there if the destination legitimately needs that content. A destination that complies with its own policy, including FaceTheory's strict-CSP output, navigates unchanged.
 
 ## Navigation Pending
 
