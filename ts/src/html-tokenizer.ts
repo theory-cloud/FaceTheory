@@ -352,14 +352,6 @@ function readStartTagNamespace(
   // model applies: an SVG `title`, `desc`, or `foreignObject` below it is an HTML
   // integration point again. Reading it as MathML kept the title foreign, so an
   // inert raw-text body under it was scanned as markup and refused.
-
-  // The tree-construction dispatcher hands a `svg` start tag to the HTML rules
-  // whenever the adjusted current node is a MathML `annotation-xml` element,
-  // whether or not that element is an HTML integration point. The element is
-  // therefore an SVG element even under a foreign encoding, and SVG's content
-  // model applies: an SVG `title`, `desc`, or `foreignObject` below it is an HTML
-  // integration point again. Reading it as MathML kept the title foreign, so an
-  // inert raw-text body under it was scanned as markup and refused.
   if (
     innermost?.namespace === 'mathml' &&
     innermost.name === ANNOTATION_XML_ELEMENT_NAME &&
