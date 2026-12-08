@@ -413,7 +413,8 @@ editable. The `ts`, `ts-pack` and `examples-local` records prove the combination
 `constructs ^10.8.1`), so all three manifests and the `@theory-cloud/apptheory-cdk` override move to `2.277.0`. That
 peer move carries `aws-cdk-lib`'s own bundled toolchain with it: `@aws-cdk/cloud-assembly-schema` `55.6.0`,
 `@aws/cloudformation-validate` `1.14.0`, `semver` `7.8.6` and the bundled `brace-expansion` `5.0.13`. The bundled
-`minimatch` stays `10.2.6`, so the scoped supply-chain exception below still applies unchanged.
+`minimatch` stays `10.2.6`, so the scoped supply-chain exception for `GHSA-g3hv-75wg-m249` applied unchanged at that
+pin (it is retired today — see §Known Audit Exceptions).
 
 The Go floor does not move: `github.com/theory-cloud/apptheory/v7` at `v7.4.0` declares `go 1.27.4`, exactly what
 `.go-version` already pins, so the local runner install and `verify-go-version-pin.sh` are unaffected.
@@ -598,18 +599,27 @@ The gov-infra supply-chain allowlist (`gov-infra/planning/facetheory-supply-chai
 advisory set, package, installed version, node path, project list, and UTC expiry; the gate fails on anything outside
 those gates and ignores the entry once it expires. A parent package that npm reports only because an allowed dependency
 is vulnerable (an entry whose `via` lists dependency names rather than advisories) inherits the allowance only when
-every dependency it names is itself allowed and it carries no advisory of its own.
+every dependency it names is itself allowed and it carries no advisory of its own. An expired entry is ignored by the
+verifier, so it is deleted in the change that records its retirement: an inert line in the allowlist still reads as
+live cover to the next reviewer.
 
 ### Active exceptions
 
-- **`picomatch` 2.3.2 and 4.0.7 under `ts/`** — `GHSA-fc5q-39xc-vjpf` (ReDoS through single-branch repeated
-  extglobs), which affects every `picomatch <= 4.0.7` and carries **no patched release**: `4.0.7` is the newest
-  published `picomatch`, so nothing installable clears it. The finding is build/lint/test-time only — `@rollup/pluginutils`
-  (through `rollup-plugin-svelte`) and `vite`/`tinyglobby` are dev dependencies, the published package has no runtime
-  dependencies, and no infra project resolves `picomatch` at all. Two scoped entries name exactly the three `ts/` nodes
-  at their installed versions, for `ts/` only, and expire 2026-12-01. Operator-ruled 2026-11-17 as a scoped, expiring
-  exception (the same ruling AppTheory records for its lint chain); nothing wider is claimed. Removal condition: retire
-  both entries when a stable `picomatch >= 4.0.8` is published, or when `ts/` no longer resolves `picomatch <= 4.0.7`.
+- **bundled `minimatch` 11.0.9 in `aws-cdk-lib@2.278.0`** — `GHSA-3924-r96c-gp9w` (prototype-key bypass of the shared
+  matcher cache, affected range `>=11.0.6 <=11.0.9`). The only affected copy is
+  `node_modules/aws-cdk-lib/node_modules/minimatch`, which ships **inside** the AWS-published `aws-cdk-lib` tarball:
+  the lock node carries `inBundle: true`, so no override and no `npm update` reaches it, and `2.278.0` is both the
+  newest `aws-cdk-lib` and the exact peer `@theory-cloud/apptheory-cdk` `v7.7.0` declares. One scoped entry in
+  `gov-infra/planning/facetheory-supply-chain-allowlist.txt` names that advisory, package, version, single node path
+  and all three audited projects, and lists **no** other copy: the non-bundled `minimatch` nodes resolve `11.0.10`,
+  which is outside the affected range. The entry was operator-ruled 2026-12-06 for
+  `wave_t2_fa_fw_20261206` / M3 (`m3-ghsa-3924-operator-decision.md`) and **expires 2026-12-14**. Until then
+  `scripts/verify-npm-audit.sh` reports `ALLOW (ts) minimatch via GHSA-3924-r96c-gp9w [scoped exception, expires
+  2026-12-14]` and passes on all three projects; the two parent findings npm derives from it (`aws-cdk-lib`, then
+  `@theory-cloud/apptheory-cdk`) carry no advisory of their own and inherit only through the verifier's transitive
+  rule while the entry is live. The entry self-expires rather than being renewed by hand, so SEC-1 goes red again on
+  2026-12-14 unless a shipped `aws-cdk-lib` bundles `minimatch >= 11.0.10`. That date is the mandatory recheck; it is
+  not extended here and it is not dismissed.
 
 ### Non-bundled remediation
 
@@ -627,11 +637,23 @@ One bundled node is **not** cleared by that refresh. `aws-cdk-lib` `2.278.0` shi
 `node_modules/aws-cdk-lib/node_modules/minimatch` `11.0.9` inside its own published tarball, so
 `GHSA-3924-r96c-gp9w` still applies to that copy in all three audited projects. `2.278.0` is both the newest
 `aws-cdk-lib` release and the exact peer `@theory-cloud/apptheory-cdk` `v7.7.0` declares, and npm overrides do not
-reach bundled content, so the copy cannot be upgraded from this repository. It holds no allowlist entry, so
-`scripts/verify-npm-audit.sh` fails and SEC-1 stays red until an operator rules on an exception for it or an
-`aws-cdk-lib` release bundles a fixed `minimatch`.
+reach bundled content, so the copy cannot be upgraded from this repository. An operator ruled a scoped,
+self-expiring exception for exactly this advisory, package, version and node path on 2026-12-06; it is the entry in
+§Active exceptions and it expires 2026-12-14. While it is live `scripts/verify-npm-audit.sh` passes on all three
+projects; from 2026-12-14 the gate fails again unless a shipped `aws-cdk-lib` bundles a fixed `minimatch`.
 
 ### Recently cleared
+
+- **`picomatch` 2.3.2 and 4.0.7 under `ts/`** — `GHSA-fc5q-39xc-vjpf` (ReDoS through single-branch repeated
+  extglobs), reported against every `picomatch <= 4.0.7`. The finding was build/lint/test-time only
+  (`@rollup/pluginutils` through `rollup-plugin-svelte`, and `vite`/`tinyglobby` are dev dependencies; the published
+  package has no runtime dependencies and no infra project resolves `picomatch`), and it was covered by two scoped
+  entries for exactly the three `ts/` nodes, operator-ruled 2026-11-17. Both entries expired **2026-12-01** and were
+  left in place past that date, where the verifier ignores an expired entry: they were inert, and a reader could
+  still mistake them for live cover. On 2026-12-08 they were deleted after re-running the gate without them —
+  `npm audit --package-lock-only` in `ts` no longer reports `picomatch` at all, so `scripts/verify-npm-audit.sh`
+  passes on all three projects with no entry for this advisory. This is a retirement of dead entries, not a
+  dismissal or a widening: if the advisory is reported again the gate fails closed, because nothing covers it.
 
 - **bundled `minimatch` 10.2.6 in `aws-cdk-lib@2.277.0`** — `GHSA-g3hv-75wg-m249` (DoS via globparts amplification),
   fixed in `minimatch@11.0.1`. The exception existed because the copy at
@@ -645,11 +667,11 @@ reach bundled content, so the copy cannot be upgraded from this repository. It h
 - **bundled `brace-expansion` 5.0.9** — retired by the AppTheory v6 CDK pin move and kept retired here. The exception's
   documented removal condition ("must be rechecked when `aws-cdk-lib` bundles a fixed `brace-expansion` (>= 5.0.12)") is
   met: `aws-cdk-lib@2.273.0`, the exact peer of `@theory-cloud/apptheory-cdk` `v6.4.0`, bundles `brace-expansion@5.0.12`
-  at `node_modules/aws-cdk-lib/node_modules/brace-expansion` in all three projects, and the current
-  `aws-cdk-lib@2.277.0` pin bundles `5.0.13`; the three advisories (`GHSA-q2hr-2g5m-vwhr`,
-  `GHSA-qhr7-859c-m2p7`, `GHSA-6j4f-fj2g-mc7p`) are fixed at 5.0.10 / 5.0.11 / 5.0.12. The scoped allowlist entry was
-  removed rather than re-granted; it expired 2026-11-02, and removal happened first because the condition it named was
-  actually satisfied.
+  at `node_modules/aws-cdk-lib/node_modules/brace-expansion` in all three projects, and every `aws-cdk-lib` pin since
+  `2.277.0` bundles at least `5.0.13` — the current `2.278.0` pin included; the three advisories
+  (`GHSA-q2hr-2g5m-vwhr`, `GHSA-qhr7-859c-m2p7`, `GHSA-6j4f-fj2g-mc7p`) are fixed at 5.0.10 / 5.0.11 / 5.0.12. The
+  scoped allowlist entry was removed rather than re-granted; it expired 2026-11-02, and removal happened first
+  because the condition it named was actually satisfied.
 - **top-level `brace-expansion`** — non-bundled dependency paths resolve to fixed `brace-expansion@5.0.12`.
 
 ## Infra Lockfile Note
