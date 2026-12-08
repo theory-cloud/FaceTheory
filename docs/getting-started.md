@@ -388,6 +388,21 @@ mounts the FaceApp for application routes. The server render uses
 `src/app.tsx` is reflected by refreshing the page without a manual rebuild. In
 production, keep using the build + manifest path:
 
+Two defaults of the published dev server are part of its contract, so a local loop
+cannot be turned into an accidental listener or an unbounded buffer:
+
+- **It binds loopback.** `listen()` without a host binds `127.0.0.1`, and the
+  `facetheory-dev` CLI's `--host` defaults to the same interface. Pass an explicit
+  host (`--host 0.0.0.0`, or `listen({ host })`) to expose the server beyond this
+  machine; nothing does that implicitly.
+- **It caps the request body at 1 MiB.** A larger body — declared or streamed — is
+  refused with `413 Payload Too Large` and `connection: close`, and the rest of the
+  body is drained rather than buffered. Raise the limit by handling the request in
+  your own server, not by relying on the dev loop.
+
+`facetheory-dev --help` states both defaults, and a test binds that help text and
+these docs to the constants the server is built from.
+
 ```bash
 cd ts
 npm run example:vite:ssr:build

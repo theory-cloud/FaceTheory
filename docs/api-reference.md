@@ -50,7 +50,7 @@ Use this table as the public entrypoint map for package consumers. It reflects t
 | `@theory-cloud/facetheory/client`                       | Browser hydration helpers      | `loadFaceHydrationData`, inline/external hydration readers, fetch helper, and same-origin URL resolver.                                                 |
 | `@theory-cloud/facetheory/testing`                      | Consumer test helpers          | `buildFaceRequest`, `renderFace`, hydration-equivalence assertions, strict-CSP assertions, and fixture fetch helpers.                                   |
 | `@theory-cloud/facetheory/adapter-csp`                  | Adapter-author CSP guards      | `enforceAdapterStrictCspResult` and `enforceReactStrictCspStreamingOptions` for adapter implementations.                                                |
-| `@theory-cloud/facetheory/dev`                          | Development helpers            | Vite middleware development helpers and dev-server wiring for local FaceTheory SSR loops.                                                               |
+| `@theory-cloud/facetheory/dev`                          | Development helpers            | Vite middleware development helpers and dev-server wiring for local FaceTheory SSR loops, including `DEV_MAX_REQUEST_BODY_BYTES`, `DEFAULT_DEV_SERVER_HOST`, and `DEV_CLI_HELP`.                                        |
 | `@theory-cloud/facetheory/aws-s3`                       | AWS SDK S3 adapter             | `createAwsSdkS3HtmlStoreClient` for S3-backed SSG/ISR HTML object reads and writes.                                                                     |
 | `@theory-cloud/facetheory/apptheory`                    | AppTheory adapter              | `createAppTheoryFaceHandler`, `appTheoryContextToFaceRequest`, and `faceResponseToAppTheoryResponse`.                                                   |
 | `@theory-cloud/facetheory/stitch-tokens`                | Shared Stitch token utilities  | `StitchTokenSet`, `StitchCssVarOptions`, `stitchToCssVars`, and `stitchCssVarsToRootBlock`.                                                             |
@@ -542,6 +542,22 @@ Important deployment note:
 - `S3HtmlStore.keyPrefix` is a physical S3 prefix
 - `htmlPointerPrefix` in `FaceIsrOptions` is a logical prefix embedded in stored pointers
 - Do not set both to the same non-empty value unless you intentionally want duplicated path segments
+
+## Vite Dev Server
+
+`@theory-cloud/facetheory/dev` publishes the local SSR loop, and two of its defaults
+are contract rather than implementation detail:
+
+| Surface                          | Default                        | Notes                                                                                                  |
+| -------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `listen()` / `--host` bind       | `DEFAULT_DEV_SERVER_HOST` (`127.0.0.1`) | Loopback only. Pass a host explicitly to expose the server beyond this machine.                 |
+| `--port`                         | `5173`                         |                                                                                                        |
+| Request body ingestion           | `DEV_MAX_REQUEST_BODY_BYTES` (1 MiB) | A larger body is refused with `413 Payload Too Large` and `connection: close`; the stream is drained. |
+
+`DEV_CLI_HELP` is the `facetheory-dev --help` text, exported beside those constants
+so the published guidance cannot describe a default the server does not have. The
+development server is a development loop only: it is not a production server and it
+does not replace the built-asset deployment path.
 
 ## Vite And Hydration Helpers
 
