@@ -132,6 +132,17 @@ is inert and is not reported. Each of those regions ends where a browser ends it
 forms), the first `>` for a bogus comment, and the first parser-accepted end tag
 for a raw-text body — so active content after the real close is still refused.
 
+The same scan tracks the content mode an open `svg` or `math` element puts the
+tokenizer in, because the raw-text rule is an HTML-content rule. An SVG `<title>`
+is not an HTML title: its children are HTML content, so
+`<svg><title><a onclick="alert(1)">` creates an HTML anchor with a live handler
+and is refused, while `<svg><title>Revenue</title>` is ordinary markup and is
+accepted. `desc`, `foreignObject`, and `annotation-xml` with an HTML encoding are
+integration points on the same terms, MathML `mi`/`mn`/`mo`/`ms`/`mtext` parse
+their children as HTML, an HTML breakout element such as `div` leaves foreign
+content, and `<![CDATA[…]]>` is a real CDATA section there — text, not markup —
+where in HTML content it stays a bogus comment that ends at its first `>`.
+
 ## Sidecar hydration
 
 Strict CSP requires hydration data, when present, to be external. Use one of:
