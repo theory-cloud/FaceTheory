@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 import {
   findInlineEventAttribute,
   hasHtmlAttribute,
-  isHtmlWhitespace,
+  htmlStartsWithAsciiCaseInsensitive,
+  isHtmlEndTagBoundary,
   readHtmlAttributeValue,
   scanHtmlStartTags,
   type HtmlStartTag,
@@ -373,32 +374,10 @@ function findScriptEndTagStart(
   return html.length;
 }
 
-function htmlStartsWithAsciiCaseInsensitive(
-  html: string,
-  start: number,
-  expected: string,
-): boolean {
-  if (start + expected.length > html.length) return false;
-
-  for (let offset = 0; offset < expected.length; offset += 1) {
-    const actualCode = html.charCodeAt(start + offset);
-    const expectedCode = expected.charCodeAt(offset);
-    if (toAsciiLowercaseCode(actualCode) !== expectedCode) return false;
-  }
-  return true;
-}
-
 function isScriptEndTagBoundary(html: string, index: number): boolean {
-  return isHtmlTagCloseBoundary(html, index);
-}
-
-function isHtmlTagCloseBoundary(html: string, index: number): boolean {
-  if (index >= html.length) return false;
-
-  const code = html.charCodeAt(index);
-  // HTML end tags are recognized when the name is followed by whitespace, `/`,
-  // or `>`; `=`/`-` remain text.
-  return code === 47 || code === 62 || isHtmlWhitespace(code);
+  // The tag-name boundary the tokenizer recognizes, so the script-body scan and
+  // the start-tag scan agree on where `</script` ends a element.
+  return isHtmlEndTagBoundary(html.charCodeAt(index));
 }
 
 /**
@@ -541,7 +520,7 @@ function findClosingTagStart(
     const nameEnd = nameStart + tagName.length;
     if (
       htmlStartsWithAsciiCaseInsensitive(html, nameStart, tagName) &&
-      isHtmlTagCloseBoundary(html, nameEnd) &&
+      isScriptEndTagBoundary(html, nameEnd) &&
       hasTagEnd(nameEnd)
     ) {
       return closeStart;
@@ -549,11 +528,4 @@ function findClosingTagStart(
     cursor = closeStart + 2;
   }
   return -1;
-}
-
-
-
-function toAsciiLowercaseCode(code: number): number {
-  if (code >= 65 && code <= 90) return code + 32;
-  return code;
 }

@@ -543,6 +543,23 @@ Important deployment note:
 - `htmlPointerPrefix` in `FaceIsrOptions` is a logical prefix embedded in stored pointers
 - Do not set both to the same non-empty value unless you intentionally want duplicated path segments
 
+## Vite Dev Server
+
+`@theory-cloud/facetheory/dev` publishes the local SSR loop, and two of its defaults
+are contract rather than implementation detail:
+
+- **Bind**: `listen()` and the `--host` CLI option default to
+  `DEFAULT_DEV_SERVER_HOST` (`127.0.0.1`), so the server is loopback-only unless a
+  host is passed explicitly. `--port` defaults to `5173`.
+- **Request body**: ingestion is capped at `DEV_MAX_REQUEST_BODY_BYTES` (1 MiB). A
+  larger body — declared or streamed — is refused with `413 Payload Too Large` and
+  `connection: close`, and the rest of the stream is drained rather than buffered.
+
+`DEV_CLI_HELP` is the `facetheory-dev --help` text, exported beside those constants
+so the published guidance cannot describe a default the server does not have. The
+development server is a development loop only: it is not a production server and it
+does not replace the built-asset deployment path.
+
 ## Vite And Hydration Helpers
 
 Use these helpers when a Vite SSR build needs deterministic asset tags and a matching hydration bootstrap module.
@@ -779,7 +796,7 @@ same-origin data URL.
 
 Core helpers:
 
-- `loadFaceHydrationData({ document?, allowedOrigin?, baseUrl?, fetcher?, requestInit? })` returns inline hydration first when `__FACETHEORY_DATA__` is present; otherwise it fetches the external hydration URL and returns the parsed JSON payload. It returns `null` when the document has no FaceTheory hydration marker.
+- `loadFaceHydrationData({ document?, allowedOrigin?, baseUrl?, fetcher?, requestInit? })` returns inline hydration first when `__FACETHEORY_DATA__` is present; otherwise it fetches the external hydration URL and returns the parsed JSON payload. It returns `null` when the document has no FaceTheory hydration marker, and also when the sidecar is gone (`404`/`410`, meaning the ISR generation that wrote the pointer was superseded — the `stale-if-error` window): the page keeps rendering from its own generation's HTML and does not hydrate, instead of throwing. Every other failure (a `5xx`, a non-JSON body, a cross-origin redirect) still throws. `fetchExternalFaceHydrationData` keeps the refusal for callers that want it, throwing `FaceHydrationDataUnavailableError` with its `status`.
 - `fetchExternalFaceHydrationData(dataUrl, options)` is the lower-level external sidecar fetcher used when the caller already has a data URL. It resolves relative URLs against the document/base URL, requires an `http:` or `https:` URL on the allowed origin, sends `Accept: application/json`, and parses the JSON response.
 - `readFaceInlineHydrationData(document?)` and `readFaceExternalHydrationDataUrl(document?)` expose the marker readers for callers that need to inspect the document before choosing their own bootstrap path.
 - `resolveSameOriginFaceHydrationUrl(dataUrl, options)` validates and resolves a hydration URL without fetching it.
@@ -823,7 +840,7 @@ Recommended host pattern:
 - export `hydrateFaceNavigation(context)` from the client bootstrap module when you need persistent app state across navigations
 - rely on the default module reload only as a compatibility fallback for existing entry modules that hydrate by top-level side effect
 - keep SPA navigation same-origin; redirects to another origin and remote hydration modules fail closed
-- a destination response that declares a `Content-Security-Policy` is enforced before injection: inline event handlers, `javascript:`/`vbscript:` URLs, `iframe srcdoc`, and inline styles or style elements the policy blocks are refused instead of injected. Fetch cannot install response CSP headers on the active document, so the default controller reports the refusal through `onError`; fall back to a full navigation (`window.location.assign(url)`) there if the destination legitimately needs that content. A destination that complies with its own policy, including FaceTheory's strict-CSP output, navigates unchanged.
+- a destination response that declares a `Content-Security-Policy` is enforced before injection: inline event handlers, `javascript:`/`vbscript:` URLs, `iframe srcdoc`, inline styles or style elements, and inline `<script>` elements (no `src`, executable `type` or none, no policy-matching nonce) are refused instead of injected; external scripts and non-executable data blocks such as JSON-LD or import maps stay allowed. Fetch cannot install response CSP headers on the active document, so the default controller reports the refusal through `onError`; fall back to a full navigation (`window.location.assign(url)`) there if the destination legitimately needs that content. A destination that complies with its own policy, including FaceTheory's strict-CSP output, navigates unchanged.
 
 ## Navigation Pending
 

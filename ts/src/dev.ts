@@ -98,7 +98,43 @@ function headersFromIncomingMessage(req: IncomingMessage): FaceHeaders {
   return headers;
 }
 
-const DEV_MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+/**
+ * Maximum request body the published dev server ingests. A larger body is refused
+ * with `413` and `connection: close` while the rest of the stream is drained, so a
+ * local loop cannot be made to buffer an unbounded payload. Exported because the
+ * public dev-server documentation states this number and a test binds the two.
+ */
+export const DEV_MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+
+/**
+ * Interface the published dev server binds unless the caller opts into another one
+ * (`--host`). Exported for the same reason as the body cap: the public
+ * documentation states the default, and a test binds it to this constant.
+ */
+export const DEFAULT_DEV_SERVER_HOST = '127.0.0.1';
+
+/**
+ * The `facetheory-dev --help` text, kept beside the constants it documents so the
+ * published guidance cannot describe a default the server does not have.
+ */
+export const DEV_CLI_HELP = `FaceTheory Vite middleware dev server
+
+Usage:
+  facetheory-dev --entry src/entry-server.tsx --factory createViteDevApp [--root .] [--port 5173] [--host ${DEFAULT_DEV_SERVER_HOST}]
+
+The server entry is loaded through vite.ssrLoadModule() on each SSR request.
+The named factory export must return a FaceApp.
+
+Defaults and limits:
+  --host defaults to ${DEFAULT_DEV_SERVER_HOST} (loopback). Pass --host 0.0.0.0, or
+  another interface, to expose the server beyond this machine.
+  --port defaults to 5173.
+  A request body larger than ${String(DEV_MAX_REQUEST_BODY_BYTES)} bytes (1 MiB) is refused with
+  413 Payload Too Large and "connection: close"; the rest of the body is drained.
+
+This is a development loop only. It is not a production server and it does not
+replace the built-asset deployment path.
+`;
 
 class DevRequestBodyTooLargeError extends Error {
   constructor() {
@@ -241,10 +277,6 @@ function sendDevError(
   const body = devErrorBody(err);
   res.end(body);
 }
-
-// Secure default: the public dev server binds loopback only. Callers must opt
-// in explicitly (for example `--host 0.0.0.0`) to expose other interfaces.
-const DEFAULT_DEV_SERVER_HOST = '127.0.0.1';
 
 function listenUrl(address: AddressInfo | string | null, host: string): string {
   if (typeof address === 'string') return address;

@@ -10,6 +10,12 @@ export type { FaceCspInlinePolicy } from './navigation-csp.js';
 export const DEFAULT_FACE_VIEW_SELECTOR = '[data-facetheory-view]';
 
 const HYDRATION_DATA_SCRIPT_ID = '__FACETHEORY_DATA__';
+/**
+ * Response statuses that mean "the generation this pointer names is gone" rather
+ * than "this deployment is broken". The browser hydration loader
+ * (`@theory-cloud/facetheory/client`) applies the same rule.
+ */
+const HYDRATION_DATA_UNAVAILABLE_STATUSES: ReadonlySet<number> = new Set([404, 410]);
 const HYDRATION_DATA_LINK_ID = '__FACETHEORY_DATA_URL__';
 const HYDRATION_DATA_LINK_REL = 'facetheory-hydration';
 const NAVIGATION_CACHE_BUST_PARAM = 'facetheory-nav';
@@ -296,6 +302,16 @@ export async function loadFaceNavigationHydrationData(
       ...(options.requestInit?.headers ?? {}),
     },
   });
+
+  if (HYDRATION_DATA_UNAVAILABLE_STATUSES.has(response.status)) {
+    // The generation that wrote this pointer was superseded, so an edge serving the
+    // document stale is handing over a page whose own generation the origin no
+    // longer serves. The injected HTML is still one generation's, so the navigation
+    // degrades to "no hydration data" instead of failing: the destination renders
+    // from its own generation and does not hydrate. Nothing from another generation
+    // is ever substituted for it.
+    return { ...snapshot, hydration: null };
+  }
 
   if (!response.ok) {
     throw new Error(

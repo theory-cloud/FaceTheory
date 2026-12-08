@@ -973,6 +973,8 @@ test('spa helpers: destination CSP is carried on the snapshot and a compliant pa
       inlineScriptsAllowed: false,
       inlineEventHandlersAllowed: false,
       inlineStylesAllowed: false,
+      // The destination names no nonce, so it permits no inline script at all.
+      scriptNonceSources: [],
     });
     assert.equal(snapshot.viewHtml?.trim(), '<p>Cached-safe content</p>');
   } finally {

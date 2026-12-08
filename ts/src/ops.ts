@@ -9,7 +9,8 @@ export type FaceErrorPhase =
   | 'ssr-hydration-sidecar'
   | 'control-plane-section'
   | 'control-plane-section-validation'
-  | 'isr-metadata';
+  | 'isr-metadata'
+  | 'isr-supersede';
 
 export interface FaceErrorContext {
   requestId: string;
