@@ -118,7 +118,15 @@ a caller that hands it a response body is not silently mis-screened:
 - A value carrying a reference the decoder resolves (`&#58;`, `&#x3A;`, `&sol;`, …) is
   decoded first, and the decoded value is what the URL, `type`, and nonce comparisons
   see. `href="javascript&#58;alert(1)"` is therefore refused on this path for the same
-  reason the parsed path refuses it.
+  reason the parsed path refuses it. The decode happens **exactly once**, at this
+  boundary, because once is what a browser performs: the comparisons downstream read
+  the value it produced and never decode it again. A second pass is not a browser
+  reading, and it moves values in both directions — `nonce="ab&#38;#99;d"` is `ab&#99;d`
+  after one pass and `abcd` only after two (so a second decode admits inline script
+  under a nonce the policy granted to another value), while
+  `type="text&#38;#47;javascript"` is the inert `text&#47;javascript` after one pass and
+  the executable `text/javascript` only after two (so a second decode refuses a data
+  block a browser runs nothing in).
 - A value carrying a reference this decoder cannot resolve (`&colon;`, which is not a
   reference a compared value can contain) is refused with a contract error naming the
   parse-then-screen path, instead of passing a value no comparison has read.

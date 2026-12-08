@@ -208,6 +208,16 @@ export function faceNavigationCspMarkupShape(html: string): FaceNavigationCspMar
  * first (`parseFaceNavigationSnapshot`) and screens the result with
  * `validateFaceNavigationCspSnapshot`, and `faceNavigationCspMarkupShape` reports
  * the shape of what a caller holds before it asks.
+ *
+ * Every attribute value is decoded **exactly once**, on every path, because once
+ * is what a browser does. The decode happens here, at the boundary that reads the
+ * input — `resolveFetchedBytesAttributeValue`, below — and the comparisons
+ * downstream read the value it produced. A second decode further in is not a
+ * browser reading: `nonce="ab&#38;#99;d"` is `ab&#99;d` after one pass and `abcd`
+ * only after two, and `type="text&#38;#47;javascript"` is the inert
+ * `text&#47;javascript` after one pass and the executable `text/javascript` after
+ * two. So the comparisons must not decode again, and the tests that pin this read
+ * chained references in both directions.
  */
 export function validateFaceNavigationCspDocument(
   html: string,
@@ -271,6 +281,10 @@ interface ResolvedFetchedBytesAttribute {
  * resolvable references is decoded here, so the comparisons read the value a parser
  * would have produced; a value carrying an unresolvable one is left as it is, and
  * the caller decides after the screen's own rules have had their say.
+ *
+ * This is the *only* decode on the path. `decodeHtmlAttributeValue` is a single
+ * pass, which is what a browser performs, so decoding again anywhere downstream
+ * would hand a comparison a value no browser produces.
  */
 function resolveFetchedBytesAttributeValue(
   attribute: HtmlAttribute,
@@ -374,6 +388,11 @@ function describeValue(value: unknown): string {
  * the three markup strings go through `validateFaceNavigationCspDocument`, which
  * reads their shape and decodes a value that still carries a reference, or refuses
  * one it cannot resolve.
+ *
+ * Either way each value is decoded exactly once, by the boundary that read it:
+ * here the destination parse decoded it, and there the fetched-bytes resolution
+ * does. Neither this screen nor the comparisons it calls decode a value a second
+ * time, because a second pass produces a value no browser produces.
  */
 export function validateFaceNavigationCspSnapshot(
   content: FaceCspSnapshotContent,
@@ -537,16 +556,25 @@ function isInlineExecutableScript(
   if (nonce === null) return true;
 
   // The nonce a browser matches against the policy is the *parsed* attribute
-  // value, so a character reference is resolved before the comparison:
-  // `nonce="a&#47;b"` is the nonce `a/b`, and a policy granting `a/b` ran that
-  // script at the destination. Reading raw markup refused a page the destination
-  // served under its own policy. Decoding does not widen the grant — the decoded
-  // value is still matched for exact equality and case-sensitively against the
+  // value, and the attribute values this helper receives are parsed — one decode
+  // has already happened, at the boundary that owns it (see
+  // `validateFaceNavigationCspDocument`, which resolves a fetched-bytes value
+  // exactly once). `nonce="a&#47;b"` therefore arrives here as the nonce `a/b`, and
+  // a policy granting `a/b` ran that script at the destination, so it is not a
+  // violation this screen can attribute to the page it served.
+  //
+  // Decoding here as well would be a *second* decode, and a second decode is not a
+  // browser reading: `nonce="ab&#38;#99;d"` is `ab&#99;d` after one pass — seven
+  // characters, `&` then the literal text `#99;` — and only a second pass turns
+  // that into `abcd`. One pass is what a browser does, so one pass is what the
+  // comparison reads; the double decode admitted inline script under a nonce the
+  // destination policy granted to a *different* value.
+  //
+  // The comparison is still exact, untrimmed, and case-sensitive against the
   // values the deciding directive names, so any other value is still refused.
-  const decodedNonce = decodeHtmlAttributeValue(nonce);
-  // An empty attribute grants nothing, and nonce matching is case-sensitive.
-  if (decodedNonce.length === 0) return true;
-  return !(policy.scriptNonceSources ?? []).includes(decodedNonce);
+  // An empty attribute grants nothing.
+  if (nonce.length === 0) return true;
+  return !(policy.scriptNonceSources ?? []).includes(nonce);
 }
 
 function findHtmlAttributeValue(
@@ -576,6 +604,14 @@ function findHtmlAttributeValue(
  *   direction: an encoded `&#59;` hid the parameter and the type read as a data
  *   block.
  *
+ * The parse is not done here. The value arrives already parsed — one decode, at the
+ * boundary that owns it (`validateFaceNavigationCspDocument` resolving a
+ * fetched-bytes value exactly once) — and a second decode at this step is not a
+ * browser reading. `type="text&#38;#47;javascript"` is `text&#47;javascript` after
+ * one pass: not the executable `text/javascript`, and not a type any engine runs, so
+ * the element is the inert data block a browser treats it as. Only a second pass
+ * produced `text/javascript` and refused content the destination was serving.
+ *
  * A `type` that is absent or empty names the classic script and stays executable,
  * exactly as it was before: that is the element shape the screen refuses most
  * of all.
@@ -593,7 +629,7 @@ function findHtmlAttributeValue(
  */
 function readScriptMediaType(type: string | null): string {
   if (type === null) return '';
-  const essence = decodeHtmlAttributeValue(type).split(';', 1)[0] ?? '';
+  const essence = type.split(';', 1)[0] ?? '';
   return trimAsciiWhitespace(essence).toLowerCase();
 }
 

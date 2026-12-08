@@ -27,6 +27,25 @@
 //
 // Every control in this file fails on the base tree for the encoded cases (the raw
 // screen admitted them) and passes for the retained ones.
+//
+// FT676-R0-ADV-1 (R1 rework) — a value is decoded **exactly once**, because once is
+// what a browser does. The shape fix above resolved a fetched-bytes value at the
+// boundary, and two comparisons still decoded the resolved value again: the nonce
+// in `isInlineExecutableScript` and the `type` in `readScriptMediaType`. A second
+// pass is not a browser reading —
+//
+//   nonce="ab&#38;#99;d"            one pass -> `ab&#99;d` (7 chars)  two -> `abcd`
+//   type="text&#38;#47;javascript"  one pass -> `text&#47;javascript`  two -> `text/javascript`
+//
+// — so the head admitted inline script under a nonce the destination granted to a
+// different value (`script-src 'self' 'nonce-abcd'`), and refused an inert data
+// block in the other direction. The controls at the end of this file pin chained
+// decimal, hexadecimal and unterminated references in **both** attributes through
+// **both** consumers, with a parser oracle for each expected reading. This file's
+// other tests hold the opposite direction — that one decode is *necessary*, since
+// `href="javascript&#58;"` in fetched bytes is the executable URL — so the pair
+// bounds the decode count, rather than only whether a decode happens at all.
+
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -274,5 +293,234 @@ test('repro_THE-3833: both consumers read the same values', () => {
       assert.doesNotThrow(viaSnapshot, `snapshot path should accept: ${markup}`);
       assert.doesNotThrow(viaDocument, `document path should accept: ${markup}`);
     }
+  }
+});
+
+/**
+ * The value a browser's *single* parse produces for a script attribute, read back
+ * through a real HTML parser.
+ *
+ * The expected reading in the controls below is taken from this oracle rather than
+ * written by hand, so a disagreement between this screen and a browser shows up as
+ * a failing control instead of as an agreed-upon assumption.
+ */
+function browserScriptAttribute(markup: string, attribute: 'nonce' | 'type'): string | null {
+  const dom = new JSDOM(`<!doctype html><html><head>${markup}</head><body></body></html>`);
+  try {
+    const script = dom.window.document.querySelector('script');
+    assert.notEqual(script, null, `expected a script element in: ${markup}`);
+    return script!.getAttribute(attribute);
+  } finally {
+    dom.window.close();
+  }
+}
+
+/**
+ * Runs one screen and reports whether it refused, failing loudly when it threw
+ * anything other than the refusal under test: a contract error is not a refusal,
+ * and must not be able to satisfy a control that asks for one.
+ */
+function refused(run: () => void): boolean {
+  try {
+    run();
+    return false;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    assert.match(message, /refused to inject/, `expected a refusal, got: ${message}`);
+    return true;
+  }
+}
+
+/** The refusal verdict of every consumer that screens this markup. */
+function verdictsFor(
+  markup: string,
+  policy: FaceCspInlinePolicy,
+): { document: boolean; snapshotHead: boolean; snapshotBody: boolean } {
+  const html = `<!doctype html><html><head>${markup}</head><body></body></html>`;
+  return {
+    document: refused(() => validateFaceNavigationCspDocument(html, policy)),
+    snapshotHead: refused(() =>
+      validateFaceNavigationCspSnapshot(snapshot({ headHtml: markup }), policy),
+    ),
+    snapshotBody: refused(() =>
+      validateFaceNavigationCspSnapshot(snapshot({ bodyHtml: markup, viewHtml: markup }), policy),
+    ),
+  };
+}
+
+test('repro_THE-3833: a chained reference in a nonce is decoded exactly once', () => {
+  // `script-src 'self' 'nonce-abcd'`: inline script is blocked except under the
+  // nonce `abcd`. Every row is an inline script, so the verdict is exactly "does
+  // the browser's nonce value equal the granted one".
+  const policy = cspInlinePolicyFromHeader("script-src 'self' 'nonce-abcd'")!;
+  assert.equal(policy.inlineScriptsAllowed, false);
+
+  const rows: ReadonlyArray<{ spelling: string; browserNonce: string; refused: boolean }> = [
+    // A literal and a one-pass encoding of the granted nonce: a browser reads
+    // `abcd` from both, and the destination ran both. Admitted.
+    { spelling: 'abcd', browserNonce: 'abcd', refused: false },
+    { spelling: 'ab&#99;d', browserNonce: 'abcd', refused: false },
+    { spelling: 'ab&#x63;d', browserNonce: 'abcd', refused: false },
+    // Failing-first (FT676-R0-ADV-1): one pass leaves `ab&#99;d` — an ampersand and
+    // the literal text `#99;` — which is *not* the granted nonce, so the destination
+    // blocked this script. A second decode turned it into `abcd` and the screen
+    // admitted inline script under a nonce the policy granted to another value.
+    { spelling: 'ab&#38;#99;d', browserNonce: 'ab&#99;d', refused: true },
+    { spelling: 'ab&#x26;#99;d', browserNonce: 'ab&#99;d', refused: true },
+    // An unterminated numeric reference: a parser decodes `&#38` in an attribute
+    // value too, so this is the same value as the row above.
+    { spelling: 'ab&#38#99;d', browserNonce: 'ab&#99;d', refused: true },
+    // Chained twice over: any number of extra layers stays a single pass, so these
+    // cannot walk a value up towards the granted nonce one decode at a time.
+    { spelling: 'ab&#38;#x63;d', browserNonce: 'ab&#x63;d', refused: true },
+    { spelling: 'ab&#38;#38;#99;d', browserNonce: 'ab&#38;#99;d', refused: true },
+  ];
+
+  for (const { spelling, browserNonce, refused: wantRefused } of rows) {
+    const markup = `<script nonce="${spelling}">alert(1)</script>`;
+
+    // The oracle: the screen is compared against a real parser's reading.
+    assert.equal(
+      browserScriptAttribute(markup, 'nonce'),
+      browserNonce,
+      `a parser reads this nonce as ${browserNonce}: ${markup}`,
+    );
+    // And the reading is the whole rule: admitted exactly when it is the granted one.
+    assert.equal(
+      browserNonce === 'abcd',
+      !wantRefused,
+      `the expected verdict should follow from the parsed nonce: ${markup}`,
+    );
+
+    const verdicts = verdictsFor(markup, policy);
+    for (const [consumer, refusedHere] of Object.entries(verdicts)) {
+      assert.equal(
+        refusedHere,
+        wantRefused,
+        `${consumer} should ${wantRefused ? 'refuse' : 'admit'} nonce="${spelling}" (a browser reads ${browserNonce})`,
+      );
+    }
+
+    // Nonce-carried or not: a spelling that differs from the parsed value carried a
+    // reference no serializer writes, so it is fetched bytes; a spelling a serializer
+    // could have written is the parsed-serialized shape.
+    assert.equal(
+      faceNavigationCspMarkupShape(markup),
+      spelling === browserNonce ? 'parsed-serialized' : 'fetched-bytes',
+      `expected the shape this spelling reports for nonce="${spelling}"`,
+    );
+  }
+});
+
+test('repro_THE-3833: a chained reference in a type is decoded exactly once', () => {
+  // No nonce in these elements and inline script is blocked, so the verdict is
+  // exactly "is the browser's media type one that executes".
+  const policy = restrictedPolicy();
+  assert.equal(policy.inlineScriptsAllowed, false);
+
+  const rows: ReadonlyArray<{ spelling: string; browserType: string; refused: boolean }> = [
+    // Executes, so inline script the destination policy blocked.
+    { spelling: 'text/javascript', browserType: 'text/javascript', refused: true },
+    // One pass is the executable media type: the destination ran it.
+    { spelling: 'text&#47;javascript', browserType: 'text/javascript', refused: true },
+    { spelling: 'text&sol;javascript', browserType: 'text/javascript', refused: true },
+    // Failing-first (FT676-R0-ADV-1): one pass is `text&#47;javascript`, which is not
+    // a media type any engine executes — an inert data block, the same content the
+    // destination served as data. A second decode made it `text/javascript` and
+    // refused markup a browser runs nothing in.
+    { spelling: 'text&#38;#47;javascript', browserType: 'text&#47;javascript', refused: false },
+    { spelling: 'text&#x26;#47;javascript', browserType: 'text&#47;javascript', refused: false },
+    { spelling: 'text&#38#47;javascript', browserType: 'text&#47;javascript', refused: false },
+    // Chained twice over: still one pass, still inert.
+    {
+      spelling: 'text&#38;#38;#47;javascript',
+      browserType: 'text&#38;#47;javascript',
+      refused: false,
+    },
+    // The data block the destination serves as data, unchanged.
+    { spelling: 'application/ld+json', browserType: 'application/ld+json', refused: false },
+  ];
+
+  for (const { spelling, browserType, refused: wantRefused } of rows) {
+    const markup = `<script type="${spelling}">alert(1)</script>`;
+
+    assert.equal(
+      browserScriptAttribute(markup, 'type'),
+      browserType,
+      `a parser reads this type as ${browserType}: ${markup}`,
+    );
+    // The verdict follows from the parsed value: refused exactly when the parsed
+    // type is the executable one this row spells out.
+    assert.equal(
+      browserType === 'text/javascript',
+      wantRefused,
+      `the expected verdict should follow from the parsed type: ${markup}`,
+    );
+
+    const verdicts = verdictsFor(markup, policy);
+    for (const [consumer, refusedHere] of Object.entries(verdicts)) {
+      assert.equal(
+        refusedHere,
+        wantRefused,
+        `${consumer} should ${wantRefused ? 'refuse' : 'admit'} type="${spelling}" (a parser reads ${browserType})`,
+      );
+    }
+  }
+});
+
+test('repro_THE-3833: the parsed journey reads the same chained value, once', () => {
+  // The framework's own path parses first, so the destination parse resolves the
+  // chained reference and the value it produces is the browser's `ab&#99;d` — not
+  // `abcd`. Serialized again, the `&` that survives is escaped as `&amp;`, and this
+  // decoder leaves a serializer escape alone (it resolves the references a parser
+  // would have resolved, and `&amp;` is what the parser already did): `&amp;` is never
+  // decoded, `&#38;` is. So the parsed value compared here is the literal
+  // `ab&amp;#99;d`, which is not the granted nonce either way.
+  //
+  // The escape question cannot flip a nonce verdict, which is why leaving it alone
+  // is sound: a nonce the deciding directive grants is base64, so no granted value
+  // contains `&`, and neither the literal form nor the parsed form can match one.
+  const policy = cspInlinePolicyFromHeader("script-src 'self' 'nonce-abcd'")!;
+  const markup = '<script nonce="ab&#38;#99;d">alert(1)</script>';
+
+  assert.equal(browserScriptAttribute(markup, 'nonce'), 'ab&#99;d');
+
+  const reserialized = reserialize(document(markup));
+  assert.match(
+    reserialized,
+    /nonce="ab&amp;#99;d"/,
+    `expected the serializer to escape the surviving ampersand: ${reserialized}`,
+  );
+  assert.equal(faceNavigationCspMarkupShape(reserialized), 'parsed-serialized');
+
+  // Both journeys land on the same verdict: the raw form because the parsed nonce is
+  // not the granted one, the parsed form because the value it serialized is not
+  // either. Neither needed a second pass to get there.
+  const parsedVerdicts = verdictsFor(reserialized.replace(/^<!doctype html>/, ''), policy);
+  const rawVerdicts = verdictsFor(markup, policy);
+  for (const consumer of Object.keys(parsedVerdicts) as Array<keyof typeof parsedVerdicts>) {
+    assert.equal(
+      parsedVerdicts[consumer],
+      true,
+      `${consumer} should refuse the parsed form of a non-granted nonce`,
+    );
+    assert.equal(
+      rawVerdicts[consumer],
+      true,
+      `${consumer} should refuse the raw form of the same non-granted nonce`,
+    );
+  }
+
+  // A document whose content genuinely carries the granted nonce still passes on both
+  // journeys: the decode count changed, the rule did not.
+  const granted = '<script nonce="abcd">window.__ok = 1;</script>';
+  assert.equal(browserScriptAttribute(granted, 'nonce'), 'abcd');
+  for (const [consumer, refusedHere] of Object.entries(
+    verdictsFor(reserialize(document(granted)).replace(/^<!doctype html>/, ''), policy),
+  )) {
+    assert.equal(refusedHere, false, `${consumer} should admit the parsed form of the granted nonce`);
+  }
+  for (const [consumer, refusedHere] of Object.entries(verdictsFor(granted, policy))) {
+    assert.equal(refusedHere, false, `${consumer} should admit the granted nonce in fetched bytes`);
   }
 });
