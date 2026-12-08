@@ -50,6 +50,34 @@ export type HydrationFailureReporter = (
   errorInfo?: unknown,
 ) => void;
 
+/**
+ * Thrown when the hydration sidecar a document names is no longer available: the
+ * ISR generation that wrote it was superseded and the object retired, so the page
+ * the browser is holding came from a generation the origin no longer serves. That
+ * is a coherence event, not a broken deployment, so `loadFaceHydrationData`
+ * degrades on it instead of throwing — the page stays rendered from its own
+ * generation's HTML and simply does not hydrate. Any other failure (a 5xx, a
+ * non-JSON body, a cross-origin redirect) still throws, because that is a real
+ * misconfiguration.
+ */
+export class FaceHydrationDataUnavailableError extends Error {
+  readonly status: number;
+
+  constructor(status: number, options?: { cause?: unknown }) {
+    super(
+      `FaceTheory hydration data is no longer available (HTTP ${String(status)}): the generation that wrote this pointer was superseded`,
+      options,
+    );
+    this.name = 'FaceHydrationDataUnavailableError';
+    this.status = status;
+  }
+}
+
+/** Whether a response status means "this sidecar generation is gone". */
+function isHydrationDataUnavailableStatus(status: number): boolean {
+  return status === 404 || status === 410;
+}
+
 interface FaceHydrationFetchResponse {
   headers: Pick<Headers, 'get'>;
   json: () => Promise<unknown>;
@@ -102,7 +130,18 @@ export async function loadFaceHydrationData<T = unknown>(
   if (options.fetcher !== undefined) fetchOptions.fetcher = options.fetcher;
   if (options.requestInit !== undefined)
     fetchOptions.requestInit = options.requestInit;
-  return fetchExternalFaceHydrationData<T>(dataUrl, fetchOptions);
+  try {
+    return await fetchExternalFaceHydrationData<T>(dataUrl, fetchOptions);
+  } catch (error) {
+    if (error instanceof FaceHydrationDataUnavailableError) {
+      // The page was served from a generation the origin has already superseded —
+      // the stale-if-error window. Its own HTML is still coherent, so the
+      // documented degradation is "no hydration data", which is a shape this
+      // loader already returns when a document carries none.
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function fetchExternalFaceHydrationData<T = unknown>(
@@ -143,6 +182,9 @@ export async function fetchExternalFaceHydrationData<T = unknown>(
   }
 
   if (!response.ok) {
+    if (isHydrationDataUnavailableStatus(response.status)) {
+      throw new FaceHydrationDataUnavailableError(response.status);
+    }
     throw new Error(
       `FaceTheory hydration data fetch failed with HTTP ${String(response.status)}`,
     );

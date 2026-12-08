@@ -134,6 +134,28 @@ export const app = createFaceApp({
 
 With `varyCookies`, only listed cookies partition the default cache key; absent `varyCookies` keeps the all-cookies default. The allowlist must contain at least one cookie name. `varyCookies: []` is rejected at app construction because it would remove cookie partitioning entirely.
 
+## Generation coherence across a stale window
+
+`stale-if-error` lets a shared cache serve a response the origin no longer has. An
+ISR page keeps its own generation embedded in it — the hydration sidecar pointer it
+carries is generation-scoped — so a page served from the stale window names a
+generation the origin has already superseded, and a regeneration retires that
+generation's objects. The consequences are bounded and deliberate:
+
+- a superseded sidecar pointer is answered `404` with `cache-control: no-store` and
+  no ISR marker; its body carries no generation's data, and the current generation
+  serves only its own pair. Content never crosses a generation boundary at the
+  origin.
+- the client degrades rather than breaking: `loadFaceHydrationData` returns no
+  hydration data for a `404`/`410` sidecar, and SPA navigation drops hydration and
+  injects the one generation's HTML it fetched. The page is stale but coherent —
+  never a mix of two generations.
+
+If a deployment needs the stale window to hydrate, lengthen the freshness window
+(smaller `s-maxage`/`stale-if-error` relative to `revalidateSeconds`) rather than
+retaining superseded objects: retaining them would re-expose the previous
+generation's data, which the generation-scoped pointer exists to prevent.
+
 ## Cache-Control and request privacy (fail-closed)
 
 ISR responses fail closed at the cache-control boundary. A request is treated as request-private when either:
