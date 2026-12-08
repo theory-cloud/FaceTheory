@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import {
+  decodeHtmlAttributeValue,
   findInlineEventAttribute,
   hasHtmlAttribute,
   hasInlineScriptBody,
@@ -416,8 +417,17 @@ function isNonceCarriedHeadJsonLdScript(
   if (normalizeScriptType(type) !== 'application/ld+json') return false;
 
   const nonce = readHtmlAttributeValue(startTag.attrs, 'nonce');
-  if (!nonce) return false;
-  if (expectedNonce && nonce !== expectedNonce) return false;
+  if (nonce === null) return false;
+  // The nonce a user agent compares is the *parsed* attribute value, so a
+  // character reference is resolved first: `nonce="a&#47;b"` is the nonce `a/b`,
+  // which a policy naming `a/b` grants and a browser therefore runs. Comparing the
+  // raw markup refused that head script and refused a legitimate document.
+  // Decoding does not loosen the comparison: the decoded value is still matched
+  // exactly, untrimmed, and case-sensitively against the request nonce, so a
+  // value that decodes to anything the policy does not name stays refused.
+  const decodedNonce = decodeHtmlAttributeValue(nonce);
+  if (!decodedNonce) return false;
+  if (expectedNonce && decodedNonce !== expectedNonce) return false;
   return isInsideHead(startTag.start);
 }
 

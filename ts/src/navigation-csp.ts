@@ -1,4 +1,5 @@
 import {
+  decodeHtmlAttributeValue,
   hasInlineScriptBody,
   isInlineEventAttributeName,
   scanHtmlAttributes,
@@ -327,9 +328,17 @@ function isInlineExecutableScript(
   const nonce = findHtmlAttributeValue(attributes, 'nonce');
   if (nonce === null) return true;
 
+  // The nonce a browser matches against the policy is the *parsed* attribute
+  // value, so a character reference is resolved before the comparison:
+  // `nonce="a&#47;b"` is the nonce `a/b`, and a policy granting `a/b` ran that
+  // script at the destination. Reading raw markup refused a page the destination
+  // served under its own policy. Decoding does not widen the grant — the decoded
+  // value is still matched for exact equality and case-sensitively against the
+  // values the deciding directive names, so any other value is still refused.
+  const decodedNonce = decodeHtmlAttributeValue(nonce);
   // An empty attribute grants nothing, and nonce matching is case-sensitive.
-  if (nonce.length === 0) return true;
-  return !(policy.scriptNonceSources ?? []).includes(nonce);
+  if (decodedNonce.length === 0) return true;
+  return !(policy.scriptNonceSources ?? []).includes(decodedNonce);
 }
 
 function findHtmlAttributeValue(
