@@ -33,7 +33,11 @@
 // parse (line and block comments, quoted strings, template literals with their
 // `${ … }` interpolations, regular-expression literals, and — for the extensions
 // that carry them — JSX element regions and Svelte markup, of which only
-// `<script>` content is code). Every physical line gets exactly one start state,
+// `<script>` content is code. A comment inside markup (`<!-- … -->`, a CDATA
+// section, or a bogus comment) is framed as a comment, so an apostrophe in its
+// text cannot open an attribute quote that would reclassify the rest of the file
+// — including a whole `<script>` — as markup and silently refuse its
+// annotations. Every physical line gets exactly one start state,
 // including a line that a string or template line continuation swallows: the
 // states are indexed by physical line, so a newline that went unrecorded would
 // slide every later line onto its predecessor and read literal text as code. The
@@ -251,6 +255,7 @@ function stateNameOfFrame(frame) {
   switch (frame.kind) {
     case 'lineComment':
     case 'blockComment':
+    case 'markupComment':
       return LINE_STATE.comment;
     case 'string':
       return LINE_STATE.string;
@@ -286,6 +291,36 @@ function startTag(source, index) {
   const body = closing ? rest.slice(1) : rest;
   const name = /^[A-Za-z][\w:.-]*/.exec(body);
   return { closing, selfClosing: false, quote: null, name: name ? name[0] : '' };
+}
+
+/**
+ * Recognizes the markup regions a browser tokenizes as text rather than as tags,
+ * and returns the frame that carries them plus the delimiter length consumed at
+ * `index` (a `<`). An HTML comment (`<!-- … -->`), a CDATA section
+ * (`<![CDATA[ … ]]>`), and a bogus comment (`<!…` or `<?…`) all keep their
+ * content out of the tag stream, so an apostrophe or quote inside their text
+ * cannot open an attribute quote that would swallow the rest of the file — which
+ * is how a Svelte markup comment used to reclassify every later `<script>` as
+ * markup and silently lose the script's annotations.
+ *
+ * Each frame kind closes the way a browser closes it: `-->` and `--!>` for a
+ * comment (plus the abrupt `<!-->` and `<!--->` forms, which close it at once),
+ * `]]>` for CDATA, and the first `>` for a bogus comment. Unterminated regions
+ * run to the end of the file, which is also what a browser does, and keeps the
+ * classification fail-closed.
+ */
+function markupRegionAt(source, index) {
+  if (source.startsWith('<!--', index)) {
+    return { frame: { close: 'comment', kind: 'markupComment', opened: false }, length: 4 };
+  }
+  if (source.startsWith('<![CDATA[', index)) {
+    return { frame: { close: 'cdata', kind: 'markupComment' }, length: 9 };
+  }
+  const next = source[index + 1];
+  if (next === '!' || next === '?') {
+    return { frame: { close: 'bogus', kind: 'markupComment' }, length: 2 };
+  }
+  return null;
 }
 
 /**
@@ -418,6 +453,50 @@ export function scanLineStates(relativePath, content) {
       continue;
     }
 
+    if (frame.kind === 'markupComment') {
+      if (frame.close === 'bogus') {
+        if (character === '>') stack.pop();
+        advance(1);
+        continue;
+      }
+      if (frame.close === 'cdata') {
+        if (source.startsWith(']]>', index)) {
+          stack.pop();
+          advance(3);
+          continue;
+        }
+        advance(1);
+        continue;
+      }
+      if (!frame.opened) {
+        // The two abrupt-closing forms: `<!-->` and `<!--->` end the comment at
+        // once, so a real tag that follows them stays code.
+        frame.opened = true;
+        if (character === '>') {
+          stack.pop();
+          advance(1);
+          continue;
+        }
+        if (character === '-' && source[index + 1] === '>') {
+          stack.pop();
+          advance(2);
+          continue;
+        }
+      }
+      if (source.startsWith('-->', index)) {
+        stack.pop();
+        advance(3);
+        continue;
+      }
+      if (source.startsWith('--!>', index)) {
+        stack.pop();
+        advance(4);
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
     if (frame.kind === 'string') {
       if (character === '\\') {
         skipEscapedCharacter();
@@ -463,6 +542,12 @@ export function scanLineStates(relativePath, content) {
 
     if (frame.kind === 'markup') {
       if (character === '<') {
+        const region = markupRegionAt(source, index);
+        if (region) {
+          stack.push(region.frame);
+          advance(region.length);
+          continue;
+        }
         stack.push({
           kind: 'element',
           depth: 0,
@@ -486,6 +571,12 @@ export function scanLineStates(relativePath, content) {
     if (frame.kind === 'element') {
       if (frame.submode === 'markup') {
         if (character === '<') {
+          const region = markupRegionAt(source, index);
+          if (region) {
+            stack.push(region.frame);
+            advance(region.length);
+            continue;
+          }
           frame.tag = startTag(source, index);
           frame.submode = 'tag';
         }

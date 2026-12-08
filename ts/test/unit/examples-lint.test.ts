@@ -132,6 +132,7 @@ const NON_COMMENT_MARKERS = [
   'template-line-marker.ts',
   'jsx-text-marker.tsx',
   'svelte-markup-marker.svelte',
+  'svelte-markup-comment-marker.svelte',
 ];
 
 for (const fixture of NON_COMMENT_MARKERS) {
@@ -153,6 +154,8 @@ const REAL_ANNOTATIONS = [
   'annotated.ts',
   'marker-after-template.ts',
   'template-interpolation.ts',
+  'svelte-markup-comment-apostrophe.svelte',
+  'svelte-abrupt-comment-close.svelte',
 ];
 
 for (const fixture of REAL_ANNOTATIONS) {
@@ -386,6 +389,13 @@ type LineState =
 
 type LintParserModule = {
   LINE_STATE: Record<LineState, LineState>;
+  readSourceFile(
+    relativePath: string,
+    content: string,
+  ): {
+    annotations: Map<number, { ruleId: string; reason: string }>;
+    fileAnnotations: Map<string, string>;
+  };
   scanLineStates(relativePath: string, content: string): LineState[];
 };
 
@@ -538,4 +548,127 @@ test('examples-lint: a genuinely unterminated construct still yields one state p
       'an unterminated construct never loses a line state',
     );
   }
+});
+
+// Markup comment frames.
+//
+// `repro_FT-R2R2-08`: Svelte/JSX markup had no lexical comment frame, so `<!--`
+// opened an element and the first apostrophe or quote in the comment text opened
+// an attribute quote that never closed. Everything after it — including a whole
+// `<script>` — was then classified `markup`, which is fail-closed (no exemption
+// could be honoured there) but silently refused every real annotation in the
+// script. `markupRegionAt` now frames an HTML comment, a CDATA section, and a
+// bogus comment the way a browser tokenizes them, and closes each the way a
+// browser closes it.
+test('repro_FT-R2R2-08: a markup comment frame keeps a script annotation readable', async () => {
+  const { LINE_STATE, scanLineStates } = await loadLintParser();
+
+  // The failing-first shape: one apostrophe in the comment text, a real
+  // own-line annotation in the script below it.
+  const content = [
+    "<!-- Fixture: the comment's apostrophe must not swallow the script -->",
+    '<template>',
+    '  <h1>Demo</h1>',
+    '</template>',
+    '<script lang="ts">',
+    '  // examples-lint-allow-file: no-hardcoded-authorized-guard - a frame, not a tag',
+    '  export const gate = () => ({ ok: true });',
+    '</script>',
+    '',
+  ].join('\n');
+
+  const states = scanLineStates('sample.svelte', content);
+  assert.equal(states.length, content.split('\n').length);
+  // One entry per line, holding the state the line begins in: the top-level
+  // frame is markup, the comment opens and closes inside line 0, the script
+  // below it is code, and the file returns to markup after `</script>`.
+  assert.deepEqual(states, [
+    'markup',
+    'markup',
+    'markup',
+    'markup',
+    'markup',
+    'code',
+    'code',
+    'code',
+    'markup',
+  ]);
+
+  // The same content through the CLI: the annotation is honoured, so the fixture
+  // is exempt and nothing is reported.
+  const result = await runLint([
+    '--json',
+    '--path',
+    path.join(FIXTURES, 'no-hardcoded-authorized-guard/svelte-markup-comment-apostrophe.svelte'),
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout) as {
+    findings: unknown[];
+    annotations: Array<{ scope: string; ruleId: string }>;
+  };
+  assert.deepEqual(parsed.findings, []);
+  assert.deepEqual(
+    parsed.annotations.map((entry) => ({ scope: entry.scope, ruleId: entry.ruleId })),
+    [{ scope: 'file', ruleId: 'no-hardcoded-authorized-guard' }],
+  );
+});
+
+test('repro_FT-R2R2-08: a comment frame closes where a browser closes it', async () => {
+  const { LINE_STATE, readSourceFile, scanLineStates } = await loadLintParser();
+
+  // An abruptly closed comment (`<!-->`) ends at once, so the code below it is
+  // still code. A frame that waited for a later `-->` would swallow the file.
+  for (const abrupt of ['<!-->', '<!--->']) {
+    const content = [abrupt, '<script>', '  const ok = 1;', '</script>', ''].join('\n');
+    const states = scanLineStates('sample.svelte', content);
+    assert.equal(states.length, content.split('\n').length);
+    assert.equal(states[1], LINE_STATE.markup, `${abrupt} closes on its own line`);
+    assert.equal(states[2], LINE_STATE.code, `${abrupt} lets the script be code`);
+  }
+
+  // `--!>` closes a comment too, and CDATA closes at `]]>`.
+  const bangClose = ['<!--', 'text', '--!>', '<script>', '  const ok = 1;', '</script>', ''].join('\n');
+  const bangStates = scanLineStates('sample.svelte', bangClose);
+  assert.equal(bangStates.length, bangClose.split('\n').length);
+  assert.deepEqual(bangStates.slice(0, 3), ['markup', 'comment', 'comment']);
+  assert.equal(bangStates[4], LINE_STATE.code);
+
+  const cdata = ['<![CDATA[', "  the script's states", ']]>', '<script>', '  const ok = 1;', '</script>', ''].join('\n');
+  const cdataStates = scanLineStates('sample.svelte', cdata);
+  assert.equal(cdataStates.length, cdata.split('\n').length);
+  assert.deepEqual(cdataStates.slice(0, 3), ['markup', 'comment', 'comment']);
+  assert.equal(cdataStates[4], LINE_STATE.code);
+
+  // An unterminated comment runs to the end of the file, exactly as a browser
+  // does, and stays fail-closed.
+  const unterminated = ['<!--', 'still inside', 'to the end', ''].join('\n');
+  assert.deepEqual(scanLineStates('sample.svelte', unterminated), [
+    'markup',
+    'comment',
+    'comment',
+    'comment',
+  ]);
+
+  // A marker written as comment text is still not an annotation.
+  const textMarker = [
+    '<template>',
+    '  <!-- examples-lint-allow-file: no-hardcoded-authorized-guard - comment text -->',
+    '</template>',
+    '<script>',
+    '  export const gate = () => ({ ok: true });',
+    '</script>',
+    '',
+  ].join('\n');
+  const textStates = scanLineStates('sample.svelte', textMarker);
+  assert.notEqual(
+    textStates[1],
+    LINE_STATE.code,
+    'a marker written as comment text is never code',
+  );
+  const textFile = readSourceFile('sample.svelte', textMarker);
+  assert.deepEqual(
+    [...textFile.annotations.values()],
+    [],
+    'comment text creates no annotation to enumerate',
+  );
 });
