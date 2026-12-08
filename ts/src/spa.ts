@@ -5,7 +5,8 @@ import {
   type FaceCspInlinePolicy,
 } from './navigation-csp.js';
 
-export type { FaceCspInlinePolicy } from './navigation-csp.js';
+export type { FaceCspInlinePolicy, FaceNavigationCspMarkupShape } from './navigation-csp.js';
+export { faceNavigationCspMarkupShape } from './navigation-csp.js';
 
 export const DEFAULT_FACE_VIEW_SELECTOR = '[data-facetheory-view]';
 
