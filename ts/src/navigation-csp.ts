@@ -16,6 +16,15 @@ export interface FaceCspInlinePolicy {
   inlineScriptsAllowed: boolean;
   inlineEventHandlersAllowed: boolean;
   inlineStylesAllowed: boolean;
+  /**
+   * The `nonce-…` sources on the directive that decides inline scripts
+   * (`script-src`, else `default-src`), intersected across every policy in the
+   * header that restricts inline scripts. A destination that permits inline
+   * scripts by nonce is not refusing the pages it serves, so an inline script
+   * element carrying a nonce is not a policy violation this screen can attribute
+   * to the destination. Empty when no restricting policy names a nonce.
+   */
+  scriptNonceSources?: readonly string[];
 }
 
 const EXECUTABLE_URL_ATTRIBUTES = new Set([
@@ -43,11 +52,26 @@ export function cspInlinePolicyFromHeader(
   let inlineScriptsAllowed = true;
   let inlineEventHandlersAllowed = true;
   let inlineStylesAllowed = true;
+  // Intersection of the nonce sources named by the policies that restrict inline
+  // scripts: a nonce only satisfies the screen when every such policy names it.
+  let scriptNonceSources: string[] | null = null;
 
   for (const rawPolicy of header.split(',')) {
     const directives = parseNavigationCspDirectives(rawPolicy);
-    if (!directiveChainAllowsInline(directives, ['script-src', 'default-src'])) {
+    const scriptSources = directiveChainSources(directives, [
+      'script-src',
+      'default-src',
+    ]);
+    if (!sourceListAllowsInline(scriptSources)) {
       inlineScriptsAllowed = false;
+      const nonces = scriptSources
+        .map(readCspKeyword)
+        .filter((keyword): keyword is string => keyword !== null)
+        .filter((keyword) => keyword.startsWith('nonce-'));
+      scriptNonceSources =
+        scriptNonceSources === null
+          ? nonces
+          : scriptNonceSources.filter((nonce) => nonces.includes(nonce));
     }
     if (
       !directiveChainAllowsInline(directives, [
@@ -69,7 +93,12 @@ export function cspInlinePolicyFromHeader(
     }
   }
 
-  return { inlineScriptsAllowed, inlineEventHandlersAllowed, inlineStylesAllowed };
+  return {
+    inlineScriptsAllowed,
+    inlineEventHandlersAllowed,
+    inlineStylesAllowed,
+    scriptNonceSources: scriptNonceSources ?? [],
+  };
 }
 
 /**
@@ -187,6 +216,11 @@ function validateFaceNavigationCspStartTag(
   }
 
   if (!policy.inlineScriptsAllowed) {
+    if (tagName === 'script' && isInlineExecutableScript(attributes, policy)) {
+      throw new Error(
+        'FaceTheory SPA navigation refused to inject an inline script element that the destination Content-Security-Policy blocks',
+      );
+    }
     if (tagName === 'iframe' && hasHtmlAttributeName(attributes, 'srcdoc')) {
       throw new Error(
         'FaceTheory SPA navigation refused to inject an iframe srcdoc document that the destination Content-Security-Policy would isolate',
@@ -209,6 +243,69 @@ function validateFaceNavigationCspStartTag(
       }
     }
   }
+}
+
+/**
+ * Types a `script` element executes with. A script element whose `type` is
+ * anything else is a data block — `application/ld+json`, `application/json`,
+ * `importmap`, a `text/template`, or any vendor type — and a data block never
+ * executes, so it is not active content the policy has to clear.
+ */
+const EXECUTABLE_SCRIPT_TYPES = new Set([
+  '',
+  'module',
+  'application/ecmascript',
+  'application/javascript',
+  'application/x-ecmascript',
+  'application/x-javascript',
+  'text/ecmascript',
+  'text/javascript',
+  'text/jscript',
+  'text/livescript',
+]);
+
+/**
+ * Reports whether a `script` start tag is inline active content the destination
+ * policy would have blocked.
+ *
+ * An external script (`src`) is not inline, and a data block is not executable,
+ * so neither is refused. An inline script is refused unless the destination
+ * permits inline scripts by nonce and the element carries one: a destination that
+ * served the page either ran that script under its nonce policy or blocked it
+ * there, so the screen cannot attribute a violation to the page it served, and
+ * refusing the navigation would break a legitimate nonce-based application.
+ *
+ * The managed sink is what makes the refusal defence in depth rather than the only
+ * barrier: `applyFaceNavigationSnapshot` assigns `innerHTML`, which never
+ * executes a `script` element, and head synchronization drops every non-JSON head
+ * script. The screen enforces the destination policy on content that is inert at
+ * that sink so a caller that reuses the snapshot's HTML elsewhere is not handed
+ * active content the destination forbade.
+ */
+function isInlineExecutableScript(
+  attributes: readonly HtmlAttribute[],
+  policy: FaceCspInlinePolicy,
+): boolean {
+  if (hasHtmlAttributeName(attributes, 'src')) return false;
+
+  const type = findHtmlAttributeValue(attributes, 'type');
+  const mediaType = String(type ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  if (!EXECUTABLE_SCRIPT_TYPES.has(mediaType)) return false;
+
+  if (hasHtmlAttributeName(attributes, 'nonce')) {
+    return (policy.scriptNonceSources?.length ?? 0) === 0;
+  }
+  return true;
+}
+
+function findHtmlAttributeValue(
+  attributes: readonly HtmlAttribute[],
+  name: string,
+): string | null {
+  for (const attribute of attributes) {
+    if (attribute.name.toLowerCase() === name) return attribute.value ?? '';
+  }
+  return null;
 }
 
 function readSnapshotAttributes(attrs: FaceAttributes): HtmlAttribute[] {
@@ -256,15 +353,26 @@ function parseNavigationCspDirectives(policy: string): Map<string, string[]> {
   return directives;
 }
 
+/**
+ * The source list of the first directive present in the chain, or an empty list
+ * when the chain names no directive (an absent directive restricts nothing).
+ */
+function directiveChainSources(
+  directives: Map<string, string[]>,
+  names: readonly string[],
+): readonly string[] {
+  for (const name of names) {
+    const sources = directives.get(name);
+    if (sources !== undefined) return sources;
+  }
+  return [];
+}
+
 function directiveChainAllowsInline(
   directives: Map<string, string[]>,
   names: readonly string[],
 ): boolean {
-  for (const name of names) {
-    const sources = directives.get(name);
-    if (sources !== undefined) return sourceListAllowsInline(sources);
-  }
-  return true;
+  return sourceListAllowsInline(directiveChainSources(directives, names));
 }
 
 function sourceListAllowsInline(sources: readonly string[]): boolean {

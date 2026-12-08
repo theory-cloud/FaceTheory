@@ -75,10 +75,20 @@ blocks them:
   ordinary image `data:` URLs such as inline PNG or SVG icons stay allowed
 - `iframe srcdoc` documents
 - inline `style` attributes or `<style>` elements
+- inline `<script>` elements — an element with no `src` whose `type` is a
+  JavaScript media type, `module`, or absent. A data block (`application/ld+json`,
+  `application/json`, `importmap`, `text/template`, or any non-executable type) and
+  an external `src` script are not inline active content and stay allowed, and an
+  inline script carrying a nonce stays allowed when the destination policy names a
+  nonce source. Both of those content kinds are inert at the injection sink
+  (`innerHTML` never executes a `script`, and head synchronization imports only
+  inert JSON data blocks), so the screen is enforcing the destination policy on
+  content a caller could otherwise reuse unfiltered.
 
 A destination that complies with its own policy — including FaceTheory's
 strict-CSP output — passes unchanged, and the derived policy is available on
-`snapshot.csp`. The policy is read the way a browser reads it: `script-src-attr`
+`snapshot.csp` (with the destination's `script-src` nonce sources in
+`snapshot.csp.scriptNonceSources`). The policy is read the way a browser reads it: `script-src-attr`
 governs inline event handlers (falling back to `script-src`, then `default-src`),
 and only a single-quoted `'unsafe-inline'` keyword permits inline content, so a
 bare token, a host source such as `unsafe-inline.example.com`, or
