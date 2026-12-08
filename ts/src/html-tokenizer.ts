@@ -99,13 +99,22 @@ const RAW_TEXT_TAG_NAMES = new Set([
 type HtmlNamespace = 'html' | 'mathml' | 'svg';
 
 /**
+ * How a browser treats an element's children. `html` and `mathml-text` are the
+ * two integration points: both hand the children to the HTML rules, but only a
+ * MathML text integration point has the `mglyph`/`malignmark` exception, so the
+ * two cannot be collapsed into one boolean without giving those two element
+ * names an HTML reading a browser never gives them.
+ */
+type ChildrenContentMode = 'foreign' | 'html' | 'mathml-text';
+
+/**
  * One element the scan has entered, in the order a tree builder would open it.
- * `integrationPoint` records the foreign elements whose *children* a browser
- * parses as HTML again, which is what decides whether a nested `title`, `style`,
- * or `script` takes a raw-text body or carries markup.
+ * `childrenContent` records whether the foreign element is an integration point
+ * whose *children* a browser parses as HTML again, which is what decides whether
+ * a nested `title`, `style`, or `script` takes a raw-text body or carries markup.
  */
 interface OpenHtmlElement {
-  integrationPoint: boolean;
+  childrenContent: ChildrenContentMode;
   name: string;
   namespace: HtmlNamespace;
 }
@@ -138,8 +147,9 @@ const SVG_HTML_INTEGRATION_POINT_TAG_NAMES = new Set([
 
 /**
  * MathML text integration points. A browser processes their children as HTML
- * content too (apart from `mglyph`/`malignmark`, which are not raw-text names),
- * so `<math><mtext><div onclick="…">` creates an HTML `div`.
+ * content, with one exception: a `mglyph` or `malignmark` start tag is still a
+ * MathML element, so `<math><mtext><mglyph>` inserts foreign content and a
+ * `style` or `title` inside it keeps its foreign reading.
  */
 const MATHML_TEXT_INTEGRATION_POINT_TAG_NAMES = new Set([
   'mi',
@@ -148,6 +158,14 @@ const MATHML_TEXT_INTEGRATION_POINT_TAG_NAMES = new Set([
   'ms',
   'mtext',
 ]);
+
+/**
+ * The two MathML element names a text integration point does *not* hand to the
+ * HTML rules. They stay in the MathML namespace, and the elements they contain
+ * are foreign content again — so a `<style>` or `<title>` below one is a foreign
+ * element whose body a browser tokenizes as markup, never as raw text.
+ */
+const MATHML_FOREIGN_CONTENT_CHILD_TAG_NAMES = new Set(['malignmark', 'mglyph']);
 
 /**
  * HTML start tags that end foreign content. A browser pops the foreign elements
@@ -227,7 +245,26 @@ const VOID_TAG_NAMES = new Set([
 function childrenAreHtmlContent(open: OpenHtmlElements): boolean {
   const innermost = open.elements[open.elements.length - 1];
   if (innermost === undefined) return true;
-  return innermost.namespace === 'html' || innermost.integrationPoint;
+  return innermost.namespace === 'html' || innermost.childrenContent !== 'foreign';
+}
+
+/**
+ * Reports whether a start tag is the one case a MathML text integration point
+ * does not hand to the HTML rules. The element must be the text integration
+ * point itself — an HTML descendant of it is an ordinary HTML context, where
+ * `mglyph` is just an unknown HTML element — and an *HTML* integration point
+ * (`annotation-xml` with an HTML encoding) has no such exception at all, so its
+ * `mglyph` children are HTML content like every other start tag.
+ */
+function staysForeignContentInsideTextIntegrationPoint(
+  innermost: OpenHtmlElement | undefined,
+  tagName: string,
+): boolean {
+  return (
+    innermost?.namespace === 'mathml' &&
+    innermost.childrenContent === 'mathml-text' &&
+    MATHML_FOREIGN_CONTENT_CHILD_TAG_NAMES.has(tagName)
+  );
 }
 
 /**
@@ -250,7 +287,11 @@ function readStartTagNamespace(
   attrs: string,
   open: OpenHtmlElements,
 ): HtmlNamespace {
+  const innermost = open.elements[open.elements.length - 1];
   if (childrenAreHtmlContent(open)) {
+    if (staysForeignContentInsideTextIntegrationPoint(innermost, tagName)) {
+      return 'mathml';
+    }
     if (tagName === 'svg') return 'svg';
     if (tagName === 'math') return 'mathml';
     return 'html';
@@ -261,15 +302,14 @@ function readStartTagNamespace(
     // element, an HTML integration point, or a MathML text integration point,
     // then reprocesses the tag in HTML content.
     while (open.elements.length > 0) {
-      const innermost = open.elements[open.elements.length - 1];
-      if (innermost === undefined) break;
-      if (innermost.namespace === 'html' || innermost.integrationPoint) break;
+      const popped = open.elements[open.elements.length - 1];
+      if (popped === undefined) break;
+      if (popped.namespace === 'html' || popped.childrenContent !== 'foreign') break;
       popHtmlElement(open);
     }
     return 'html';
   }
 
-  const innermost = open.elements[open.elements.length - 1];
   return innermost?.namespace === 'mathml' ? 'mathml' : 'svg';
 }
 
@@ -289,24 +329,28 @@ function breaksOutOfForeignContent(tagName: string, attrs: string): boolean {
 }
 
 /**
- * Reports whether a foreign element is an integration point, so its children are
- * parsed as HTML content again.
+ * Reports how a browser treats a foreign element's children: as HTML content
+ * (an HTML integration point), as HTML content with the `mglyph`/`malignmark`
+ * exception (a MathML text integration point), or as foreign content.
  */
-function isHtmlIntegrationPoint(
+function readChildrenContentMode(
   tagName: string,
   namespace: HtmlNamespace,
   attrs: string,
-): boolean {
-  if (namespace === 'svg') return SVG_HTML_INTEGRATION_POINT_TAG_NAMES.has(tagName);
-  if (namespace === 'mathml') {
-    if (MATHML_TEXT_INTEGRATION_POINT_TAG_NAMES.has(tagName)) return true;
-    if (tagName !== 'annotation-xml') return false;
-    const encoding = String(readHtmlAttributeValue(attrs, 'encoding') ?? '')
-      .trim()
-      .toLowerCase();
-    return encoding === 'text/html' || encoding === 'application/xhtml+xml';
+): ChildrenContentMode {
+  if (namespace === 'svg') {
+    return SVG_HTML_INTEGRATION_POINT_TAG_NAMES.has(tagName) ? 'html' : 'foreign';
   }
-  return false;
+  if (namespace !== 'mathml') return 'foreign';
+  if (MATHML_TEXT_INTEGRATION_POINT_TAG_NAMES.has(tagName)) return 'mathml-text';
+  if (tagName !== 'annotation-xml') return 'foreign';
+
+  const encoding = String(readHtmlAttributeValue(attrs, 'encoding') ?? '')
+    .trim()
+    .toLowerCase();
+  return encoding === 'text/html' || encoding === 'application/xhtml+xml'
+    ? 'html'
+    : 'foreign';
 }
 
 /** Records an element as open, counting it by name. */
@@ -507,13 +551,17 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
       // while foreign content is open above it: outside that, every child is HTML
       // content whatever the nesting is.
       if (!VOID_TAG_NAMES.has(lowered) && open.elements.length > 0) {
-        pushHtmlElement(open, { integrationPoint: false, name: lowered, namespace });
+        pushHtmlElement(open, {
+          childrenContent: 'foreign',
+          name: lowered,
+          namespace,
+        });
       }
     } else if (!attrs.endsWith('/')) {
       // In foreign content the self-closing flag is honored, so `<path/>` is
       // complete and `<g>` stays open.
       pushHtmlElement(open, {
-        integrationPoint: isHtmlIntegrationPoint(lowered, namespace, attrs),
+        childrenContent: readChildrenContentMode(lowered, namespace, attrs),
         name: lowered,
         namespace,
       });
