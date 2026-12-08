@@ -309,7 +309,7 @@
           "ancestor_of_packet_base": true
         },
         {
-          "sha": "16e7af49693e684e67663a148bf85d4e458f15a",
+          "sha": "16e7baf49693e684e67663a148bf85d4e458f15a",
           "date": "2026-10-18",
           "subject": "fix(examples): log the listening URL after the socket binds",
           "ancestor_of_packet_base": true
