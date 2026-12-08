@@ -114,7 +114,13 @@ if (requiresStrictCspDocumentValidation(policy)) {
 }
 ```
 
-The validator throws on inline `<script>` bodies, inline `style` attributes, and raw head HTML that the policy forbids.
+The validator throws on inline `<script>` elements, inline `style` attributes, and raw head HTML that the policy forbids.
+
+An inline script element is a `script` with no `src`. A `script` with a `src`
+attribute never runs its body — the body is the fallback a document supplies in
+case the external asset never loads — so `<script src="/assets/app.js">fallback</script>`
+is accepted, and only the `src`-less element is refused. The nonce-carried head
+JSON-LD allowance above is unchanged.
 
 The scan reads the document the way a browser tokenizer does, so it only reports
 a start tag where a browser creates an element. Markup-shaped text inside an HTML

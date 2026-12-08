@@ -915,28 +915,42 @@ test('security: strict CSP head boundary still limits nonce JSON-LD to the docum
 });
 
 function incompleteClosingCandidatesDocument(count: number): string {
+  // The incomplete `</head ` candidates are what the tag-end resolver has to walk
+  // past; the `>` that ends the last one completes the head end tag.
   return (
-    '<!doctype html><html><head></head><body><script src="/ok.js">x' +
-    '</script '.repeat(count)
+    '<!doctype html><html><head>' +
+    '</head '.repeat(count) +
+    '><script src="/ok.js"></script></head><body></body></html>'
   );
 }
 
-test('security: incomplete script closing candidates are scanned in linear time and still fail closed', () => {
+function inlineScriptAfterIncompleteClosingCandidates(count: number): string {
+  return (
+    incompleteClosingCandidatesDocument(count).replace(
+      '</body></html>',
+      '<script>alert(1)</script></body></html>',
+    )
+  );
+}
+
+test('security: incomplete closing candidates are scanned in linear time and still fail closed', () => {
   const validate = (html: string) =>
     validateStrictCspDocument(html, { policy: strictValidationPolicy });
 
+  // Fail closed is still the claim, on the code that runs: the src-less script
+  // after the candidates is inline executable content.
   assert.throws(
-    () => validate(incompleteClosingCandidatesDocument(1000)),
+    () => validate(inlineScriptAfterIncompleteClosingCandidates(1000)),
     /inline script tags/,
   );
 
   let smallCalls = 0;
   let largeCalls = 0;
   smallCalls = countStringScanCalls(() => {
-    assert.throws(() => validate(incompleteClosingCandidatesDocument(2000)));
+    assert.throws(() => validate(inlineScriptAfterIncompleteClosingCandidates(2000)));
   });
   largeCalls = countStringScanCalls(() => {
-    assert.throws(() => validate(incompleteClosingCandidatesDocument(8000)));
+    assert.throws(() => validate(inlineScriptAfterIncompleteClosingCandidates(8000)));
   });
   assert.ok(
     largeCalls <= smallCalls * 6,
@@ -945,13 +959,16 @@ test('security: incomplete script closing candidates are scanned in linear time 
 
   const startedAt = performance.now();
   assert.throws(
-    () => validate(incompleteClosingCandidatesDocument(40000)),
+    () => validate(inlineScriptAfterIncompleteClosingCandidates(40000)),
     /inline script tags/,
   );
   assert.ok(
     performance.now() - startedAt < 2000,
     'incomplete closing candidates must not trigger quadratic suffix rescans',
   );
+  // The document without the inline script is accepted, so the measured work is
+  // the scan's and not an early refusal.
+  assert.doesNotThrow(() => validate(incompleteClosingCandidatesDocument(40000)));
 });
 
 test('security: parser-valid script closing tags remain recognized after incomplete candidates', () => {
@@ -964,16 +981,6 @@ test('security: parser-valid script closing tags remain recognized after incompl
         '<body><script src="/b.js"></SCRIPT\t></body></html>',
     ),
   );
-  // An unterminated quote swallows the first candidate; the later
-  // parser-valid end tag closes the body, which then carries inline content.
-  assert.throws(
-    () =>
-      validate(
-        "<!doctype html><html><head></head><body><script src=\"/a.js\"></script a='" +
-          '</script>alert(1)</script></body></html>',
-      ),
-    /inline script tags/,
-  );
   // Incomplete candidates followed by a `>` form one parser-valid end tag, so
   // the script body is empty and the trailing text is inert body text.
   assert.doesNotThrow(() =>
@@ -983,10 +990,21 @@ test('security: parser-valid script closing tags remain recognized after incompl
         '>after</body></html>',
     ),
   );
+  // A body ahead of those candidates is the fallback body of a `src` script, so it
+  // stays inert whether or not the candidates close the element first.
+  assert.doesNotThrow(() =>
+    validate(
+      '<!doctype html><html><head></head><body><script src="/a.js">alert(1)' +
+        '</script '.repeat(50) +
+        '></body></html>',
+    ),
+  );
+  // The same document without `src` is inline code and is refused, so the element
+  // is still read in both directions.
   assert.throws(
     () =>
       validate(
-        '<!doctype html><html><head></head><body><script src="/a.js">alert(1)' +
+        '<!doctype html><html><head></head><body><script>alert(1)' +
           '</script '.repeat(50) +
           '></body></html>',
       ),

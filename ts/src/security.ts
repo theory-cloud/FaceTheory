@@ -251,11 +251,10 @@ function validateNoInlineScriptElements(
   expectedNonce: string | null,
 ): void {
   const normalizedExpectedNonce = normalizeCspNonce(expectedNonce);
-  // One validation pass shares a single tag-end resolver, a single document
-  // head boundary, and a monotone script-end cursor so script-heavy or
-  // malformed documents are validated in near-linear time.
+  // One validation pass shares a single tag-end resolver and a single document
+  // head boundary, so script-heavy or malformed documents are validated in
+  // near-linear time.
   const hasTagEnd = createHtmlTagEndResolver(html);
-  const findScriptEnd = createScriptEndTagFinder(html, hasTagEnd);
   let headBounds: HtmlRange | null | undefined;
   const isInsideHead = (tagStart: number): boolean => {
     if (headBounds === undefined) {
@@ -267,33 +266,25 @@ function validateNoInlineScriptElements(
       tagStart < headBounds.end
     );
   };
-  const scriptStartTags: Array<{
-    allowInlineBody: boolean;
-    tag: HtmlStartTag;
-  }> = [];
 
   for (const startTag of scanHtmlStartTags(html)) {
     const tagName = startTag.tagName.toLowerCase();
     if (tagName !== SCRIPT_TAG_NAME) continue;
 
-    const allowInlineBody = isNonceCarriedHeadJsonLdScript(
-      startTag,
-      normalizedExpectedNonce,
-      isInsideHead,
-    );
-    scriptStartTags.push({ allowInlineBody, tag: startTag });
+    // A browser ignores a script element's body when the element has `src`: the
+    // body is the source a document supplies in case the external asset never
+    // loads, and no user agent runs it. `<script src="…">fallback</script>` is
+    // therefore not inline executable code, and refusing it refused a legitimate
+    // document. What the scan still refuses is the code that does run: an inline
+    // script element, which is any `src`-less script other than the nonce-carried
+    // head JSON-LD data block.
+    if (hasHtmlAttribute(startTag.attrs, 'src')) continue;
 
-    if (!hasHtmlAttribute(startTag.attrs, 'src') && !allowInlineBody) {
-      throw new Error('FaceTheory strict CSP rejects inline script tags in document');
+    if (isNonceCarriedHeadJsonLdScript(startTag, normalizedExpectedNonce, isInsideHead)) {
+      continue;
     }
-  }
 
-  for (const { allowInlineBody, tag: startTag } of scriptStartTags) {
-    const bodyEnd = findScriptEnd(startTag.end);
-    const body = html.slice(startTag.end, bodyEnd);
-    if (!allowInlineBody && body.trim().length > 0) {
-      throw new Error('FaceTheory strict CSP rejects inline script tags in document');
-    }
+    throw new Error('FaceTheory strict CSP rejects inline script tags in document');
   }
 }
 
@@ -329,56 +320,6 @@ function validateNoUnsafeAttributes(
 }
 
 
-
-function createScriptEndTagFinder(
-  html: string,
-  hasTagEnd: (start: number) => boolean,
-): (bodyStart: number) => number {
-  // Script bodies are resolved in document order. The first parser-valid end
-  // tag at or after `bodyStart` is also the answer for any later body start
-  // that does not pass it, so the forward scan never revisits a region.
-  let cachedFrom = -1;
-  let cachedEnd = -1;
-  return (bodyStart) => {
-    if (cachedFrom !== -1 && bodyStart >= cachedFrom && bodyStart <= cachedEnd) {
-      return cachedEnd;
-    }
-    cachedFrom = bodyStart;
-    cachedEnd = findScriptEndTagStart(html, bodyStart, hasTagEnd);
-    return cachedEnd;
-  };
-}
-
-function findScriptEndTagStart(
-  html: string,
-  bodyStart: number,
-  hasTagEnd: (start: number) => boolean,
-): number {
-  let cursor = bodyStart;
-  while (cursor < html.length) {
-    const closeStart = html.indexOf('</', cursor);
-    if (closeStart === -1) return html.length;
-
-    const nameStart = closeStart + 2;
-    const nameEnd = nameStart + SCRIPT_TAG_NAME.length;
-    if (
-      htmlStartsWithAsciiCaseInsensitive(html, nameStart, SCRIPT_TAG_NAME) &&
-      isScriptEndTagBoundary(html, nameEnd) &&
-      hasTagEnd(nameEnd)
-    ) {
-      return closeStart;
-    }
-
-    cursor = closeStart + 2;
-  }
-  return html.length;
-}
-
-function isScriptEndTagBoundary(html: string, index: number): boolean {
-  // The tag-name boundary the tokenizer recognizes, so the script-body scan and
-  // the start-tag scan agree on where `</script` ends a element.
-  return isHtmlEndTagBoundary(html.charCodeAt(index));
-}
 
 /**
  * Returns whether a quote-aware scan starting at an index reaches an unquoted
@@ -520,7 +461,9 @@ function findClosingTagStart(
     const nameEnd = nameStart + tagName.length;
     if (
       htmlStartsWithAsciiCaseInsensitive(html, nameStart, tagName) &&
-      isScriptEndTagBoundary(html, nameEnd) &&
+      // The tag-name boundary the tokenizer recognizes, so this scan and the
+      // start-tag scan agree on where `</head>` ends the element.
+      isHtmlEndTagBoundary(html.charCodeAt(nameEnd)) &&
       hasTagEnd(nameEnd)
     ) {
       return closeStart;
