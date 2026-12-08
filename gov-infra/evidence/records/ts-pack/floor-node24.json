@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-ts-pack.sh"
       ],
-      "durationSeconds": 20.253,
+      "durationSeconds": 15.883,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T11:25:27Z",
+      "finishedAt": "2026-12-08T13:37:27Z",
       "id": "ts-pack",
-      "inputsDigest": "sha256:0ea9a37bf8ed42cd0ea9029bbf585afefc27a98d73df63ce57cf50ee01c74a89",
+      "inputsDigest": "sha256:08f872e343a23698ad6facf0d459fcfa63ef425a1ebd5aec3291359f6041e54f",
       "logDigest": "sha256:2a367fe4d841d9f3514152a830c69e2118f4404b8c380194875232ff3c5b3b47",
-      "logRef": "gov-infra/evidence/local/ts-pack-ts-pack-20261208T112506Z-18.log",
+      "logRef": "gov-infra/evidence/local/ts-pack-ts-pack-20261208T133711Z-18.log",
       "reused": false,
-      "startedAt": "2026-12-08T11:25:06Z"
+      "startedAt": "2026-12-08T13:37:11Z"
     }
   ],
   "consumed": [],
@@ -36,18 +36,18 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-12-08T11:25:27Z",
+  "recordedAt": "2026-12-08T13:37:27Z",
   "releaseOnly": {
-    "digest": "sha256:e6207b310cb4a25c7e9d1eb08e9ba4eb5db7fbd3c780c4766ad08b8c9f3e0e6e",
+    "digest": "sha256:450457fb33f1654754788eaebdad22ff7622e2dd40b09478e400e363cf48622c",
     "fileCount": 16,
-    "normalizedDigest": "sha256:bc3412bc8aaaefa0ed9418d5aeafc0d069865ef87e60918c053ba6e5b2e1b7a6",
+    "normalizedDigest": "sha256:f8c1b2a9d057a8c0dca56412202b7d243774f24ef54e0b28dc2499387e7ad299",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:30b60913ab8cdeb90033967127d0a6661cdb6586bae1451b90a3634c21776538",
-    "fileCount": 553,
+    "digest": "sha256:c9a8c8cb0e08556988c9eacc32f496f879fa99d544bd30d967d21a6a15314173",
+    "fileCount": 560,
     "paths": [
       "ts/",
       "VERSION",
@@ -59,8 +59,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:7fb286008a4843ccad736c955820e3b1bb4f1e6e40b509fb6ef23c94226e03a7",
-    "fileCount": 878
+    "digest": "sha256:78f615833cc7a5783cefd30ed53f95d7bb80e51a8c942cf2e67cc72bcc29bd72",
+    "fileCount": 888
   },
   "verdict": "PASS"
 }
