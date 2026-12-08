@@ -86,19 +86,36 @@ shared cache entry. The response carries `x-facetheory-isr: bypass` and
 response whose method or body the ISR identity does not represent. `GET` and `HEAD`
 without a body keep the existing keys, cache headers, and entries unchanged.
 
-## Query request variants (bounded)
+## Request variants (bounded)
 
-The default cache key partitions by the full query string, so `?page=2` and
-`?page=3` are distinct entries. To keep that partitioning from becoming an
+The default cache key partitions by the full query string and by the path
+parameters, so `?page=2` and `?page=3`, and `/items/1` and `/items/2` on one route
+pattern, are distinct entries. To keep that partitioning from becoming an
 unbounded fan-out of metadata records, leases, and HTML objects, the runtime
-tracks distinct query-bearing cache keys per route pattern and stops persisting
-new variants after `maxQueryVariantsPerRoute` (default `1024`, `0` disables the
-cap). A request past the cap still renders correct fresh output; it just does not
-read, lease, commit, or write a shared entry, and it carries
-`x-facetheory-isr: bypass` with `cache-control: private, no-store`. Keys that
-were admitted before the cap keep their existing entries and headers. Tracking is
-per runtime instance, so a cold start starts a fresh budget; pair the cap with
-edge rate limiting when a deployment needs a hard global bound.
+tracks distinct request variants per route pattern and stops persisting new
+variants after `maxQueryVariantsPerRoute` (default `1024`, `0` disables the cap).
+The option keeps its historical name; what it counts is one *request variant* per
+(route pattern, tenant, path parameters, query), so the two dimensions share one
+budget and a caller cannot multiply the bound by alternating them. The header and
+cookie dimensions are not counted: they are deployment-configured surfaces rather
+than something a caller can walk. A route with neither path parameters nor a
+query has exactly one entry, so it never consumes budget.
+
+A request past the cap still renders correct fresh output; it does not lease,
+commit, or write a shared entry, and it carries `x-facetheory-isr: bypass` with
+`cache-control: private, no-store`. It still *reads*: if the shared metadata store
+already holds a fresh entry for that exact cache key — because another instance
+created the variant — the response is that entry, tagged `hit`, so a cache hit
+does not depend on which instance took the request. The read is fresh-only and
+never leases or commits, so the bound on *created* variants is unchanged, and a
+request-private (guarded) request never reads through it.
+
+Keys that were admitted before the cap keep their existing entries and headers.
+Tracking is per runtime instance, so a cold start starts a fresh budget and the
+cap alone does not bound a fleet; pair it with edge rate limiting when a
+deployment needs a hard global bound. A strictly coherent fleet-wide creation cap
+would need a shared counter, which is a TableTheory model change rather than a
+FaceTheory-local one.
 
 ## Cookie request variants
 

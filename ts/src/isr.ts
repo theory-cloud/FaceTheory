@@ -591,7 +591,7 @@ export class S3HtmlStore implements HtmlStore {
 export function createIsrRuntime(options: FaceIsrOptions): IsrRuntime {
   const runtimeOptions = normalizeRuntimeOptions(options);
   const lastKnownRecords = new Map<string, IsrMetaRecord>();
-  const queryVariantKeysByRoute = new Map<string, Set<string>>();
+  const requestVariantKeysByRoute = new Map<string, Set<string>>();
   const rememberRecord = (record: IsrMetaRecord | null): void => {
     rememberLastKnownRecord(lastKnownRecords, record);
   };
@@ -680,24 +680,31 @@ export function createIsrRuntime(options: FaceIsrOptions): IsrRuntime {
         );
       }
 
-      if (
-        !allowQueryVariantCaching(
-          runtimeOptions,
-          queryVariantKeysByRoute,
-          input.routePattern,
-          cacheKey,
-          query,
-        )
-      ) {
-        emitIsrQueryVariantCapMetric(runtimeOptions, input);
-        return uncachedIsrResponse(await input.renderFresh());
-      }
-
       const guarded = isGuardedIsrRequest(
         runtimeOptions,
         input.ctx.request.headers,
         input.ctx.request.cookies,
       );
+
+      if (
+        !allowRequestVariantCaching(
+          runtimeOptions,
+          requestVariantKeysByRoute,
+          input.routePattern,
+          tenant,
+          input.ctx.params,
+          query,
+        )
+      ) {
+        emitIsrQueryVariantCapMetric(runtimeOptions, input);
+        const shared = await sharedVariantOnBudgetRefusal(
+          runtimeOptions,
+          cacheKey,
+          guarded,
+        );
+        if (shared) return shared;
+        return uncachedIsrResponse(await input.renderFresh());
+      }
 
       const currentNow = runtimeOptions.now();
       let existing: IsrMetaRecord | null;
@@ -1222,22 +1229,31 @@ function hasQuerySurface(query: Query): boolean {
 }
 
 /**
- * Admits a query-bearing cache key into the per-route variant budget. A key that
- * was already admitted keeps its cache behavior. Once the budget is exhausted, a
+ * Admits one request variant into the per-route variant budget. A variant that
+ * was already admitted keeps its cache behaviour. Once the budget is exhausted, a
  * new variant is not persisted, so a caller cannot force unbounded metadata
- * records, leases, and object-store writes by walking query strings; the request
- * still renders correct fresh output. Tracking is per runtime instance and
+ * records, leases, and object-store writes by walking query strings *or* path
+ * parameters; the request still renders correct fresh output, and a variant that
+ * another instance already persisted is still served from the shared cache (see
+ * `sharedVariantOnBudgetRefusal`). Tracking is per runtime instance and
  * digest-based, so the tracked set cannot grow past the configured cap.
+ *
+ * The digest covers the dimensions a caller walks - the route pattern, the
+ * tenant, the path parameters, and the query - and deliberately not the header or
+ * cookie dimensions, which are deployment-configured surfaces rather than
+ * something a caller can enumerate. A route with neither params nor query has
+ * exactly one cache entry, so it is admitted without consuming budget.
  */
-function allowQueryVariantCaching(
+function allowRequestVariantCaching(
   runtimeOptions: CreateIsrRuntimeOptions,
   trackedByRoute: Map<string, Set<string>>,
   routePattern: string,
-  cacheKey: string,
+  tenant: string,
+  params: Record<string, string>,
   query: Query,
 ): boolean {
   const limit = runtimeOptions.maxQueryVariantsPerRoute;
-  if (limit === 0 || !hasQuerySurface(query)) return true;
+  if (limit === 0 || !hasRequestVariantSurface(params, query)) return true;
 
   const route = normalizePath(routePattern);
   let tracked = trackedByRoute.get(route);
@@ -1246,11 +1262,73 @@ function allowQueryVariantCaching(
     trackedByRoute.set(route, tracked);
   }
 
-  const digest = cacheKeyDigest(cacheKey);
+  const digest = cacheKeyDigest(
+    requestVariantIdentity(route, tenant, params, query),
+  );
   if (tracked.has(digest)) return true;
   if (tracked.size >= limit) return false;
   tracked.add(digest);
   return true;
+}
+
+/** A route with neither path parameters nor a query has exactly one cache entry. */
+function hasRequestVariantSurface(
+  params: Record<string, string> | undefined,
+  query: Query,
+): boolean {
+  return Object.keys(params ?? {}).length > 0 || hasQuerySurface(query);
+}
+
+/**
+ * Canonical, order-independent identity of the variant dimensions a caller can
+ * walk. Two requests that differ only in headers or cookies share one identity, so
+ * the budget bounds persisted variants rather than every cache key.
+ */
+function requestVariantIdentity(
+  route: string,
+  tenant: string,
+  params: Record<string, string>,
+  query: Query,
+): string {
+  const sortedParams = Object.keys(params ?? {})
+    .sort()
+    .map((key) => [key, String(params[key] ?? '')]);
+  const sortedQuery = Object.keys(query ?? {})
+    .sort()
+    .map((key) => [key, [...(query[key] ?? [])].map(String)]);
+  return JSON.stringify([route, tenant, sortedParams, sortedQuery]);
+}
+
+/**
+ * Serves a variant that the per-instance budget refused to create, when another
+ * instance already persisted it fresh. The budget bounds who may *create* a
+ * variant per instance; it must not make cache hits depend on which instance took
+ * the request, or two instances of the same fleet disagree about an entry the
+ * shared metadata store already holds. Read-only: it never leases, commits, or
+ * writes, so the bound on persisted variants is unchanged.
+ */
+async function sharedVariantOnBudgetRefusal(
+  runtimeOptions: CreateIsrRuntimeOptions,
+  cacheKey: string,
+  guarded: boolean,
+): Promise<FaceResponse | null> {
+  if (guarded) return null;
+  try {
+    const record = await runtimeOptions.metaStore.get(cacheKey);
+    if (!record?.htmlPointer) return null;
+    const nowMs = runtimeOptions.now();
+    if (!isFresh(record, nowMs)) return null;
+    return await cachedResponseFromRecord(
+      runtimeOptions,
+      record,
+      'hit',
+      nowMs,
+      false,
+      guarded,
+    );
+  } catch {
+    return null;
+  }
 }
 
 function emitIsrQueryVariantCapMetric(
