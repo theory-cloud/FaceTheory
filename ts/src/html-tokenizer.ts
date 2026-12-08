@@ -1,8 +1,10 @@
 /**
  * Browser-safe HTML start-tag and attribute scanning shared by server-side
  * strict-CSP validation and client-side SPA navigation. The scanners follow the
- * attribute states a browser tokenizer reaches, so quoted `>` characters cannot
- * hide attributes that follow them.
+ * states a browser tokenizer reaches — attribute states, so a quoted `>` cannot
+ * hide attributes that follow it, and the markup regions that never become tags,
+ * so a comment, a CDATA section, a bogus comment, or a raw-text element body
+ * cannot hide a real start tag behind inert text or be reported as one.
  */
 
 export interface HtmlStartTag {
@@ -65,11 +67,125 @@ function findHtmlStartTagEnd(html: string, from: number): number {
   return -1;
 }
 
+/**
+ * Element names whose content a browser tokenizes as text rather than as markup:
+ * the raw-text and RCDATA elements, the elements that take the generic raw-text
+ * algorithm, and `plaintext`, whose content runs to the end of the document.
+ */
+const RAW_TEXT_TAG_NAMES = new Set([
+  'iframe',
+  'noembed',
+  'noframes',
+  'plaintext',
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+]);
+
+/**
+ * Returns the index just past an inert markup region that begins at `index`, or
+ * `null` when this `<` does not begin one. The regions follow the tokenizer
+ * states a browser reaches: `<!--` starts a comment that ends at `-->`, at
+ * `--!>`, or — for the two abrupt-closing forms `<!-->` and `<!--->` — at once;
+ * any other `<!` (including a `<![CDATA[` section in HTML content) or a `<?` is
+ * a bogus comment that ends at the first `>`; and an HTML end tag ends at its
+ * own quote-aware `>`.
+ * None of them produces an element, so nothing inside them is scanned as one.
+ *
+ * The abrupt-closing forms are load-bearing: a scanner that waited for a later
+ * `-->` would treat real markup after `<!-->` as comment text and miss an active
+ * attribute there.
+ */
+function findInertMarkupEnd(html: string, index: number): number | null {
+  if (html.startsWith('<!--', index)) {
+    const abruptEnd = index + 4;
+    if (html[abruptEnd] === '>') return abruptEnd + 1;
+    if (html[abruptEnd] === '-' && html[abruptEnd + 1] === '>') return abruptEnd + 2;
+    const close = findFirstOf(html, ['-->', '--!>'], abruptEnd);
+    return close === -1 ? html.length : close.index + close.length;
+  }
+  const next = html[index + 1];
+  // In HTML content a `<![CDATA[` section is a bogus comment too, and it ends at
+  // the first `>`: treating it as a `]]>`-terminated region would swallow real
+  // markup that a browser creates after that `>`. The earlier terminator is the
+  // safe one.
+  if (next === '!') {
+    const close = html.indexOf('>', index + 2);
+    return close === -1 ? html.length : close + 1;
+  }
+  if (next === '?') {
+    const close = html.indexOf('>', index + 2);
+    return close === -1 ? html.length : close + 1;
+  }
+  if (next === '/') {
+    const nameChar = html.charCodeAt(index + 2);
+    if (!isAsciiAlpha(nameChar)) {
+      // `</>` is a bogus comment that ends at the first `>`.
+      const close = html.indexOf('>', index + 2);
+      return close === -1 ? html.length : close + 1;
+    }
+    let nameEnd = index + 3;
+    while (nameEnd < html.length && isHtmlTagNameChar(html.charCodeAt(nameEnd))) {
+      nameEnd += 1;
+    }
+    const tagEnd = findHtmlStartTagEnd(html, nameEnd);
+    return tagEnd === -1 ? html.length : tagEnd + 1;
+  }
+  return null;
+}
+
+/** Finds the earliest of several needles at or after `from`. */
+function findFirstOf(
+  html: string,
+  needles: readonly string[],
+  from: number,
+): { index: number; length: number } | -1 {
+  let best: { index: number; length: number } | -1 = -1;
+  for (const needle of needles) {
+    const found = html.indexOf(needle, from);
+    if (found === -1) continue;
+    if (best === -1 || found < best.index) best = { index: found, length: needle.length };
+  }
+  return best;
+}
+
+/**
+ * Returns the index at which a raw-text body ends: the start of the first end tag
+ * whose name matches and that a parser accepts, or the end of the document.
+ */
+function findRawTextEnd(html: string, from: number, tagName: string): number {
+  if (tagName === 'plaintext') return html.length;
+
+  let cursor = from;
+  while (cursor < html.length) {
+    const closeStart = html.indexOf('</', cursor);
+    if (closeStart === -1) return html.length;
+
+    const nameStart = closeStart + 2;
+    if (
+      htmlStartsWithAsciiCaseInsensitive(html, nameStart, tagName) &&
+      isHtmlEndTagBoundary(html.charCodeAt(nameStart + tagName.length))
+    ) {
+      return closeStart;
+    }
+    cursor = closeStart + 2;
+  }
+  return html.length;
+}
+
 export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
   let cursor = 0;
   while (cursor < html.length) {
     const tagStart = html.indexOf('<', cursor);
     if (tagStart === -1) return;
+
+    const inertEnd = findInertMarkupEnd(html, tagStart);
+    if (inertEnd !== null) {
+      cursor = inertEnd;
+      continue;
+    }
 
     const nameStart = tagStart + 1;
     const firstNameChar = html.charCodeAt(nameStart);
@@ -89,14 +205,45 @@ export function* scanHtmlStartTags(html: string): Generator<HtmlStartTag> {
     const tagEnd = findHtmlStartTagEnd(html, nameEnd);
     if (tagEnd === -1) return;
 
+    const tagName = html.slice(nameStart, nameEnd);
     yield {
       attrs: html.slice(nameEnd, tagEnd),
       end: tagEnd + 1,
       start: tagStart,
-      tagName: html.slice(nameStart, nameEnd),
+      tagName,
     };
-    cursor = tagEnd + 1;
+    const lowered = tagName.toLowerCase();
+    cursor = RAW_TEXT_TAG_NAMES.has(lowered)
+      ? findRawTextEnd(html, tagEnd + 1, lowered)
+      : tagEnd + 1;
   }
+}
+
+/** ASCII case-insensitive prefix test, shared with the strict-CSP end-tag scan. */
+export function htmlStartsWithAsciiCaseInsensitive(
+  html: string,
+  start: number,
+  expected: string,
+): boolean {
+  if (start + expected.length > html.length) return false;
+
+  for (let offset = 0; offset < expected.length; offset += 1) {
+    const actualCode = html.charCodeAt(start + offset);
+    const expectedCode = expected.charCodeAt(offset);
+    const lowered = actualCode >= 65 && actualCode <= 90 ? actualCode + 32 : actualCode;
+    if (lowered !== expectedCode) return false;
+  }
+  return true;
+}
+
+/**
+ * Reports whether the character code that follows a tag name ends it. HTML
+ * recognizes an end tag name when it is followed by whitespace, `/`, or `>`;
+ * `=` and `-` stay part of the name, so `</scriptx>` and `</script-foo>` do not
+ * close a script element.
+ */
+export function isHtmlEndTagBoundary(code: number): boolean {
+  return code === 47 || code === 62 || isHtmlWhitespace(code);
 }
 
 export function hasHtmlAttribute(attrs: string, name: string): boolean {

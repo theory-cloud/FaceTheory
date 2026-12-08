@@ -116,6 +116,16 @@ if (requiresStrictCspDocumentValidation(policy)) {
 
 The validator throws on inline `<script>` bodies, inline `style` attributes, and raw head HTML that the policy forbids.
 
+The scan reads the document the way a browser tokenizer does, so it only reports
+a start tag where a browser creates an element. Markup-shaped text inside an HTML
+comment, a bogus comment (which is what a `<![CDATA[` section is in HTML content),
+a raw-text element body (`script`, `style`, `textarea`, `title`, `iframe`,
+`noembed`, `noframes`, `xmp`, `plaintext`), or a nonce-carried head JSON-LD body
+is inert and is not reported. Each of those regions ends where a browser ends it —
+`-->` or `--!>` for a comment (and at once for the abrupt `<!-->` and `<!--->`
+forms), the first `>` for a bogus comment, and the first parser-accepted end tag
+for a raw-text body — so active content after the real close is still refused.
+
 ## Sidecar hydration
 
 Strict CSP requires hydration data, when present, to be external. Use one of:
