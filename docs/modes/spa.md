@@ -79,20 +79,25 @@ blocks them:
   JavaScript media type, `module`, or absent. A data block (`application/ld+json`,
   `application/json`, `importmap`, `text/template`, or any non-executable type) and
   an external `src` script are not inline active content and stay allowed, and an
-  inline script carrying a nonce stays allowed when the destination policy names a
-  nonce source. Both of those content kinds are inert at the injection sink
-  (`innerHTML` never executes a `script`, and head synchronization imports only
-  inert JSON data blocks), so the screen is enforcing the destination policy on
-  content a caller could otherwise reuse unfiltered.
+  inline script stays allowed when it carries a nonce the destination policy names
+  — the value the policy grants, matched case-sensitively, not merely a `nonce`
+  attribute. A policy naming `'nonce-AAA'` therefore admits `nonce="AAA"` and
+  refuses `nonce="BBB"`. Both of those content kinds are inert at the injection
+  sink (`innerHTML` never executes a `script`, and head synchronization imports
+  only inert JSON data blocks), so the screen is enforcing the destination policy
+  on content a caller could otherwise reuse unfiltered.
 
 A destination that complies with its own policy — including FaceTheory's
 strict-CSP output — passes unchanged, and the derived policy is available on
-`snapshot.csp` (with the destination's `script-src` nonce sources in
-`snapshot.csp.scriptNonceSources`). The policy is read the way a browser reads it: `script-src-attr`
-governs inline event handlers (falling back to `script-src`, then `default-src`),
-and only a single-quoted `'unsafe-inline'` keyword permits inline content, so a
-bare token, a host source such as `unsafe-inline.example.com`, or
-`'unsafe-inline'` alongside a nonce, hash, or `'strict-dynamic'` still blocks.
+`snapshot.csp` (with the destination's `script-src` nonce values in
+`snapshot.csp.scriptNonceSources`, spelled exactly as the policy spells them
+because a nonce is matched case-sensitively). The policy is read the way a browser
+reads it: `script-src-attr` governs inline event handlers (falling back to
+`script-src`, then `default-src`), and only a single-quoted `'unsafe-inline'`
+keyword permits inline content, so a bare token, a host source such as
+`unsafe-inline.example.com`, or `'unsafe-inline'` alongside a nonce, hash, or
+`'strict-dynamic'` still blocks.
+
 The default controller reports a refusal through `onError`; use that hook to fall
 back to a full page load (`window.location.assign(url)`) when the destination
 legitimately needs content its own policy blocks. Report-only headers never

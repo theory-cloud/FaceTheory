@@ -17,12 +17,16 @@ export interface FaceCspInlinePolicy {
   inlineEventHandlersAllowed: boolean;
   inlineStylesAllowed: boolean;
   /**
-   * The `nonce-…` sources on the directive that decides inline scripts
+   * The `nonce-…` values on the directive that decides inline scripts
    * (`script-src`, else `default-src`), intersected across every policy in the
    * header that restricts inline scripts. A destination that permits inline
    * scripts by nonce is not refusing the pages it serves, so an inline script
-   * element carrying a nonce is not a policy violation this screen can attribute
-   * to the destination. Empty when no restricting policy names a nonce.
+   * element carrying one of these nonces is not a policy violation this screen
+   * can attribute to the destination. Empty when no restricting policy names a
+   * nonce.
+   *
+   * The values are base64 strings, and a nonce is matched case-sensitively, so
+   * each entry is the value exactly as the policy spells it — not a folded copy.
    */
   scriptNonceSources?: readonly string[];
 }
@@ -65,9 +69,8 @@ export function cspInlinePolicyFromHeader(
     if (!sourceListAllowsInline(scriptSources)) {
       inlineScriptsAllowed = false;
       const nonces = scriptSources
-        .map(readCspKeyword)
-        .filter((keyword): keyword is string => keyword !== null)
-        .filter((keyword) => keyword.startsWith('nonce-'));
+        .map(readCspNonceSource)
+        .filter((nonce): nonce is string => nonce !== null);
       scriptNonceSources =
         scriptNonceSources === null
           ? nonces
@@ -270,10 +273,14 @@ const EXECUTABLE_SCRIPT_TYPES = new Set([
  *
  * An external script (`src`) is not inline, and a data block is not executable,
  * so neither is refused. An inline script is refused unless the destination
- * permits inline scripts by nonce and the element carries one: a destination that
- * served the page either ran that script under its nonce policy or blocked it
- * there, so the screen cannot attribute a violation to the page it served, and
- * refusing the navigation would break a legitimate nonce-based application.
+ * permits inline scripts by nonce and the element carries *that* nonce: a
+ * destination that served the page either ran the script under its own nonce
+ * policy or blocked it there, so the screen cannot attribute a violation to the
+ * page it served, and refusing the navigation would break a legitimate
+ * nonce-based application. The comparison is the nonce value the policy names, not
+ * the presence of a `nonce` attribute: a policy naming a nonce grants exactly that
+ * value, and an element carrying any other value is inline script the destination
+ * would have blocked.
  *
  * The managed sink is what makes the refusal defence in depth rather than the only
  * barrier: `applyFaceNavigationSnapshot` assigns `innerHTML`, which never
@@ -292,10 +299,12 @@ function isInlineExecutableScript(
   const mediaType = String(type ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
   if (!EXECUTABLE_SCRIPT_TYPES.has(mediaType)) return false;
 
-  if (hasHtmlAttributeName(attributes, 'nonce')) {
-    return (policy.scriptNonceSources?.length ?? 0) === 0;
-  }
-  return true;
+  const nonce = findHtmlAttributeValue(attributes, 'nonce');
+  if (nonce === null) return true;
+
+  // An empty attribute grants nothing, and nonce matching is case-sensitive.
+  if (nonce.length === 0) return true;
+  return !(policy.scriptNonceSources ?? []).includes(nonce);
 }
 
 function findHtmlAttributeValue(
@@ -341,13 +350,12 @@ function findInlineEventHandlerAttribute(
 function parseNavigationCspDirectives(policy: string): Map<string, string[]> {
   const directives = new Map<string, string[]>();
   for (const rawDirective of policy.split(';')) {
-    const tokens = rawDirective
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean);
-    const name = tokens.shift();
+    const tokens = rawDirective.trim().split(/\s+/).filter(Boolean);
+    const name = tokens.shift()?.toLowerCase();
     if (!name || directives.has(name)) continue;
+    // Directive names are case-insensitive; the source expressions keep their
+    // case because a `nonce-…` value is compared against an element's `nonce`
+    // attribute value, and that comparison is case-sensitive.
     directives.set(name, tokens);
   }
   return directives;
@@ -413,6 +421,31 @@ function readCspKeyword(source: string): string | null {
   const keyword = source.slice(1, -1);
   if (keyword.length === 0 || keyword.includes("'")) return null;
   return keyword.toLowerCase();
+}
+
+/**
+ * Reads a single-quoted `'nonce-…'` source expression and returns its value with
+ * the case the policy spells it in.
+ *
+ * The `nonce-` prefix is matched case-insensitively, the way a browser matches a
+ * keyword, but the value it names is base64 and a browser compares it against the
+ * element's `nonce` attribute value case-sensitively. Returning the folded form
+ * would make the screen admit a nonce the policy never named and refuse one it
+ * did. A bare `nonce-…` token is a host source to a browser, not a nonce, and an
+ * empty value names nothing, so neither contributes a granted value.
+ */
+function readCspNonceSource(source: string): string | null {
+  if (source.length < 'nonce-'.length + 3) return null;
+  if (!source.startsWith("'") || !source.endsWith("'")) return null;
+  const keyword = source.slice(1, -1);
+  if (keyword.slice(0, 'nonce-'.length).toLowerCase() !== 'nonce-') return null;
+  const value = keyword.slice('nonce-'.length);
+  if (value.length === 0 || value.includes("'")) return null;
+  // A nonce value is base64 (`+`/`/` or the URL-safe `-`/`_`, with optional `=`
+  // padding). Anything else makes the source invalid, and a browser ignores an
+  // invalid source rather than widening it, so it grants nothing here either.
+  if (!/^[A-Za-z0-9+/_-]+=*$/.test(value)) return null;
+  return value;
 }
 
 function isExecutableUrlAttributeValue(
