@@ -118,10 +118,19 @@ test('examples-lint: a line annotation is honoured only as its own line comment'
 });
 
 // The negative controls for the annotation grammar. Each of these silenced the
-// rule before the marker was bound to an own-line comment, so each one is the
-// failing-first record for the suppression defect: a marker that is not a
+// rule before the marker was bound to an own-line comment in code, so each one is
+// the failing-first record for the suppression defect: a marker that is not a
 // reviewable annotation must never exempt anything.
-const NON_COMMENT_MARKERS = ['string-marker.ts', 'block-marker.ts', 'trailing-marker.ts'];
+const NON_COMMENT_MARKERS = [
+  'string-marker.ts',
+  'block-marker.ts',
+  'trailing-marker.ts',
+  'template-marker.ts',
+  'block-comment-marker.ts',
+  'template-line-marker.ts',
+  'jsx-text-marker.tsx',
+  'svelte-markup-marker.svelte',
+];
 
 for (const fixture of NON_COMMENT_MARKERS) {
   test(`examples-lint: ${fixture} does not silence the rule`, async () => {
@@ -134,6 +143,65 @@ for (const fixture of NON_COMMENT_MARKERS) {
     assert.match(result.stderr, /no-hardcoded-authorized-guard/);
   });
 }
+
+// The positive controls for the same grammar. A state-aware parse must return to
+// code after a template literal, an interpolation, or a JSX element, or it would
+// refuse the real annotations a file is entitled to declare.
+const REAL_ANNOTATIONS = [
+  'annotated.ts',
+  'marker-after-template.ts',
+  'template-interpolation.ts',
+];
+
+for (const fixture of REAL_ANNOTATIONS) {
+  test(`examples-lint: ${fixture} keeps its real own-line annotation`, async () => {
+    const result = await runLint([
+      '--json',
+      '--path',
+      path.join(FIXTURES, 'no-hardcoded-authorized-guard', fixture),
+    ]);
+
+    assert.equal(result.code, 0, result.stderr);
+    const parsed = JSON.parse(result.stdout) as {
+      findings: unknown[];
+      annotations: Array<{ path: string; scope: string; ruleId: string }>;
+    };
+    assert.deepEqual(parsed.findings, []);
+    assert.deepEqual(
+      parsed.annotations.map((entry) => ({
+        file: path.basename(entry.path),
+        scope: entry.scope,
+        ruleId: entry.ruleId,
+      })),
+      [
+        {
+          file: fixture,
+          scope: 'file',
+          ruleId: 'no-hardcoded-authorized-guard',
+        },
+      ],
+    );
+  });
+}
+
+test('examples-lint: a template literal creates no annotation to enumerate', async () => {
+  const result = await runLint([
+    '--json',
+    '--path',
+    path.join(FIXTURES, 'no-hardcoded-authorized-guard', 'template-marker.ts'),
+  ]);
+
+  assert.equal(result.code, 1);
+  const parsed = JSON.parse(result.stdout) as {
+    findings: Array<{ ruleId: string }>;
+    annotations: unknown[];
+  };
+  assert.deepEqual(parsed.annotations, []);
+  assert.deepEqual(
+    parsed.findings.map((entry) => entry.ruleId),
+    ['no-hardcoded-authorized-guard'],
+  );
+});
 
 test('examples-lint: --json enumerates every honoured exemption', async () => {
   const result = await runLint([

@@ -24,14 +24,20 @@
 // The annotation is per rule, per line, and needs a reason; the self-test proves
 // a bare annotation does not silence anything.
 //
-// An annotation is only honoured as its own line comment: the `//` must be the
-// first thing on the line, so the marker text cannot ride along inside a string
-// literal, a template literal, a block comment, or trailing code. That matters
-// because a suppression is a reviewable exemption, not a substring: before this
-// rule a single documentation string could silence an invariant for a whole
-// file. Every honoured exemption is enumerable through `--json`
-// (`annotations`), so a reviewer can audit the live set instead of trusting that
-// nobody quietly widened it.
+// An annotation is only honoured as its own line comment in code: the `//` must
+// be the first thing on the line, and the line must begin in code rather than in
+// a comment, a string, a template literal, or markup. That matters because a
+// suppression is a reviewable exemption, not a substring: a documentation string
+// or a block comment that happens to spell the marker must never silence an
+// invariant for a whole file. `scanLineStates` below does the actual source-state
+// parse (line and block comments, quoted strings, template literals with their
+// `${ … }` interpolations, regular-expression literals, and — for the extensions
+// that carry them — JSX element regions and Svelte markup, of which only
+// `<script>` content is code). The scan fails closed: a construct it cannot place
+// in code is treated as non-code, so a marker there simply cannot exempt.
+// Every honoured exemption is enumerable through `--json` (`annotations`), so a
+// reviewer can audit the live set instead of trusting that nobody quietly
+// widened it.
 //
 // Usage:
 //   node scripts/examples-lint/lint.mjs            # scan the example tree
@@ -157,15 +163,400 @@ const FILE_ANNOTATION_RE =
 const MIN_ANNOTATION_REASON = 12;
 
 /**
+ * The lexical state a source line begins in. Only `code` can hold a line
+ * comment, so only `code` can hold an annotation.
+ */
+export const LINE_STATE = Object.freeze({
+  code: 'code',
+  comment: 'comment',
+  string: 'string',
+  template: 'template',
+  regex: 'regex',
+  markup: 'markup',
+});
+
+/**
  * Returns the text a line contributes as a line comment, or `null` when the line
- * is not a line comment. Only an own-line `//` counts: the marker is an
+ * is not an own-line line comment. Only an own-line `//` counts: the marker is an
  * exemption a reviewer reads in the source, never a substring of a string
  * literal, a block comment, or trailing code.
+ *
+ * An own-line `//` is necessary but not sufficient. `readSourceFile` also
+ * requires `scanLineStates` to classify the line as code, which is what keeps
+ * template-literal text, block-comment bodies, JSX children, and Svelte markup
+ * from becoming annotations.
  */
 export function lineCommentText(line) {
   const trimmed = String(line ?? '').trimStart();
   if (!trimmed.startsWith('//')) return null;
   return trimmed.slice(2);
+}
+
+const JSX_EXTENSIONS = new Set(['.tsx', '.jsx']);
+const SVELTE_EXTENSIONS = new Set(['.svelte']);
+const WORD_CHARACTER = /[A-Za-z0-9_$]/;
+
+/**
+ * Characters and words after which a `/` begins a regular expression and a `<`
+ * may begin a JSX element: the positions where an operand is expected. Anything
+ * else — an identifier, a closing bracket, a literal — is a division or a
+ * comparison, so no new construct opens there.
+ */
+const EXPRESSION_START_CHARACTERS = new Set([
+  '',
+  '(',
+  ',',
+  '=',
+  ':',
+  '!',
+  '&',
+  '|',
+  '?',
+  '{',
+  '}',
+  '[',
+  ';',
+  '<',
+  '>',
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '~',
+  '^',
+]);
+const EXPRESSION_START_WORDS = new Set([
+  'await',
+  'case',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+]);
+
+function stateNameOfFrame(frame) {
+  switch (frame.kind) {
+    case 'lineComment':
+    case 'blockComment':
+      return LINE_STATE.comment;
+    case 'string':
+      return LINE_STATE.string;
+    case 'template':
+      return LINE_STATE.template;
+    case 'regex':
+      return LINE_STATE.regex;
+    case 'element':
+    case 'markup':
+    case 'style':
+      return LINE_STATE.markup;
+    default:
+      return LINE_STATE.code;
+  }
+}
+
+function startsExpression(previousSignificant, word) {
+  if (previousSignificant === '') return true;
+  if (EXPRESSION_START_CHARACTERS.has(previousSignificant)) return true;
+  return EXPRESSION_START_WORDS.has(word);
+}
+
+function isElementStart(source, index, previousSignificant, word) {
+  const next = source[index + 1];
+  if (next === undefined) return false;
+  if (next !== '>' && !/[A-Za-z]/.test(next)) return false;
+  return startsExpression(previousSignificant, word);
+}
+
+function startTag(source, index) {
+  const rest = source.slice(index + 1);
+  const closing = rest.startsWith('/');
+  const body = closing ? rest.slice(1) : rest;
+  const name = /^[A-Za-z][\w:.-]*/.exec(body);
+  return { closing, selfClosing: false, quote: null, name: name ? name[0] : '' };
+}
+
+/**
+ * Classifies the state each line of a source file begins in, so an annotation can
+ * be bound to real code. The scan tracks line and block comments, single- and
+ * double-quoted strings, template literals (including `${ … }` interpolations),
+ * regular-expression literals, and — for `.tsx`/`.jsx` and `.svelte` — JSX
+ * element regions and Svelte markup, of which only `<script>` content is code.
+ *
+ * The scan is deliberately conservative. It reports non-code whenever it cannot
+ * place a character in code: an unterminated construct, a TypeScript generic
+ * arrow that reads as a tag, or JSX expression content all land on non-code. A
+ * marker there therefore fails closed and cannot suppress a finding; it can only
+ * refuse to exempt, which is the safe direction.
+ */
+export function scanLineStates(relativePath, content) {
+  const extension = path.extname(String(relativePath ?? '')).toLowerCase();
+  const jsxEnabled = JSX_EXTENSIONS.has(extension);
+  const svelte = SVELTE_EXTENSIONS.has(extension);
+  const source = String(content ?? '');
+  const states = [];
+  const stack = [{ kind: svelte ? 'markup' : 'code' }];
+  let index = 0;
+  let previousSignificant = '';
+  let word = '';
+
+  const report = () => stateNameOfFrame(stack[stack.length - 1]);
+  states.push(report());
+
+  const advance = (count) => {
+    index += count;
+  };
+
+  const finishTag = (frame) => {
+    if (frame.tag.closing) {
+      frame.depth -= 1;
+      if (frame.depth <= 0) stack.pop();
+      else frame.submode = 'markup';
+      return;
+    }
+    if (frame.tag.selfClosing) {
+      if (frame.depth === 0) stack.pop();
+      return;
+    }
+    frame.depth += 1;
+    const name = frame.tag.name.toLowerCase();
+    if (svelte && (name === 'script' || name === 'style')) {
+      stack.pop();
+      stack.push({ kind: name === 'script' ? 'code' : 'style' });
+      return;
+    }
+    frame.submode = 'markup';
+  };
+
+  while (index < source.length) {
+    const frame = stack[stack.length - 1];
+    const character = source[index];
+
+    if (character === '\n') {
+      // A line comment, an unterminated quote, and a regex all end with the line.
+      if (
+        frame.kind === 'lineComment' ||
+        frame.kind === 'string' ||
+        frame.kind === 'regex'
+      ) {
+        stack.pop();
+      }
+      advance(1);
+      states.push(report());
+      continue;
+    }
+
+    if (frame.kind === 'lineComment') {
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'blockComment') {
+      if (character === '*' && source[index + 1] === '/') {
+        stack.pop();
+        advance(2);
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'string') {
+      if (character === '\\') {
+        advance(2);
+        continue;
+      }
+      if (character === frame.quote) stack.pop();
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'regex') {
+      if (character === '\\') {
+        advance(2);
+        continue;
+      }
+      if (character === '[') frame.inClass = true;
+      else if (character === ']') frame.inClass = false;
+      else if (character === '/' && frame.inClass !== true) {
+        stack.pop();
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'template') {
+      if (character === '\\') {
+        advance(2);
+        continue;
+      }
+      if (character === '`') {
+        stack.pop();
+        advance(1);
+        continue;
+      }
+      if (character === '$' && source[index + 1] === '{') {
+        stack.push({ kind: 'templateExpression', depth: 1 });
+        advance(2);
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'markup') {
+      if (character === '<') {
+        stack.push({
+          kind: 'element',
+          depth: 0,
+          submode: 'tag',
+          tag: startTag(source, index),
+        });
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'style') {
+      if (source.slice(index, index + 7).toLowerCase() === '</style') {
+        stack.pop();
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    if (frame.kind === 'element') {
+      if (frame.submode === 'markup') {
+        if (character === '<') {
+          frame.tag = startTag(source, index);
+          frame.submode = 'tag';
+        }
+        advance(1);
+        continue;
+      }
+      if (frame.tag.quote !== null) {
+        if (character === '\\') {
+          advance(2);
+          continue;
+        }
+        if (character === frame.tag.quote) frame.tag.quote = null;
+        advance(1);
+        continue;
+      }
+      if (character === '"' || character === "'" || character === '`') {
+        frame.tag.quote = character;
+        advance(1);
+        continue;
+      }
+      if (character === '/' && source[index + 1] === '>') {
+        frame.tag.selfClosing = true;
+        advance(2);
+        finishTag(frame);
+        continue;
+      }
+      if (character === '>') {
+        advance(1);
+        finishTag(frame);
+        continue;
+      }
+      advance(1);
+      continue;
+    }
+
+    // Code: either top-level code or the expression body of a `${ … }`.
+    if (frame.kind === 'templateExpression') {
+      if (character === '{') {
+        frame.depth += 1;
+        advance(1);
+        continue;
+      }
+      if (character === '}') {
+        frame.depth -= 1;
+        advance(1);
+        if (frame.depth === 0) stack.pop();
+        continue;
+      }
+    }
+
+    if (svelte && source.slice(index, index + 8).toLowerCase() === '</script') {
+      stack.pop();
+      continue;
+    }
+
+    if (character === '/' && source[index + 1] === '/') {
+      stack.push({ kind: 'lineComment' });
+      word = '';
+      previousSignificant = '';
+      advance(2);
+      continue;
+    }
+
+    if (character === '/' && source[index + 1] === '*') {
+      stack.push({ kind: 'blockComment' });
+      advance(2);
+      continue;
+    }
+
+    if (character === '"' || character === "'") {
+      stack.push({ kind: 'string', quote: character });
+      advance(1);
+      continue;
+    }
+
+    if (character === '`') {
+      stack.push({ kind: 'template' });
+      advance(1);
+      continue;
+    }
+
+    if (character === '/' && startsExpression(previousSignificant, word)) {
+      stack.push({ kind: 'regex', inClass: false });
+      advance(1);
+      continue;
+    }
+
+    if (
+      character === '<' &&
+      jsxEnabled &&
+      isElementStart(source, index, previousSignificant, word)
+    ) {
+      stack.push({
+        kind: 'element',
+        depth: 0,
+        submode: 'tag',
+        tag: startTag(source, index),
+      });
+      advance(1);
+      continue;
+    }
+
+    if (/\s/.test(character)) {
+      advance(1);
+      continue;
+    }
+
+    if (WORD_CHARACTER.test(character)) {
+      word += character;
+      previousSignificant = character;
+      advance(1);
+      continue;
+    }
+
+    previousSignificant = character;
+    word = '';
+    advance(1);
+  }
+
+  return states;
 }
 
 const MUTATING_METHOD_PATTERNS = [
@@ -353,12 +744,18 @@ function matchingLines(file, patterns) {
 /**
  * Reads one source file into the shape the rules need: its lines, the markers
  * that make an invariant satisfied, and the annotations that exempt a line.
+ *
+ * An annotation is read only from a line the source-state scan places in code,
+ * so a marker written inside a string, a template literal, a block comment, JSX
+ * children, or Svelte markup is source content rather than an exemption.
  */
 export function readSourceFile(relativePath, content) {
   const lines = content.split('\n');
+  const lineStates = scanLineStates(relativePath, content);
   const annotations = new Map();
   const fileAnnotations = new Map();
   for (let index = 0; index < lines.length; index += 1) {
+    if (lineStates[index] !== LINE_STATE.code) continue;
     const comment = lineCommentText(lines[index]);
     if (comment === null) continue;
 

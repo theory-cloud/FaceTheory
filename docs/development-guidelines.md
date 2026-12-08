@@ -52,12 +52,16 @@ example that genuinely needs one of these shapes must say why, in the file:
 ```
 
 A bare annotation, or a reason shorter than a sentence, does not silence the
-rule. The annotation must also be its own line comment — the `//` has to be the
-first thing on the line — so the marker text cannot ride along inside a string
-literal, a block comment, or trailing code. A suppression is a reviewed
-exemption, not a substring. `node scripts/examples-lint/lint.mjs --json` lists
-every honoured exemption under `annotations`, so a reviewer can audit the live
-set instead of trusting that nobody quietly widened it.
+rule. The annotation must also be its own line comment in code: the `//` has to
+be the first thing on the line, and the line has to begin in code rather than
+inside a string, a template literal, a block comment, JSX children, or Svelte
+markup. The linter parses the file's lexical state to decide that, so a
+documentation template that merely spells the marker — an own-line `//` inside a
+multiline template literal, say — is source content, not an exemption. A
+suppression is a reviewed exemption, not a substring.
+`node scripts/examples-lint/lint.mjs --json` lists every honoured exemption
+under `annotations`, so a reviewer can audit the live set instead of trusting
+that nobody quietly widened it.
 
 ## Documentation Expectations
 
