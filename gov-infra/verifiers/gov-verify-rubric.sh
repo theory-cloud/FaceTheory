@@ -490,6 +490,11 @@ gov_check_compliance() {
   scripts/test-verify-pages-workflow-order.sh
   scripts/verify-release-publish-binding.sh
   scripts/test-verify-release-publish-binding.sh
+  # The isolated-execution / protected-attestation lane's own controls: the
+  # contract, the fail-closed consumer, the execution isolation and the
+  # split-root verifier. Recorded here so the trust tests that judge evidence
+  # are themselves judged by the recorded rubric rather than asserted.
+  scripts/verify-attestation.sh
 }
 
 gov_check_maintainability() {
