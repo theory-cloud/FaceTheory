@@ -236,7 +236,28 @@ jobs:
         run: git fetch --no-tags origin "+refs/heads/staging:refs/remotes/origin/staging"
       - name: Run the execution-attestation controls
         run: bash scripts/verify-attestation.sh
+      # The runner kind is not a label this job chooses. GitHub's record of the run
+      # is the one description of it the candidate cannot edit, so it is read back
+      # before anything is attested; a lane that cannot read the run does not run,
+      # and the producer refuses a claimed kind that disagrees with these facts.
+      - name: Read this run back and derive the runner kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/gov-attestation/run_readback.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --attempt "${GITHUB_RUN_ATTEMPT}" \
+            --head-sha "${{ github.event.pull_request.head.sha }}" \
+            --job-id "evidence-attestation-review-only" \
+            --job-name "Evidence attestation (review-only)" \
+            --out "${RUNNER_TEMP}/run-facts.json"
       - name: Produce and verify the review-only attestation
         env:
           FACETHEORY_ATTESTATION_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash scripts/gov-attestation/run-review-only-lane.sh --runner-kind fresh_ci_container
+        run: |
+          set -euo pipefail
+          bash scripts/gov-attestation/run-review-only-lane.sh \
+            --run-facts "${RUNNER_TEMP}/run-facts.json" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}"

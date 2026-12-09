@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Derive the execution's runner kind from the run API, not from a label.
+
+A document label is not evidence. `--runner-kind fresh_ci_container` is a claim a
+caller can make about any execution, including one that ran on a developer's
+laptop, and a reviewer reading the finished attestation cannot tell the two apart.
+The one party that cannot be edited by the candidate is GitHub's own record of the
+run, so the runner kind is derived here from that record and handed to the producer
+as facts; the producer refuses a claimed kind that disagrees with them
+(`runner-kind-forged`) and refuses a protected kind with no facts at all
+(`runner-kind-unproven`).
+
+What is read back, and why each field matters:
+
+* the run's `path` -- a run cannot claim a runner kind on behalf of a workflow it
+  was not produced by, and only the encoded protected producer workflow can
+  produce the protected kind;
+* `event` and `head_sha` -- the evidence must bind a pull request at the exact
+  head the attestation names, so a fact read from a different attempt cannot
+  answer for this one;
+* the run's `run_attempt` -- an older attempt's facts cannot certify a re-run;
+* the job's runner labels -- a GitHub-hosted image is the only thing that makes a
+  fresh container runner "fresh"; a self-hosted label is not.
+
+Every mismatch, and every API read failure, exits non-zero by name. There is no
+fallback label and no default: a lane that cannot read the run does not run.
+
+Exit codes: 0 facts written, 1 refusal, 2 BLOCKED (the `gh` CLI is absent).
+
+Usage:
+  scripts/gov-attestation/run_readback.py --repo OWNER/NAME --run-id ID \\
+      --attempt N --head-sha SHA --job-id JOB [--out FILE]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+EXIT_PASS = 0
+EXIT_FAIL = 1
+EXIT_BLOCKED = 2
+
+# The only runner class this repository calls "fresh" is a GitHub-hosted runner:
+# the label set is not readable from the candidate's tree, and a self-hosted
+# label means state the framework cannot claim was discarded.
+GITHUB_HOSTED_LABEL_PREFIXES = ("ubuntu-", "windows-", "macos-")
+
+DERIVED_FROM = "run-api:v0.1"
+
+
+class ReadbackError(Exception):
+    """A named refusal, with the reason a reviewer needs."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+def gh_json(gh_bin: str, path: str, *, expected: type = dict) -> Any:
+    result = subprocess.run(
+        [gh_bin, "api", path],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=None,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()[:3]
+        raise ReadbackError(
+            "run-api-unreadable",
+            f"`gh api {path}` exited {result.returncode}: {' / '.join(detail) or 'no output'}",
+        )
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ReadbackError(
+            "run-api-unreadable", f"`gh api {path}` returned non-JSON ({exc})"
+        ) from exc
+    if not isinstance(payload, expected):
+        raise ReadbackError(
+            "run-api-unreadable",
+            f"`gh api {path}` returned {type(payload).__name__}, expected {expected.__name__}",
+        )
+    return payload
+
+
+def split_workflow(spec: str) -> tuple[str, str]:
+    path, _, job = spec.partition("#")
+    if not path or not job:
+        raise ReadbackError(
+            "workflow-spec-invalid", f"{spec!r} is not <workflow path>#<job id>"
+        )
+    return path, job
+
+
+def derive(
+    *,
+    gh_bin: str,
+    repo: str,
+    run_id: str,
+    attempt: int,
+    head_sha: str,
+    job_id: str,
+    job_name: str,
+    protected_workflow: str,
+) -> dict[str, Any]:
+    protected_path, protected_job = split_workflow(protected_workflow)
+
+    run = gh_json(gh_bin, f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}")
+    observed_attempt = run.get("run_attempt")
+    if int(observed_attempt or 0) != attempt:
+        raise ReadbackError(
+            "run-attempt-mismatch",
+            f"attempt {attempt} was asked for and the API returned attempt "
+            f"{observed_attempt!r}; facts from another attempt cannot certify this one",
+        )
+    # A pull_request run's own `head_sha` is the ephemeral merge commit GitHub
+    # builds for the check, so the candidate head arrives through the run's
+    # `pull_requests` entry. Both spellings are accepted and both are recorded, so
+    # a reader can see which one identified the head.
+    observed_head = str(run.get("head_sha") or "")
+    pull_request_heads = [
+        str((item.get("head") or {}).get("sha") or "")
+        for item in run.get("pull_requests") or []
+        if isinstance(item, dict)
+    ]
+    if head_sha != observed_head and head_sha not in pull_request_heads:
+        raise ReadbackError(
+            "run-head-mismatch",
+            f"the run's head is {observed_head or '<absent>'} and its pull requests name "
+            f"{pull_request_heads or '<none>'}, while the evidence names {head_sha}",
+        )
+    observed_path = str(run.get("path") or "")
+    event = str(run.get("event") or "")
+    if event != "pull_request":
+        raise ReadbackError(
+            "run-event-unsupported",
+            f"the run's event is {event or '<absent>'!r}; only a pull_request run can "
+            "carry candidate evidence",
+        )
+
+    jobs_payload = gh_json(
+        gh_bin, f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    )
+    jobs = jobs_payload.get("jobs") or []
+    if not isinstance(jobs, list):
+        raise ReadbackError("run-api-unreadable", "the jobs listing carries no jobs array")
+    total = jobs_payload.get("total_count")
+    if isinstance(total, int) and total > len(jobs):
+        raise ReadbackError(
+            "run-jobs-truncated",
+            f"the jobs listing is truncated ({len(jobs)} of {total}); the runner this job "
+            "ran on is not among the pages read",
+        )
+    # The API names a job by its display name, not by the workflow's yaml key, so
+    # both are carried: the key identifies the job in the workflow file, the
+    # display name identifies it in the run. A job the run does not contain is a
+    # refusal, because the runner facts would then belong to something else.
+    job = next(
+        (
+            item
+            for item in jobs
+            if str(item.get("name") or "") in {job_name, job_id}
+        ),
+        None,
+    )
+    if job is None:
+        names = sorted(str(item.get("name") or "") for item in jobs)
+        raise ReadbackError(
+            "run-job-absent",
+            f"the run has no job named {job_name!r} or {job_id!r} (jobs: {names})",
+        )
+    labels = [str(label) for label in job.get("labels") or []]
+    github_hosted = any(
+        label.startswith(prefix)
+        for label in labels
+        for prefix in GITHUB_HOSTED_LABEL_PREFIXES
+    )
+    job_workflow = str(job.get("workflow_name") or "")
+
+    protected = observed_path == protected_path and job_id == protected_job
+    # A fresh runner kind is claimable only by the encoded protected producer
+    # workflow on a GitHub-hosted runner: the kind names an authority, so the
+    # facts that establish it have to be the facts that establish the workflow.
+    runner_kind = (
+        "fresh_ci_container"
+        if protected and github_hosted
+        else "isolated_local_container"
+    )
+
+    return {
+        "derived_from": DERIVED_FROM,
+        "repo": repo,
+        "run_id": str(run.get("id") or run_id),
+        "run_attempt": attempt,
+        "event": event,
+        # The confirmed candidate head, plus the API's own run head, so the two
+        # cannot be confused when a reviewer compares them with the evidence.
+        "head_sha": head_sha,
+        "run_head_sha": observed_head,
+        "pull_request_head_shas": pull_request_heads,
+        "workflow_path": observed_path,
+        "workflow_name": job_workflow,
+        "job_id": job_id,
+        "job_name": str(job.get("name") or ""),
+        "requested_job_name": job_name,
+        "runner_name": str(job.get("runner_name") or ""),
+        "runner_group": str(job.get("runner_group_name") or ""),
+        "runner_labels": labels,
+        "github_hosted_runner": github_hosted,
+        "protected_workflow": protected,
+        "protected_workflow_spec": protected_workflow,
+        "runner_kind": runner_kind,
+    }
+
+
+def load_facts(path: Path) -> dict[str, Any]:
+    """Read facts a producer was handed, refusing anything it cannot vouch for."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ReadbackError("run-facts-unreadable", f"{path} cannot be read ({exc})") from exc
+    except json.JSONDecodeError as exc:
+        raise ReadbackError("run-facts-unreadable", f"{path} is not JSON ({exc})") from exc
+    if not isinstance(payload, dict):
+        raise ReadbackError("run-facts-unreadable", f"{path} is not a JSON object")
+    if payload.get("derived_from") != DERIVED_FROM:
+        raise ReadbackError(
+            "run-facts-unproven",
+            f"{path} does not come from {DERIVED_FROM}; a hand-written facts file is a label",
+        )
+    if payload.get("runner_kind") not in ("fresh_ci_container", "isolated_local_container"):
+        raise ReadbackError(
+            "run-facts-unproven", f"{path} carries no recognised runner kind"
+        )
+    return payload
+
+
+def resolve_claim(
+    run_facts: dict[str, Any] | None, claimed_kind: str | None
+) -> tuple[str, str, list[str]]:
+    """Return (runner_kind, trust_class, problems) for an execution.
+
+    This is the whole point of the readback, expressed as one decision that a
+    control can drive without executing anything: without facts only the local
+    kind exists, a claimed protected kind without facts is unproven, and a claim
+    that disagrees with the facts is forged. The trust class follows the facts
+    too, so an execution can only name the protected class when the run API said
+    it was the protected producer workflow on a GitHub-hosted runner.
+    """
+    problems: list[str] = []
+    if run_facts is None:
+        if claimed_kind == "fresh_ci_container":
+            problems.append(
+                "runner-kind-unproven: a fresh_ci_container run requires --run-facts read back "
+                "from the run API; a label is not evidence of the runner an execution had"
+            )
+        return "isolated_local_container", "isolated_local", problems
+
+    derived_kind = str(run_facts.get("runner_kind"))
+    if claimed_kind is not None and claimed_kind != derived_kind:
+        problems.append(
+            f"runner-kind-forged: the claimed runner kind {claimed_kind!r} is not what the run "
+            f"API records ({derived_kind!r}); a document label cannot upgrade an execution"
+        )
+    trust_class = (
+        "protected_attestation_workflow"
+        if derived_kind == "fresh_ci_container" and bool(run_facts.get("protected_workflow"))
+        else "isolated_local"
+    )
+    return derived_kind, trust_class, problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--repo", required=True, help="OWNER/NAME")
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--attempt", required=True, type=int)
+    parser.add_argument("--head-sha", required=True)
+    parser.add_argument("--job-id", required=True, help="the job's workflow key")
+    parser.add_argument(
+        "--job-name",
+        default=None,
+        help="the job's display name in the run (defaults to the workflow key)",
+    )
+    parser.add_argument(
+        "--protected-workflow",
+        default=".github/workflows/ci.yml#evidence-attestation-protected",
+        help="the workflow#job the encoded policy names as the protected producer",
+    )
+    parser.add_argument("--gh", default="gh", help="gh binary (a test seam)")
+    parser.add_argument("--out", default=None, help="facts file (default: stdout)")
+    args = parser.parse_args(argv)
+
+    gh_bin = args.gh
+    if shutil.which(gh_bin) is None:
+        print(
+            f"run-readback: BLOCKED ({gh_bin} is not on PATH, so the run cannot be read back)",
+            file=sys.stderr,
+        )
+        return EXIT_BLOCKED
+
+    try:
+        facts = derive(
+            gh_bin=gh_bin,
+            repo=args.repo,
+            run_id=args.run_id,
+            attempt=args.attempt,
+            head_sha=args.head_sha,
+            job_id=args.job_id,
+            job_name=args.job_name or args.job_id,
+            protected_workflow=args.protected_workflow,
+        )
+    except ReadbackError as exc:
+        print(f"run-readback: FAIL ({exc})", file=sys.stderr)
+        return EXIT_FAIL
+
+    payload = json.dumps(facts, indent=2, sort_keys=True) + "\n"
+    if args.out:
+        Path(args.out).write_text(payload, encoding="utf-8")
+    else:
+        sys.stdout.write(payload)
+    print(
+        "run-readback: PASS (runner kind "
+        f"{facts['runner_kind']} derived from run {facts['run_id']} attempt "
+        f"{facts['run_attempt']} path {facts['workflow_path']} labels {facts['runner_labels']})",
+        file=sys.stderr,
+    )
+    return EXIT_PASS
+
+
+if __name__ == "__main__":
+    sys.exit(main())

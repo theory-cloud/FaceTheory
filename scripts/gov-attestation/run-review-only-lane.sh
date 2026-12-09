@@ -32,7 +32,12 @@ work_root="${FACETHEORY_ATTESTATION_WORKSPACE_ROOT:-${attestation_root}/work}"
 plan="${FACETHEORY_ATTESTATION_PLAN:-scripts/gov-attestation/plan/review-only.json}"
 repo="${FACETHEORY_ATTESTATION_REPO:-${script_root}}"
 protected_ref="${FACETHEORY_ATTESTATION_PROTECTED_REF:-refs/heads/staging}"
-runner_kind="${FACETHEORY_ATTESTATION_RUNNER_KIND:-isolated_local_container}"
+runner_kind="${FACETHEORY_ATTESTATION_RUNNER_KIND:-}"
+# The runner kind is not a label this lane may choose. It comes from facts the
+# run API read back, and without those facts the producer will only ever name
+# the local kind.
+run_facts="${FACETHEORY_ATTESTATION_RUN_FACTS:-}"
+run_attempt="${GITHUB_RUN_ATTEMPT:-1}"
 source_ref="${FACETHEORY_ATTESTATION_REF:-}"
 source_event="${FACETHEORY_ATTESTATION_EVENT:-}"
 run_id="${GITHUB_RUN_ID:-}"
@@ -46,6 +51,8 @@ while [[ $# -gt 0 ]]; do
     --repo) repo="$2"; shift 2 ;;
     --protected-ref) protected_ref="$2"; shift 2 ;;
     --runner-kind) runner_kind="$2"; shift 2 ;;
+    --run-facts) run_facts="$2"; shift 2 ;;
+    --run-attempt) run_attempt="$2"; shift 2 ;;
     --source-sha) source_sha="$2"; shift 2 ;;
     --ref) source_ref="$2"; shift 2 ;;
     --event) source_event="$2"; shift 2 ;;
@@ -142,10 +149,16 @@ producer_args=(
   --event "${source_event}"
   --protected-ref "${protected_ref}"
   --verifier-checkout "${protected_head}"
-  --runner-kind "${runner_kind}"
+  --run-attempt "${run_attempt}"
 )
 if [[ -n "${run_id}" ]]; then
   producer_args+=(--run-id "${run_id}")
+fi
+if [[ -n "${run_facts}" ]]; then
+  producer_args+=(--run-facts "${run_facts}")
+fi
+if [[ -n "${runner_kind}" ]]; then
+  producer_args+=(--runner-kind "${runner_kind}")
 fi
 
 python3 "${script_root}/scripts/gov-attestation/producer.py" "${producer_args[@]}" \
@@ -201,7 +214,7 @@ import sys
 print(json.load(open(sys.argv[1], encoding="utf-8"))["producer"]["run_id"])
 PY
 )" \
-  --expect-attempt 1 \
+  --expect-attempt "${run_attempt}" \
   --expect-manifest "${manifest_sha256}" \
   --expect-verifier "${protected_head}" \
   --expect-protected-ref "${protected_ref}" \
@@ -210,13 +223,14 @@ PY
   --require review-only \
   || fail "attestation-not-accepted: the review-only attestation was refused"
 
-python3 - "${bundle}/attestation.json" "${bundle}/execution.json" "${GITHUB_STEP_SUMMARY:-}" <<'PY'
+python3 - "${bundle}/attestation.json" "${bundle}/execution.json" "${GITHUB_STEP_SUMMARY:-}" "${run_facts:+api}" <<'PY'
 import json
 import sys
 
 attestation = json.load(open(sys.argv[1], encoding="utf-8"))
 execution = json.load(open(sys.argv[2], encoding="utf-8"))
 summary_path = sys.argv[3]
+run_readback_derived = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else "no-facts"
 runner = execution["execution"]["runner"]
 network = execution["execution"]["isolation"].get("network") or {}
 records = ", ".join(f"{item['gate']}/{item['profile']}={item['status']}" for item in attestation["records"])
@@ -249,8 +263,10 @@ lines = [
     f"mounts `{(network.get('container') or {}).get('mounts')}`, "
     f"cap drop `{(network.get('container') or {}).get('capDrop')}`, "
     f"security `{(network.get('container') or {}).get('securityOptions')}`",
-    "- this lane authorizes no merge; a merge-eligible attestation requires a protected producer "
-    "that reads the run back, and that producer is not enabled in this tree",
+    f"- runner kind: `{attestation['execution']['runner']['kind']}` "
+    f"(derived from run facts, not a label: `{run_readback_derived}`)",
+    "- this lane authorizes no merge: eligibility is an independent verification step, and the "
+    "producer never sets it",
 ]
 print("\n".join(lines))
 if summary_path:

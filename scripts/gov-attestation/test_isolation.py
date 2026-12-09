@@ -848,8 +848,10 @@ def main() -> int:
                 protected_ref_head_sha="2" * 40,
                 verifier_checkout_sha="3" * 40,
                 run_id="0",
+                run_attempt=1,
                 workflow=".github/workflows/ci.yml#control",
                 job_id="control",
+                trust_class="isolated_local",
             )
             return producer.build_manifest(bundle), document
 
