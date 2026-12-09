@@ -943,6 +943,14 @@ def network_nat_errors(
     and options that would publish a host binding refused, masquerading not
     disabled, one subnet, and no peer but the plan's own container.
 
+    These properties pin the shape the declaration names; they do not restrict
+    destinations. `nat` is destination-unrestricted - masquerading is on, so the
+    container reaches whatever the host routes, including the bridge gateway
+    address - which is why it is a non-attested local source-evidence mode and
+    never appears in `ENFORCED_EGRESS_MODES`. The authority containment for such
+    a profile is the credential scrub and the remaining topology controls, not
+    reachability.
+
     `Internal` must be *false*. A network that is internal cannot be the declared
     egress path, and refusing the disagreement in both directions is what keeps
     the two modes from drifting into one another.
@@ -993,8 +1001,8 @@ def network_nat_errors(
     ).lower()
     if masquerade in ("false", "0", "no"):
         errors.append(
-            f"the network {name!r} disables masquerading, so its container has no route to the "
-            "registry the declared egress exists for"
+            f"the network {name!r} disables masquerading, so it has no route off its own subnet "
+            "and is not the destination-unrestricted egress network the declaration names"
         )
     ipam = network.get("IPAM")
     if not isinstance(ipam, dict):

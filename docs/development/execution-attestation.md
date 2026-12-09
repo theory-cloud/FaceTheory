@@ -135,9 +135,17 @@ dependencies and fetch pinned toolchains, so no-egress is not truthful for them.
 They declare `nat`, and `network_nat_errors` verifies that declaration from the
 daemon - a user-defined bridge that is not the daemon default `bridge`, not
 internal, no host binding, masquerading not disabled, one subnet, and no peer but
-this container. Refusing the disagreement in both directions is what keeps the two
-modes from drifting into each other: a `nat` profile on an internal network and a
-`restricted` profile on a NAT bridge are both refusals.
+this container. Those properties pin the shape the declaration names; they do not
+restrict destinations. `nat` is destination-unrestricted: masquerading is on, so
+the container reaches whatever the host routes, including the bridge gateway
+address, and no registry-only authority claim about it is true. The containment
+that does hold for these profiles is the credential scrub (no host home, no host
+socket, no ambient cloud credential) plus the topology controls above. `nat` is
+non-attested local source evidence: schema, policy and `ENFORCED_EGRESS_MODES`
+admit only `none` and `restricted`, so no protected-attestation record can carry
+it. Refusing the disagreement in both directions is what keeps the two
+containment modes from drifting into each other: a `nat` profile on an internal
+network and a `restricted` profile on a NAT bridge are both refusals.
 
 The gateway address is *not* refused. Docker assigns an IPAM gateway inside an
 internal network's own subnet, and it is an address on that subnet rather than a

@@ -403,6 +403,17 @@ def main() -> int:
             ),
             "network-egress-unsupported",
         )
+        # ADV-680-R2-2. `nat` is an honest classification for the non-attested
+        # local source-evidence collector and is *not* an attestation containment:
+        # it is destination-unrestricted. A containment profile declaring it is
+        # refused by name, so the mode cannot enter a protected-attestation record.
+        suite.expect_refused(
+            "the non-attested nat mode cannot become an attestation containment",
+            lambda: isolation.load_containment_profile(
+                write_profile(work, lambda raw: raw.__setitem__("networkEgress", "nat"))
+            ),
+            "network-egress-unsupported",
+        )
 
         # --- the encoded restricted network (ADV-680-R0-2) --------------------
         #

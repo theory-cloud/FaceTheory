@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import attestation  # noqa: E402
+import isolation  # noqa: E402
 
 REPO = "theory-cloud/FaceTheory"
 
@@ -214,6 +215,27 @@ def main() -> int:
         "the encoded egress modes exclude an unrestricted runner",
         passed="unrestricted" not in policy.network_egress,
         detail=f"policy encodes {policy.network_egress}",
+    )
+
+    # ADV-680-R2-2. `nat` is a real non-attested mode for the *local source-
+    # evidence* collector, and it is destination-unrestricted: masquerading is on,
+    # so the container reaches whatever the host will route, including the bridge
+    # gateway. The fence is that the mode never becomes attestation authority, so
+    # it is excluded from the policy's encoded modes and a record declaring it is
+    # refused by name rather than ranked beside `restricted`.
+    suite.expect(
+        "the encoded egress modes exclude the non-attested nat mode",
+        passed="nat" not in policy.network_egress
+        and set(policy.network_egress) == set(isolation.ENFORCED_EGRESS_MODES),
+        detail=f"policy encodes {policy.network_egress}, isolation enforces {list(isolation.ENFORCED_EGRESS_MODES)}",
+    )
+    nat_document = copy.deepcopy(valid_document(policy))
+    nat_document["execution"]["runner"]["network_egress"] = "nat"
+    nat_document["acceptance"]["merge_eligible"] = True
+    suite.expect_refused(
+        "a record that declares nat egress is refused, never merge-eligible",
+        attestation.document_errors(nat_document, policy, schema),
+        "network_egress",
     )
 
     document = valid_document(policy)
