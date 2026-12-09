@@ -271,6 +271,19 @@ expect_fail "the verify job provisioned a toolchain"
 
 # --- MAI-4: no gate on a release-branch pull request ----------------------
 reset
+python3 - "${root}/scripts/evidence/validation-gates.json" <<'REMOVE_EGRESS'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+registry = json.loads(path.read_text(encoding="utf-8"))
+registry["proofProfiles"]["floor-node22"].pop("isolation", None)
+path.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
+REMOVE_EGRESS
+expect_fail "a container-bound proof profile lost its encoded egress policy"
+
+reset
 replace_job_if rubric "github.event.pull_request.base.ref == 'staging' || github.event.pull_request.base.ref == 'premain'"
 expect_fail "the verify job widened onto a release branch"
 

@@ -481,6 +481,11 @@ gov_check_compliance() {
   scripts/test-verify-pages-workflow-order.sh
   scripts/verify-release-publish-binding.sh
   scripts/test-verify-release-publish-binding.sh
+  # The container collector's isolation is encoded and refused, not assumed: the
+  # argv carries the whole isolation set, an undeclared or contradictory egress
+  # policy is refused, and the daemon's own view of the container it built is
+  # read back before any gate command runs.
+  bash scripts/test-collect-in-container-isolation.sh
   # The isolated-execution / protected-attestation lane's own controls: the
   # contract, the fail-closed consumer, the execution isolation and the
   # split-root verifier. Recorded here so the trust tests that judge evidence

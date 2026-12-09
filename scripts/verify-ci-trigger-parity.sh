@@ -303,6 +303,26 @@ if registry is not None:
                     )
                 if not declaration.get("containerPlatform"):
                     fail(f"{REGISTRY_PATH}: Linux proof profile {profile!r} must declare containerPlatform")
+                # The collector refuses an undeclared egress policy, so the
+                # registry cannot add a container-bound profile whose network is
+                # left to whatever the host happens to provide.
+                isolation = declaration.get("isolation") or {}
+                egress = isolation.get("networkEgress")
+                if egress not in ("none", "restricted"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} must declare "
+                        "isolation.networkEgress as 'none' or 'restricted'; no default is assumed"
+                    )
+                if egress == "restricted" and not isolation.get("networkName"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares restricted "
+                        "egress without isolation.networkName, so its network is not encoded"
+                    )
+                if egress == "none" and isolation.get("networkName"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares no egress "
+                        "and names a network; the two declarations contradict each other"
+                    )
 
 # --- workflows -------------------------------------------------------------
 workflow_paths = sorted(str(path) for path in Path(".github/workflows").glob("*.y*ml"))
