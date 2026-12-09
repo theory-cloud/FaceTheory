@@ -63,10 +63,16 @@ function renderPackageJson(ctx: CreateTemplateContext): string {
     dependencies.svelte = dependencyVersion(ctx, 'svelte', '^5.55.7');
   }
 
+  // `@theory-cloud/apptheory-cdk` declares an *exact* `aws-cdk-lib` peer and a
+  // `constructs` range; these fallbacks must satisfy those peers or a starter
+  // renders a manifest npm refuses to install (`ERESOLVE`) while advertising a
+  // working CDK deploy path. They are the only version claims the generator
+  // owns, and `create-templates-peer-dependencies.test.ts` holds them to the
+  // pinned tarball's declared peers.
   const devDependencies: Record<string, string> = {
     '@types/node': dependencyVersion(ctx, '@types/node', '^26'),
-    'aws-cdk-lib': dependencyVersion(ctx, 'aws-cdk-lib', '2.263.0'),
-    constructs: dependencyVersion(ctx, 'constructs', '10.8.0'),
+    'aws-cdk-lib': dependencyVersion(ctx, 'aws-cdk-lib', '2.278.0'),
+    constructs: dependencyVersion(ctx, 'constructs', '10.8.1'),
     esbuild: dependencyVersion(ctx, 'esbuild', '^0.28.1'),
     tsx: dependencyVersion(ctx, 'tsx', '^4.22.3'),
     typescript: dependencyVersion(ctx, 'typescript', '^6.0.3'),
@@ -113,6 +119,12 @@ function renderPackageJson(ctx: CreateTemplateContext): string {
     overrides: {
       '@theory-cloud/apptheory': {
         '@theory-cloud/tabletheory-ts': ctx.tableTheoryTarball,
+      },
+      // The same single-version pin both real manifests carry, so a starter
+      // resolves one `aws-cdk-lib` instead of a nested copy that disagrees with
+      // the peer `@theory-cloud/apptheory-cdk` requires.
+      '@theory-cloud/apptheory-cdk': {
+        'aws-cdk-lib': dependencyVersion(ctx, 'aws-cdk-lib', '2.278.0'),
       },
     },
   });
