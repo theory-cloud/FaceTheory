@@ -47,6 +47,15 @@ root="$(cd "${root}" && pwd)"
 git_bin="${GIT_BIN:-git}"
 surfaces=(".codex/steward.md" ".codex/theorymcp/" ".theorymcp/")
 
+# A git that cannot be executed is the environment failing to answer, not the
+# repository violating the rule. Without this the shell reports exit 1 for a
+# missing binary, which this script classified as "not ignored" and turned into a
+# FAIL naming a .gitignore rule that was already correct.
+if ! command -v "${git_bin}" >/dev/null 2>&1; then
+  echo "materialization-hygiene: BLOCKED (${git_bin} is not executable, so git cannot answer; no rule verdict was reached)" >&2
+  exit 2
+fi
+
 # Every git call goes through this wrapper: `safe.directory` makes a root run over
 # a checkout owned by another uid answerable instead of a hard error.
 git_repo() {

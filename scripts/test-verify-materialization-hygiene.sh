@@ -101,6 +101,20 @@ cases=$((cases + 1))
 grep -Fq 'BLOCKED' <<<"${refusal_output}" ||
   fail "a git refusal did not report BLOCKED"
 
+# ADV-680-R0-6: a git that is not there at all is the environment failing to
+# answer, exactly like a git that refuses. It used to land in the "not ignored"
+# branch - the shell reports 1 for a missing binary - so the rubric failed and
+# named a .gitignore rule that was correct.
+missing_output="$(GIT_BIN="${tmpdir}/no-such-git" bash "${subject}" --root "${repo_root}" 2>&1 || true)"
+cases=$((cases + 1))
+grep -Fq 'BLOCKED' <<<"${missing_output}" ||
+  fail "a missing git binary did not report BLOCKED"
+grep -Fq 'no-such-git' <<<"${missing_output}" ||
+  fail "a missing git binary was not named"
+if grep -Fq 'must be covered by .gitignore' <<<"${missing_output}"; then
+  fail "a missing git binary was reported as a .gitignore rule violation"
+fi
+
 # And the real repository must pass, which is the ordinary non-root success path.
 cases=$((cases + 1))
 real_output="$(bash "${subject}" --root "${repo_root}" 2>&1)" || {
