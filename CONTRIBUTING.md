@@ -57,6 +57,22 @@ npm run example:vite:svelte:build && npm run example:vite:svelte:serve
 
 Breaking an example without fixing the example in the same commit is a regression.
 
+### Version alignment, and the shell that runs it
+
+`scripts/verify-version-alignment.sh` is the alignment gate a contributor, an agent
+and CI all run before a staging PR is opened or updated, and `#!/usr/bin/env bash`
+resolves to `/bin/bash` 3.2.57 on macOS. The script therefore holds a Bash 3.2 floor:
+no `mapfile`/`readarray`, no associative arrays, no `${var^^}`/`${var,,}`. The
+release-only scripts beside it are Bash 4+ by convention, which is why a Bash-4-only
+array read here could look consistent and still fail on the host that runs it — it
+did, exiting 127 with `mapfile: command not found` before the tagged-VERSION check,
+with no verdict line.
+
+`make test-verify-version-alignment` is the control for both halves of that
+contract: it runs the whole script, tag check included, under every Bash installed on
+the host, and it asserts that each version/manifest/docs/tag drift still fails with
+the message it names.
+
 ### Infrastructure snapshot tests
 
 Changes under `ts/src` that are reachable from an infrastructure bundle can stale
@@ -64,6 +80,23 @@ the synthesized-template snapshots. Run `make infra-snapshot-test` to verify the
 To regenerate stale snapshots, run `make ts-build`, then run `npm run test:update`
 in each affected package under `infra/apptheory-ssr-site` or
 `infra/apptheory-ssg-isr-site`, and commit the regenerated snapshots.
+
+Both suites synthesize a `NodejsFunction` that bundles `ts/dist`, and `ts/dist` is a
+build output the repository does not commit. `test/support/bundle.ts` in each package
+is the one place that handles it: `ensureFaceTheoryDist()` builds it once before any
+test module synthesizes anything, so a clean checkout and a warm one produce the same
+result instead of depending on which test happened to run last.
+
+That precedence is also why the snapshots do not pin the bundled asset's content hash.
+`SsrFunction`'s `Code.S3Key` is a hash of the esbuild bundle of `handler.ts` plus the
+locally built `ts/dist`, so it is a property of the checkout, not of the template: a
+`node_modules` self-link or another resolution difference in the install layout
+changes the bundle and the key while the synthesized structure is identical. The
+comparison masks that one key with `maskLocallyBuiltBundleKeys` and keeps everything
+else byte-exact, including the CDK-owned provider bundles and the deployment zips
+(those hash committed files or a pinned `aws-cdk-lib`). The mask is positively
+controlled: the suite fails if the key is missing, is not a sha256-named zip, or if
+more than one key would be masked.
 
 ### Authoring documentation
 
