@@ -88,6 +88,8 @@ eligible_event_checks() {
   local output
   local status=0
   output="$(python3 - "${path}" "${base}" "${context}" "${job}" <<'PY' 2>&1
+from __future__ import annotations
+
 import re
 import sys
 from pathlib import Path
@@ -102,6 +104,37 @@ problems: list[str] = []
 
 def fail(message: str) -> None:
     problems.append(f"{path.name} {message}")
+
+
+REVIEW_EVENT_NAMES = ("pull_request_review", "pull_request_review_comment")
+
+
+def condition_keeps_review_event(raw: str) -> tuple[bool, str]:
+    """Return (safe, reason) for a job-level `if:` expression.
+
+    Safe means no spelling in the expression can make the job skip the
+    code-owner review: no negation, no constant false, and a positive equality
+    or containment test on the review event itself.
+    """
+    expression = raw.strip()
+    if expression.startswith("${{") and expression.endswith("}}"):
+        expression = expression[3:-2].strip()
+    if not expression:
+        return False, "the condition is empty"
+    if "!" in expression:
+        return False, "it negates a term"
+    if re.search(r"(?<![A-Za-z0-9_-])(false|0)(?![A-Za-z0-9_-])", expression):
+        return False, "it carries a constant-false term"
+    positive = re.search(
+        r"github\.event_name\s*==\s*['\"]pull_request_review(_comment)?['\"]",
+        expression,
+    ) or re.search(
+        r"contains\s*\(\s*github\.event_name\s*,\s*['\"]pull_request_review(_comment)?['\"]\s*\)",
+        expression,
+    )
+    if not positive:
+        return False, "it carries no positive test on the review event"
+    return True, ""
 
 
 def event_block(name: str) -> list[str] | None:
@@ -173,14 +206,16 @@ if job_block is not None:
         condition = re.match(r"^    if:[ \t]*(.+?)[ \t]*$", line)
         if condition is None:
             continue
-        # A job-level condition is accepted only when it names the review event.
-        # This is deliberately conservative: a negation-shaped condition that
-        # happens to include the event is rejected too, and no workflow here is
-        # written that way.
-        if "pull_request_review" not in condition.group(1):
+        # A job-level condition is accepted only when every reading of it keeps
+        # the review event eligible. Naming the event is not enough: `!=` on the
+        # event, a `false &&` conjunct and a negated term all name it while
+        # excluding it, and each of those used to pass this guard.
+        safe, reason = condition_keeps_review_event(condition.group(1))
+        if not safe:
             fail(
                 f"job {job} carries `if: {condition.group(1)}`, which can exclude "
-                f"pull_request_review, so the code-owner review would never report {context}"
+                f"pull_request_review ({reason}), so the code-owner review would "
+                f"never report {context}"
             )
         break
 
@@ -529,6 +564,54 @@ path.write_text(
 PY
   expect_fixture_failure "a review trigger that skips a release base fails" \
     "does not subscribe its pull_request_review trigger to base 'premain'" "${fixture}"
+
+  # 11b. A condition that names the review event and then negates the event:
+  #      the review never runs the job, so the context never reports.
+  fixture="$(new_fixture review-negated-by-if)"
+  python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+path.write_text(
+    text.replace(
+        "  promotion-hygiene:\n    name: promotion-hygiene\n",
+        "  promotion-hygiene:\n    name: promotion-hygiene\n"
+        "    if: github.event_name != 'pull_request_review'\n",
+        1,
+    ),
+    encoding="utf-8",
+)
+PY
+  expect_fixture_failure "a reporting job that negates the review event fails" \
+    "it negates a term" "${fixture}"
+
+  # 11c. A condition that names the review event as a conjunct with a constant
+  #      false term: the job is skipped regardless of the event.
+  fixture="$(new_fixture review-short-circuited-by-if)"
+  python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+path.write_text(
+    text.replace(
+        "  promotion-hygiene:\n    name: promotion-hygiene\n",
+        "  promotion-hygiene:\n    name: promotion-hygiene\n"
+        "    if: ${{ false && github.event_name == 'pull_request_review' }}\n",
+        1,
+    ),
+    encoding="utf-8",
+)
+PY
+  expect_fixture_failure "a reporting job short-circuited by a constant false fails" \
+    "it carries a constant-false term" "${fixture}"
 
   # 11. A reporting job whose condition excludes the review event would be
   #     skipped there, and a skipped job reports no context.
