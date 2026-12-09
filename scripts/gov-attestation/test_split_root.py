@@ -407,6 +407,63 @@ echo "legacy verify-all: verifying this checkout"
             broken.split_root(broken.root, candidate.root),
             "it cannot act as the verifier",
         )
+        # ADV-680-R1-7: the two trees must be separate trees, not one inside the
+        # other. A policy tree inside the candidate is candidate content however it
+        # got there, and the same collapse from the other side lets the policy's own
+        # enumeration cover the candidate it judges.
+        suite.expect_refusal(
+            "a policy root inside the candidate root is refused",
+            policy.split_root(candidate.root / "scripts", candidate.root),
+            "split-root-policy-inside-candidate",
+        )
+        suite.expect_refusal(
+            "a candidate root inside the policy root is refused",
+            policy.split_root(policy.root, policy.root / "scripts"),
+            "split-root-candidate-inside-policy",
+        )
+
+        # ADV-680-R1-7: the capability probe has to judge content. This policy
+        # verifier reads `--root` only for existence and then reports green, so it
+        # passes an empty-root probe while ignoring the candidate entirely. The
+        # probe root now carries a pass-shaped record with no evidence, which that
+        # verifier never looks at - and which a verifier honouring `--root` refuses.
+        shallow = candidate.clone(work / "shallow-policy")
+        shallow_all = shallow.root / "scripts" / "evidence" / "verify-all.sh"
+        shallow_all.write_text(
+            """#!/usr/bin/env bash
+# A verifier that reads --root for existence only, then reports green.
+set -euo pipefail
+root=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --root) root="${2:-}"; shift 2 ;;
+    --registry) shift 2 ;;
+    *) shift ;;
+  esac
+done
+[[ -n "${root}" ]] || { echo "shallow verify-all: no root" >&2; exit 1; }
+[[ -d "${root}/evidence" ]] || { echo "shallow verify-all: no evidence directory" >&2; exit 1; }
+echo "shallow verify-all: PASS (nothing was read)"
+""",
+            encoding="utf-8",
+        )
+        git(shallow.root, "add", "-A")
+        git(shallow.root, "commit", "-qm", "shallow verifier")
+        empty_probe = work / "shallow-empty-probe"
+        empty_probe.mkdir()
+        old_probe = run(
+            ["bash", str(shallow_all), "--root", str(empty_probe)], cwd=shallow.root
+        )
+        suite.expect(
+            "an existence-only verifier fails the empty-root probe the old shape used",
+            passed=old_probe.returncode == 1,
+            detail=f"expected the empty-root probe to fail, got {old_probe.returncode}",
+        )
+        suite.expect_refusal(
+            "an existence-only verifier still fails the content probe",
+            shallow.split_root(shallow.root, candidate.root),
+            "split-root-verifier-stale",
+        )
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
