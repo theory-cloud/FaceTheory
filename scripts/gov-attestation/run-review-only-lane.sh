@@ -77,7 +77,7 @@ case "${source_sha}" in
   *) fail "source-sha-invalid: --source-sha must be a 40-character commit id" ;;
 esac
 if ! git -C "${repo}" cat-file -e "${source_sha}^{commit}" 2>/dev/null; then
-  fail "source-sha-unavailable: ${source_sha} is not in this checkout; fetch the candidate head"
+  fail "source-sha-unavailable: ${source_sha} is not in this checkout; the checkout must be deep enough to carry the candidate head commit (CI checks out with fetch-depth: 2, which brings the merge commit's parents)"
 fi
 head_sha="${source_sha}"
 tree_sha="$(git -C "${repo}" rev-parse "${source_sha}^{tree}")"

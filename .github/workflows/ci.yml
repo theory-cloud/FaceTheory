@@ -163,19 +163,18 @@ jobs:
       contents: read
     steps:
       # The default checkout, exactly like every other job here: the pull-request
-      # ref, with no credentials persisted and no secret in scope. The candidate
-      # head is fetched by name below and named explicitly to the producer, so the
-      # evidence binds the head commit this pull request proposes rather than the
-      # merge commit the checkout happens to produce.
+      # ref, no credentials persisted, no secret in scope. Two commits of depth
+      # bring the merge commit *and its parents*, so the candidate head is already
+      # present and the job never has to fetch an event-named ref inside a script:
+      # the head commit is named to the producer instead, and the evidence binds it
+      # rather than the merge commit the checkout happens to produce.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: Fetch the candidate head and the protected lane
-        run: |
-          git fetch --no-tags origin \
-            "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/candidate-head" \
-            "+refs/heads/staging:refs/remotes/origin/staging"
+      - name: Fetch the protected lane this evidence descends from
+        run: git fetch --no-tags origin "+refs/heads/staging:refs/remotes/origin/staging"
       - name: Run the execution-attestation controls
         run: bash scripts/verify-attestation.sh
       - name: Produce and verify the review-only attestation
