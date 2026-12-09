@@ -49,6 +49,46 @@ reset() {
   cp "${repo_root}/scripts/verify-ci-rubric-enforced.sh" "${root}/scripts/verify-ci-rubric-enforced.sh"
 }
 
+mutate_registry_rubric_argv() {
+  python3 - "${root}/scripts/evidence/validation-gates.json" "$1" <<'PY'
+import json
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+registry = json.loads(path.read_text(encoding="utf-8"))
+registry["gates"]["rubric"]["commands"] = [{"id": "rubric", "argv": ["make", sys.argv[2]]}]
+path.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
+PY
+}
+
+mutate_makefile_rubric_recipe() {
+  python3 - "${root}/Makefile" "$1" <<'PY'
+import re
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines()
+rebuilt = []
+replaced = False
+skip_recipe = False
+for line in lines:
+    if re.match(r"^rubric:[ \t]*$", line):
+        rebuilt.append(line)
+        rebuilt.append("\t" + sys.argv[2])
+        replaced = True
+        skip_recipe = True
+        continue
+    if skip_recipe and line.startswith(("\t", " ")):
+        continue
+    skip_recipe = False
+    rebuilt.append(line)
+if not replaced:
+    rebuilt.append("rubric:")
+    rebuilt.append("\t" + sys.argv[2])
+path.write_text("\n".join(rebuilt) + "\n", encoding="utf-8")
+PY
+}
+
 run_guard() {
   set +e
   bash "${root}/scripts/verify-ci-trigger-parity.sh" >"${tmpdir}/out" 2>&1
@@ -251,6 +291,37 @@ expect_fail "the verify job provisioned a toolchain"
 reset
 replace_job_if rubric "github.event.pull_request.base.ref == 'staging' || github.event.pull_request.base.ref == 'premain'"
 expect_fail "the verify job widened onto a release branch"
+
+# A condition that still *contains* the staging comparison while never being
+# true disables the only evidence-verifying job. Substring presence cannot see
+# that, so the guard compares the whole condition.
+reset
+replace_job_if rubric "github.event.pull_request.base.ref == 'staging' && github.repository == 'x/none'"
+expect_fail "the verify job gained an always-false conjunct"
+
+reset
+replace_job_if rubric "github.event.pull_request.base.ref != 'staging'"
+expect_fail "the verify job inverted its staging scope"
+
+# --- the rubric command plan ----------------------------------------------
+# The recorded argv is the reviewed plan, not any `make` invocation; the recipe
+# is the verifier call, not a line that reaches it; and the verifier may not
+# re-enter the rubric wrapper.
+reset
+mutate_registry_rubric_argv "ts-test"
+expect_rubric_fail "the rubric gate recorded a different make target"
+
+reset
+mutate_makefile_rubric_recipe "@echo bash gov-infra/verifiers/gov-verify-rubric.sh"
+expect_rubric_fail "the rubric recipe became a no-op echo"
+
+reset
+mutate_makefile_rubric_recipe "cd ts && npm test"
+expect_rubric_fail "the rubric recipe became a different command"
+
+reset
+replace_line gov-infra/verifiers/gov-verify-rubric.sh "set -euo pipefail" "set -euo pipefail"$'\n'"make -C . rubric"
+expect_rubric_fail "the verifier re-entered the rubric wrapper through -C"
 
 # --- REL-1: the head-branch check ----------------------------------------
 reset

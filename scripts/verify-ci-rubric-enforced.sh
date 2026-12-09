@@ -130,8 +130,6 @@ ci=".github/workflows/ci.yml"
 
 require_contains "${ci}" "  rubric:" "CI must define the rubric verify job"
 require_contains "${ci}" "    name: rubric" "the rubric verify job must keep the required context name"
-require_contains "${ci}" "    if: github.event.pull_request.base.ref == 'staging'" \
-  "the rubric verify job must be scoped to pull requests targeting staging"
 require_contains "${ci}" "run: bash scripts/evidence/verify-all.sh" \
   "the rubric job must verify the recorded evidence"
 require_not_contains "${ci}" "run: bash gov-infra/verifiers/gov-verify-rubric.sh" \
@@ -159,9 +157,15 @@ require_contains "${ci}" "name: Release readiness (PR -> staging)" \
 require_contains "${ci}" "scripts/verify-release-readiness.sh origin/staging HEAD staging" \
   "PR -> staging readiness must check the pull request's own commits"
 
+# The rubric command contract (recorded argv, Makefile recipe, evidence-job
+# condition) is parsed and compared to the reviewed plan, not grepped for a
+# needle that any `make` invocation satisfies. The guard's own --self-test
+# proves each substitution is refused, so the pin cannot pass for the wrong
+# reason either.
+python3 scripts/check-rubric-contract.py guard
+python3 scripts/check-rubric-contract.py self-test
+
 registry="scripts/evidence/validation-gates.json"
-require_contains "${registry}" '"make",' \
-  "the rubric gate must record the repository's one rubric entry point"
 if ! python3 - "${registry}" <<'PY'
 import json
 import sys
@@ -322,34 +326,6 @@ for release_path in \
   require_not_contains "${release_path}" "Verify deterministic builds" "deterministic builds must not be a release build/publish path"
   require_not_contains "${release_path}" "scripts/verify-deterministic-builds.sh" "release build/publish paths must not run deterministic builds"
 done
-
-python3 - <<'PY'
-import re
-from pathlib import Path
-
-makefile = Path("Makefile").read_text(encoding="utf-8").splitlines()
-recipe = []
-inside = False
-for line in makefile:
-    if re.match(r"^rubric:\s*", line):
-        inside = True
-        continue
-    if inside and line and not line.startswith(("\t", " ")) and re.match(r"^[A-Za-z0-9_.-]+:\s*", line):
-        break
-    if inside:
-        recipe.append(line)
-
-recipe_text = "\n".join(recipe)
-if "bash gov-infra/verifiers/gov-verify-rubric.sh" not in recipe_text:
-    raise SystemExit("ci-rubric: FAIL (Makefile rubric target must call the gov-infra verifier)")
-
-verifier = Path("gov-infra/verifiers/gov-verify-rubric.sh")
-if not verifier.is_file():
-    raise SystemExit("ci-rubric: FAIL (missing gov-infra verifier)")
-
-if re.search(r"(^|[^A-Za-z0-9_-])make\s+rubric([^A-Za-z0-9_-]|$)", verifier.read_text(encoding="utf-8")):
-    raise SystemExit("ci-rubric: FAIL (gov-infra verifier must not call make rubric)")
-PY
 
 require_contains ".github/workflows/prerelease.yml" "scripts/verify-release-publish-postcondition.sh prerelease" \
   "prerelease publisher must fail closed on release-please no-op after generated RC release PR merges"

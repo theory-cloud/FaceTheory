@@ -340,15 +340,19 @@ else:
     if rubric_body is None:
         fail(f"{CI_PATH}: missing the 'rubric' verify job")
     else:
+        # The condition must *be* the staging scope, not merely contain it: a
+        # trailing `&& <always false>` conjunct, a widened disjunct or a
+        # negation all contain the staging comparison while disabling the only
+        # job that verifies evidence. Equality is the only pin that discriminates,
+        # so scripts/check-rubric-contract.py owns it for this guard and for the
+        # rubric verifier alike.
         condition = (job_field(rubric_body, "if") or "")
-        if f"github.event.pull_request.base.ref == '{STAGING}'" not in condition:
+        expected_condition = f"github.event.pull_request.base.ref == '{STAGING}'"
+        if condition != expected_condition:
             fail(
-                f"{CI_PATH}: the 'rubric' job must be scoped to pull requests targeting {STAGING!r}; "
-                f"got if: {condition!r}"
+                f"{CI_PATH}: the 'rubric' job condition must be exactly {expected_condition!r} "
+                f"(pull requests targeting {STAGING!r}); got if: {condition!r}"
             )
-        for release_base in (RELEASE_BRANCH, MAIN_BRANCH):
-            if f"'{release_base}'" in condition:
-                fail(f"{CI_PATH}: the 'rubric' job must not run on {release_base!r} pull requests")
         runs = "\n".join(run_bodies(rubric_body))
         if VERIFY_ALL not in runs and VERIFY_GATE not in runs:
             fail(
