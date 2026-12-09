@@ -169,6 +169,7 @@ validate_profile_descriptor() {
   python3 <<'PY'
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -216,25 +217,15 @@ for key in ("verifier_entrypoint", "evidence_path", "report_path"):
     if not g3.get(key):
         raise SystemExit(f"FAIL: descriptor invariant G3 missing {key}")
 
-makefile = Path("Makefile").read_text(encoding="utf-8")
-lines = makefile.splitlines()
-rubric_recipe = []
-inside = False
-for line in lines:
-    if re.match(r"^rubric:\s*", line):
-        inside = True
-        continue
-    if inside and line and not line.startswith(("\t", " ")) and re.match(r"^[A-Za-z0-9_.-]+:\s*", line):
-        break
-    if inside:
-        rubric_recipe.append(line)
-recipe = "\n".join(rubric_recipe)
-if "bash gov-infra/verifiers/gov-verify-rubric.sh" not in recipe:
-    raise SystemExit("FAIL: Makefile rubric target must call bash gov-infra/verifiers/gov-verify-rubric.sh")
-
-verifier_text = Path("gov-infra/verifiers/gov-verify-rubric.sh").read_text(encoding="utf-8")
-if re.search(r"(^|[^A-Za-z0-9_-])make\s+rubric([^A-Za-z0-9_-]|$)", verifier_text):
-    raise SystemExit("FAIL: gov verifier must not call the rubric wrapper")
+# The rubric command contract is parsed, not grepped: the recorded command plan,
+# the Makefile recipe, the evidence job's condition and the provenance of the
+# verifier that judges a candidate must equal the reviewed plan, so a substituted
+# make target, a no-op recipe, a disabling conjunct or a candidate-controlled
+# verifier is refused by name. One implementation serves this verifier and
+# scripts/verify-ci-rubric-enforced.sh, and its own self-test proves each pin
+# refuses its substitution instead of passing for the wrong reason.
+subprocess.run([sys.executable, "scripts/check-rubric-contract.py", "guard"], check=True)
+subprocess.run([sys.executable, "scripts/check-rubric-contract.py", "self-test"], check=True)
 
 ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
 # An item passes when its result sits in a locally produced, input-bound evidence
