@@ -88,6 +88,11 @@ EXPECTED_VERIFIER_POINTER = (
 )
 # Where the protected policy tree lives once it is outside the candidate.
 TRUSTED_VERIFIER_HOME = "${RUNNER_TEMP}/trusted-verifier/"
+# The protected pointer as a *value*, and the variable it is bound to. The
+# plan resolves the variable, so a second binding cannot point the probe or
+# the run at a different file than the one the plan verified.
+TRUSTED_VERIFIER_POINTER = "${RUNNER_TEMP}/trusted-verifier/scripts/evidence/verify-all.sh"
+TRACKED_VERIFIER_VARIABLE = "verifier"
 
 # A verifier that does not understand `--root` would ignore it and verify the
 # protected lane's own records, which is green for a tree nobody asked about.
@@ -97,6 +102,7 @@ TRUSTED_VERIFIER_HOME = "${RUNNER_TEMP}/trusted-verifier/"
 # root that holds nothing, and a verifier that ignores the flag (and therefore
 # re-verifies its own, valid, records) is refused.
 EXPECTED_ROOT_PROBE_DIR = 'probe="${RUNNER_TEMP}/root-capability-probe"'
+EXPECTED_ROOT_PROBE_DIR_VALUE = "${RUNNER_TEMP}/root-capability-probe"
 EXPECTED_ROOT_PROBE_RUN = 'bash "${verifier}" --root "${probe}"'
 # Policy the candidate does not descend from cannot be the policy this candidate
 # was reviewed under.
@@ -288,38 +294,83 @@ STEP_SUB_KEY_RE = re.compile(r"^          (?P<key>[A-Za-z0-9_.-]+)[ \t]*:[ \t]*(
 STEP_BLOCK_BODY_INDENT = "          "
 
 
+def decode_block_scalar(lines: list[str], style: str) -> str:
+    """The text a `run:` block scalar really carries.
+
+    YAML folds (`>`) or preserves (`|`) the newlines *before* the shell sees the
+    text, so a `#` on its own line and the command after it become one comment
+    line under `>`. Reading the block line by line and only then deciding what is
+    a comment is the wrong order, and `ADV-680-R1-1` showed exactly that: the
+    guard dropped the `#` line, kept the command, and accepted a step that runs
+    nothing.
+    """
+    if not lines:
+        return ""
+    indents = [len(line) - len(line.lstrip(" ")) for line in lines if line.strip()]
+    base = min(indents) if indents else 0
+    stripped = [line[base:] if line.strip() else "" for line in lines]
+    if style.startswith("|"):
+        body = "\n".join(stripped)
+    else:
+        # Folded: a single newline between two text lines becomes a space, a blank
+        # line becomes a newline, and a more-indented line keeps its own newlines.
+        body = ""
+        previous: str | None = None
+        for line in stripped:
+            indented = bool(line) and line.startswith(" ")
+            if previous is None:
+                body = line
+            elif not line:
+                body += "\n"
+            elif not previous:
+                body += line
+            elif indented or previous.startswith(" "):
+                body += "\n" + line
+            else:
+                body += " " + line
+            previous = line
+    if style.endswith("-"):
+        return body.rstrip("\n")
+    if style.endswith("+"):
+        return body + "\n"
+    return body.rstrip("\n") + "\n"
+
+
 class Step:
     """One `- name:` entry of a job, read as fields, `with:`/`env:` and `run:`."""
 
     def __init__(self, inline: str) -> None:
         self.fields: dict[str, str] = {}
         self.blocks: dict[str, list[str]] = {}
+        self.block_styles: dict[str, str] = {}
         self.with_: dict[str, str] = {}
         self.env: dict[str, str] = {}
         if inline:
             match = re.match(r"^(?P<key>[A-Za-z0-9_.-]+)[ \t]*:[ \t]*(?P<value>.*)$", inline)
             if match:
-                self.fields[match.group("key")] = match.group("value").strip()
+                value = match.group("value").strip()
+                if value in BLOCK_SCALAR_VALUES:
+                    # `- run: |` is the same plan as `- name: ...` followed by
+                    # `run: |`; a reader that only knew the second spelling would
+                    # see no script at all.
+                    self.blocks[match.group("key")] = []
+                    self.block_styles[match.group("key")] = value
+                else:
+                    self.fields[match.group("key")] = value
 
     @property
     def name(self) -> str:
         return self.fields.get("name") or self.fields.get("uses") or self.fields.get("run", "")
 
-    def executed(self) -> list[str]:
-        """The shell lines this step really runs: comment-only lines removed.
-
-        This is the whole fix for `ADV-680-R0-1`: a command that survives only as
-        a `#` comment is not executed, so it does not satisfy a requirement.
-        """
-        body = self.blocks.get("run")
-        raw = list(body) if body is not None else [self.fields.get("run", "")]
-        executed: list[str] = []
-        for line in raw:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            executed.append(stripped)
-        return executed
+    def script(self) -> str:
+        """The shell text this step runs, with the block scalar decoded."""
+        block = self.blocks.get("run")
+        if block is not None:
+            return decode_block_scalar(block, self.block_styles.get("run", "|"))
+        inline = self.fields.get("run", "")
+        if len(inline) >= 2 and inline[0] == inline[-1] and inline[0] in "'\"":
+            return inline[1:-1]
+        return inline
 
 
 def parse_steps(job_body: list[str]) -> list[Step]:
@@ -334,7 +385,7 @@ def parse_steps(job_body: list[str]) -> list[Step]:
             current = Step((start.group("inline") or "").strip())
             steps.append(current)
             section = None
-            block_key = None
+            block_key = next(iter(current.blocks), None)
             continue
         if current is None:
             continue
@@ -350,6 +401,7 @@ def parse_steps(job_body: list[str]) -> list[Step]:
             value = key_match.group("value").strip()
             if value in BLOCK_SCALAR_VALUES:
                 current.blocks[key] = []
+                current.block_styles[key] = value
                 block_key = key
                 section = None
             elif key in ("with", "env") and not value:
@@ -363,6 +415,37 @@ def parse_steps(job_body: list[str]) -> list[Step]:
             target = current.with_ if section == "with" else current.env
             target[sub_match.group("key")] = sub_match.group("value").strip()
     return steps
+
+
+def iter_jobs(text: str) -> dict[str, list[str]]:
+    """Every job of the workflow's `jobs:` map, keyed by job id.
+
+    The plan is checked on the rubric job, but a candidate-tree invocation of the
+    verifier is refused in *any* job: the workspace is shared by the whole
+    workflow, so a step outside the judged job can run the same file.
+    """
+    lines = text.splitlines()
+    jobs: dict[str, list[str]] = {}
+    start = None
+    for index, line in enumerate(lines):
+        if line.rstrip() == "jobs:":
+            start = index + 1
+            break
+    if start is None:
+        return jobs
+    current: str | None = None
+    for line in lines[start:]:
+        header = re.match(r"^  (?P<id>[A-Za-z0-9_-]+):[ \t]*$", line)
+        if header is not None:
+            current = header.group("id")
+            jobs[current] = []
+            continue
+        if current is None:
+            continue
+        if line.strip() and not line.startswith((" ", "\t")):
+            break
+        jobs[current].append(line)
+    return jobs
 
 
 def _job_field(lines: list[str], name: str) -> str | None:
@@ -384,14 +467,40 @@ def _job_field_count(lines: list[str], name: str) -> int:
     return sum(1 for line in lines if pattern.match(line))
 
 
-def _executed_positions(steps: list[Step]) -> list[tuple[int, str]]:
-    """Every executed shell line, tagged with the step it belongs to."""
-    return [
-        (index, line) for index, step in enumerate(steps) for line in step.executed()
-    ]
+# --- The shell a step really executes -----------------------------------------
+#
+# A string in a `run:` block is not what the shell executes. YAML folds or keeps
+# the newlines first, and *then* the shell decides what is a comment, what is a
+# condition, what follows an `exit`, and which file a variable finally names.
+# Every hostile tree in `ADV-680-R1-1` exploited that order: a `#` folded onto a
+# command line, a command after `exit 0`, a command inside `if false`, the
+# verifier variable rebound after the protected pointer, and the candidate's own
+# verifier executed through `eval`, `find -exec` or a function body.
+#
+# So the guard decodes the scalar, lexes the script, walks its control flow and
+# matches the required plan against *commands it can prove execute*, with
+# variables resolved from the assignments that precede them.
 
-
-SHELL_LIST_OPERATORS = re.compile(r"&&|\|\||;|\|")
+SHELL_OPERATORS = (
+    "&&",
+    "||",
+    ";;",
+    "|&",
+    ">>",
+    ">&",
+    "<&",
+    "|",
+    ";",
+    "&",
+    "(",
+    ")",
+    "{",
+    "}",
+    ">",
+    "<",
+    "\n",
+)
+REDIRECT_OPERATORS = frozenset({">", ">>", ">&", "<", "<&"})
 SHELL_KEYWORDS = frozenset(
     {
         "!",
@@ -407,96 +516,663 @@ SHELL_KEYWORDS = frozenset(
         "for",
         "case",
         "esac",
-        "sudo",
-        "env",
-        "exec",
-        "command",
-        "builtin",
-        "nohup",
-        "time",
-        "xargs",
-        "(", ")",
+        "in",
     }
 )
+SHELL_WRAPPERS = frozenset({"exec", "command", "builtin", "env", "nohup", "time", "sudo", "xargs"})
 SHELL_INTERPRETERS = frozenset(
     {"bash", "sh", "dash", "zsh", "ksh", "source", ".", "python", "python3", "node"}
 )
+SHELL_DYNAMIC_FLAGS = frozenset({"bash", "sh", "dash", "zsh", "ksh"})
+DECLARATION_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly"})
 ASSIGNMENT_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)=")
+IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+FUNCTION_DEFINITION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\(\)$")
+VARIABLE_REFERENCE_RE = re.compile(
+    r"\$\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\}|\$(?P<bare>[A-Za-z_][A-Za-z0-9_]*)"
+)
+CONDITIONAL_FRAME_KINDS = frozenset({"then", "else", "loop-body", "case-body", "function"})
+# Commands that write their output where a redirection points it: the probe root
+# has to be *seeded with content* for the capability probe to prove anything.
+RECORD_WRITERS = frozenset({"printf", "echo", "cp", "tee", "install", "truncate", "sed", "python3"})
+MAX_DYNAMIC_DEPTH = 6
 
 
-def _shell_words(segment: str) -> list[str]:
-    """Split a simple command into words, honouring quotes and dropping them."""
-    words: list[str] = []
-    current: list[str] = []
+def _capture_substitution(text: str, start: int) -> tuple[str, int]:
+    """Read a `$( ... )` body from `start`, honouring nested parentheses."""
+    depth = 1
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:index], index + 1
+        index += 1
+    return text[start:], len(text)
+
+
+class ShellWord:
+    """One shell word: its raw spelling, its resolved text and its substitutions."""
+
+    def __init__(self, raw: str, resolved: str) -> None:
+        self.raw = raw
+        self.resolved = resolved
+        self.substitutions: list[str] = []
+        self.redirect_target = False
+        self.fd_prefix = False
+
+
+def lex_shell(text: str) -> list[object]:
+    """Lex a shell script into words and operators.
+
+    Comments are recognised only where a `#` starts a word, so `file#1` stays a
+    word while `# mv ...` is a comment. Command substitutions and backticks keep
+    their body, which the analyser reads as commands of its own: text the shell
+    executes is not a string literal.
+    """
+    tokens: list[object] = []
+    buffer: list[str] = []
+    resolved: list[str] = []
+    substitutions: list[str] = []
     quote = ""
-    for char in segment:
-        if quote:
-            if char == quote:
+    started = False
+    index = 0
+
+    def flush() -> None:
+        nonlocal started
+        if not started:
+            return
+        word = ShellWord("".join(buffer), "".join(resolved))
+        word.substitutions = list(substitutions)
+        tokens.append(word)
+        buffer.clear()
+        resolved.clear()
+        substitutions.clear()
+        started = False
+
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text) and text[index + 1] == "\n":
+            # A line continuation joins the two lines without a word break and
+            # without adding a character the command ever sees.
+            index += 2
+            continue
+        if quote == "'":
+            buffer.append(char)
+            if char == "'":
                 quote = ""
             else:
-                current.append(char)
+                resolved.append(char)
+            index += 1
+            continue
+        if quote == '"':
+            if char == '"':
+                quote = ""
+                buffer.append(char)
+                index += 1
+                continue
+            if char == "\\" and index + 1 < len(text):
+                buffer.append(text[index : index + 2])
+                resolved.append(text[index + 1])
+                index += 2
+                continue
+            if text.startswith("$(", index):
+                body, index = _capture_substitution(text, index + 2)
+                buffer.append("$(" + body + ")")
+                resolved.append("$(" + body + ")")
+                substitutions.append(body)
+                started = True
+                continue
+            buffer.append(char)
+            resolved.append(char)
+            index += 1
+            continue
+        if char == "#" and not started:
+            while index < len(text) and text[index] != "\n":
+                index += 1
             continue
         if char in "'\"":
             quote = char
-            continue
-        if char.isspace():
-            if current:
-                words.append("".join(current))
-                current = []
-            continue
-        current.append(char)
-    if current:
-        words.append("".join(current))
-    return words
-
-
-def _target_path(word: str) -> str:
-    """The path a word names, looking through a `NAME=value` assignment."""
-    match = ASSIGNMENT_RE.match(word)
-    return word[match.end() :] if match else word
-
-
-def _command_invocations(line: str, path: str) -> list[str]:
-    """Every simple command in this line that *runs* `path`.
-
-    The command position decides, not a substring: `bash x`, `sh x`, `./x`, `x`,
-    `exec x` and `v=x; bash "$v"` are one family, while a path named inside an
-    `echo` message is not an invocation at all. That distinction is the
-    difference between banning a spelling and banning the act.
-    """
-    invocations: list[str] = []
-    for segment in SHELL_LIST_OPERATORS.split(line):
-        words = _shell_words(segment)
-        index = 0
-        while index < len(words) and words[index] in SHELL_KEYWORDS:
+            buffer.append(char)
+            started = True
             index += 1
-        while index < len(words):
-            word = words[index]
-            target = _target_path(word)
-            if target.endswith(path):
-                # `NAME=<path>` is how the trusted pointer is spelled, not an
-                # invocation; the run that uses it is judged on its own.
-                if not ASSIGNMENT_RE.match(word):
-                    invocations.append(target)
-                break
-            if word in SHELL_INTERPRETERS or target in SHELL_INTERPRETERS:
-                interpreter = target
+            continue
+        if char == "\\" and index + 1 < len(text):
+            buffer.append(text[index : index + 2])
+            resolved.append(text[index + 1])
+            index += 2
+            started = True
+            continue
+        if text.startswith("$(", index):
+            body, index = _capture_substitution(text, index + 2)
+            buffer.append("$(" + body + ")")
+            resolved.append("$(" + body + ")")
+            substitutions.append(body)
+            started = True
+            continue
+        if char == "`":
+            closing = text.find("`", index + 1)
+            if closing == -1:
+                buffer.append(char)
+                resolved.append(char)
                 index += 1
-                while index < len(words) and words[index].startswith("-"):
-                    if interpreter in ("bash", "sh", "dash", "zsh", "ksh") and words[index] == "-c":
-                        return invocations
-                    index += 1
+                started = True
                 continue
+            body = text[index + 1 : closing]
+            buffer.append(text[index : closing + 1])
+            resolved.append(text[index : closing + 1])
+            substitutions.append(body)
+            started = True
+            index = closing + 1
+            continue
+        operator = next((value for value in SHELL_OPERATORS if text.startswith(value, index)), None)
+        if operator is not None:
+            flush()
+            tokens.append(operator)
+            index += len(operator)
+            continue
+        if char in " \t\r":
+            flush()
+            index += 1
+            continue
+        buffer.append(char)
+        resolved.append(char)
+        started = True
+        index += 1
+    flush()
+    return tokens
+
+
+class ShellCommand:
+    """One simple command, with the position in which it is evaluated."""
+
+    def __init__(
+        self,
+        argv: list[str],
+        raw: str,
+        *,
+        role: str,
+        depth: int,
+        reachable: bool,
+        in_function: bool,
+    ) -> None:
+        self.argv = argv
+        self.raw = raw
+        self.role = role
+        self.depth = depth
+        self.reachable = reachable
+        self.in_function = in_function
+        self.assignments: dict[str, str] = {}
+        # What a redirection writes into, resolved: the probe root is proved by
+        # the record written inside it, not by an argument that names it.
+        self.redirects: list[str] = []
+
+    @property
+    def must_run(self) -> bool:
+        """True when the command is reached on every path of its step."""
+        return self.reachable and not self.in_function and self.depth == 0
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"ShellCommand({self.argv!r}, role={self.role!r}, must_run={self.must_run})"
+
+
+class _Frame:
+    __slots__ = ("kind", "dead")
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        self.dead = False
+
+
+class ShellAnalysis:
+    """The commands a script executes, and every refusal found on the way."""
+
+    def __init__(self) -> None:
+        self.commands: list[ShellCommand] = []
+        self.problems: list[str] = []
+        self.bindings: list[str] = []
+
+
+def _expand(word: str, env: dict[str, str]) -> str:
+    """Resolve the variables this script assigned, leaving the rest as written."""
+
+    def substitute(match: re.Match[str]) -> str:
+        name = match.group("braced") or match.group("bare")
+        return env.get(name, match.group(0))
+
+    return VARIABLE_REFERENCE_RE.sub(substitute, word)
+
+
+def _basename(path: str) -> str:
+    return path.rstrip("/").rsplit("/", maxsplit=1)[-1]
+
+
+def resolves_to_candidate_verifier(word: str) -> bool:
+    """True when this word names the candidate tree's own evidence verifier."""
+    normalized = word.replace("\\", "/")
+    if TRUSTED_VERIFIER_HOME in normalized:
+        return False
+    if normalized.endswith(CANDIDATE_VERIFIER_PATH):
+        return True
+    return _basename(normalized) == _basename(CANDIDATE_VERIFIER_PATH)
+
+
+def _invocation_problem(argv: list[str], *, role: str) -> str | None:
+    """The refusal for a command that runs the candidate tree's own verifier.
+
+    The command position decides, but not one spelling of it: a bare path, an
+    interpreter given the path as its script, `find -exec`, `xargs`, and a
+    `-name` selection of the file are all the same act, while the path quoted
+    inside an `echo` message is not an invocation at all.
+    """
+    trimmed = list(argv)
+    if trimmed and trimmed[0] == "xargs":
+        for argument in trimmed[1:]:
+            if argument.startswith("-"):
+                continue
+            if resolves_to_candidate_verifier(argument):
+                return (
+                    f"{role} runs the candidate tree's own verifier through xargs "
+                    f"({argument!r}); only {TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
+                )
             break
-    return invocations
+    while trimmed and (trimmed[0] in SHELL_KEYWORDS or trimmed[0] in SHELL_WRAPPERS):
+        trimmed.pop(0)
+    if not trimmed:
+        return None
+    head = trimmed[0]
+    if resolves_to_candidate_verifier(head):
+        return (
+            f"{role} invokes the candidate tree's own verifier ({head!r}); only "
+            f"{TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
+        )
+    if head in SHELL_INTERPRETERS or _basename(head) in SHELL_INTERPRETERS:
+        for argument in trimmed[1:]:
+            if argument.startswith("-"):
+                continue
+            if resolves_to_candidate_verifier(argument):
+                return (
+                    f"{role} runs the candidate tree's own verifier through {head!r} "
+                    f"({argument!r}); only {TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
+                )
+            break
+    if head == "find":
+        for index, argument in enumerate(trimmed):
+            if argument in ("-exec", "-execdir", "-ok", "-okdir"):
+                remainder = trimmed[index + 1 :]
+                if remainder and resolves_to_candidate_verifier(remainder[0]):
+                    return (
+                        f"{role} runs the candidate tree's own verifier through find "
+                        f"{argument}; only {TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
+                    )
+            if argument in ("-name", "-iname", "-path", "-wholename"):
+                pattern = trimmed[index + 1] if index + 1 < len(trimmed) else ""
+                if resolves_to_candidate_verifier(pattern):
+                    return (
+                        f"{role} selects the candidate tree's own verifier by name ({pattern!r}) "
+                        f"for {argument}; a selected match is the same file"
+                    )
+    return None
+
+
+def _rubric_invocation_problem(argv: list[str], *, role: str) -> str | None:
+    trimmed = list(argv)
+    while trimmed and (trimmed[0] in SHELL_KEYWORDS or trimmed[0] in SHELL_WRAPPERS):
+        trimmed.pop(0)
+    if not trimmed:
+        return None
+    head = trimmed[0]
+    for hostile in HOSTILE_RUBRIC_PATHS:
+        if head.endswith(hostile):
+            return f"{role} invokes {head!r}; the rubric does not execute in CI"
+        if head in SHELL_INTERPRETERS or _basename(head) in SHELL_INTERPRETERS:
+            for argument in trimmed[1:]:
+                if argument.endswith(hostile):
+                    return f"{role} invokes {argument!r}; the rubric does not execute in CI"
+    return None
+
+
+def _merge_function_tokens(tokens: list[object]) -> list[object]:
+    """Fold `name` `(` `)` into one `name()` word, so a definition is visible."""
+    merged: list[object] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if (
+            isinstance(token, ShellWord)
+            and IDENTIFIER_RE.match(token.resolved)
+            and index + 2 < len(tokens)
+            and tokens[index + 1] == "("
+            and tokens[index + 2] == ")"
+        ):
+            word = ShellWord(token.raw + "()", token.resolved + "()")
+            merged.append(word)
+            index += 3
+            continue
+        merged.append(token)
+        index += 1
+    return merged
+
+
+def analyze_script(
+    text: str,
+    *,
+    env: dict[str, str] | None = None,
+    in_function: bool = False,
+    depth_budget: int = MAX_DYNAMIC_DEPTH,
+    role_prefix: str = "",
+) -> ShellAnalysis:
+    """Walk a shell script and report the commands it proves it runs.
+
+    Control flow is modelled rather than grepped: an `if`/`loop` condition is
+    evaluated, the bodies are conditional, a `case` subject is evaluated and its
+    arms are conditional, a `{ ... }`/`( ... )` group is reached normally, and a
+    function body runs only where the function is called - so it is never counted
+    as part of the plan. A statement after `exit`/`return` in the same block is
+    dead code, which is why `exit 0` followed by the relocation is refused.
+    """
+    analysis = ShellAnalysis()
+    environment: dict[str, str] = {} if env is None else env
+    tokens = _merge_function_tokens(lex_shell(text))
+    frames: list[_Frame] = [_Frame("top")]
+    pending: list[ShellWord] = []
+    expect_redirect = False
+    reported_function = False
+
+    def current_depth() -> int:
+        return sum(1 for frame in frames if frame.kind in CONDITIONAL_FRAME_KINDS)
+
+    def current_reachable() -> bool:
+        return not any(frame.dead for frame in frames)
+
+    def decorated(role: str) -> str:
+        return f"{role_prefix}{role}" if role_prefix else role
+
+    def flush() -> None:
+        nonlocal pending
+        if not pending:
+            return
+        redirects = [
+            _expand(word.resolved, environment) for word in pending if word.redirect_target
+        ]
+        words = [word for word in pending if not word.redirect_target and not word.fd_prefix]
+        pending = []
+        resolved = [_expand(word.resolved, environment) for word in words]
+        index = 0
+        assignments: list[tuple[str, str]] = []
+        while index < len(resolved):
+            match = ASSIGNMENT_RE.match(resolved[index])
+            if match is None:
+                break
+            assignments.append((match.group("name"), resolved[index][match.end() :]))
+            index += 1
+        argv = resolved[index:]
+        while argv and argv[0] in SHELL_KEYWORDS:
+            argv.pop(0)
+        frame_kind = frames[-1].kind
+        role = "a condition" if frame_kind in ("if-cond", "loop-cond") else "a command"
+        inside_function = in_function or frame_kind == "function"
+        command = ShellCommand(
+            argv,
+            " ".join(word.raw for word in words),
+            role=role,
+            depth=current_depth(),
+            reachable=current_reachable(),
+            in_function=inside_function,
+        )
+        command.assignments = dict(assignments)
+        command.redirects = redirects
+        analysis.commands.append(command)
+        for name, value in assignments:
+            environment[name] = value
+        for name, value in assignments:
+            if name != TRACKED_VERIFIER_VARIABLE:
+                continue
+            analysis.bindings.append(value)
+            if value != TRUSTED_VERIFIER_POINTER:
+                analysis.problems.append(
+                    f"{decorated(role)} rebinds {TRACKED_VERIFIER_VARIABLE} to {value!r}; the only "
+                    f"binding of the protected verifier is {TRUSTED_VERIFIER_POINTER!r}"
+                )
+        if argv and argv[0] in DECLARATION_WORDS:
+            for word in resolved[index + 1 :]:
+                declared = ASSIGNMENT_RE.match(word)
+                if declared is not None and declared.group("name") == TRACKED_VERIFIER_VARIABLE:
+                    analysis.problems.append(
+                        f"{decorated(role)} declares or exports {TRACKED_VERIFIER_VARIABLE} "
+                        f"({argv[0]}); the protected pointer is assigned once, in this shell, and "
+                        "is not republished to the environment"
+                    )
+        if argv and argv[0] == "eval":
+            body = " ".join(argv[1:])
+            if depth_budget <= 0:
+                analysis.problems.append(
+                    f"{decorated(role)} nests evaluated text deeper than this guard will follow; a "
+                    "plan that cannot be read is not a plan"
+                )
+            elif body:
+                nested = analyze_script(
+                    body,
+                    env=dict(environment),
+                    in_function=inside_function,
+                    depth_budget=depth_budget - 1,
+                    role_prefix=f"{role_prefix}evaluated text ",
+                )
+                analysis.commands.extend(nested.commands)
+                analysis.problems.extend(nested.problems)
+        if argv and (argv[0] in SHELL_DYNAMIC_FLAGS or _basename(argv[0]) in SHELL_DYNAMIC_FLAGS):
+            if "-c" in argv:
+                position = argv.index("-c")
+                body = argv[position + 1] if position + 1 < len(argv) else ""
+                if depth_budget <= 0:
+                    analysis.problems.append(
+                        f"{decorated(role)} nests an interpreter string deeper than this guard "
+                        "will follow; a plan that cannot be read is not a plan"
+                    )
+                elif body:
+                    nested = analyze_script(
+                        body,
+                        env=dict(environment),
+                        in_function=inside_function,
+                        depth_budget=depth_budget - 1,
+                        role_prefix=f"{role_prefix}interpreter string ",
+                    )
+                    analysis.commands.extend(nested.commands)
+                    analysis.problems.extend(nested.problems)
+        if argv:
+            problem = _invocation_problem(argv, role=decorated(role))
+            if problem is not None:
+                analysis.problems.append(problem)
+            hostile = _rubric_invocation_problem(argv, role=decorated(role))
+            if hostile is not None:
+                analysis.problems.append(hostile)
+            if argv[0] in ("exit", "return") and not inside_function:
+                frames[-1].dead = True
+        for word in words:
+            for substitution in word.substitutions:
+                nested = analyze_script(
+                    substitution,
+                    env=dict(environment),
+                    in_function=inside_function,
+                    depth_budget=max(depth_budget - 1, 0),
+                    role_prefix=f"{role_prefix}substitution ",
+                )
+                analysis.commands.extend(nested.commands)
+                analysis.problems.extend(nested.problems)
+
+    def pop_to(kinds: tuple[str, ...], *, push: str | None = None) -> None:
+        for position in range(len(frames) - 1, 0, -1):
+            if frames[position].kind in kinds:
+                del frames[position:]
+                break
+        if push is not None:
+            frames.append(_Frame(push))
+
+    for token in tokens:
+        if token == "\n":
+            flush()
+            expect_redirect = False
+            continue
+        if isinstance(token, str):
+            if token in REDIRECT_OPERATORS:
+                if pending and pending[-1].resolved.isdigit():
+                    pending.pop()
+                expect_redirect = True
+                continue
+            flush()
+            expect_redirect = False
+            if token in (";", ";;", "&&", "||", "|", "|&", "&"):
+                continue
+            if token == "(":
+                frames.append(_Frame("subshell"))
+                continue
+            if token == ")":
+                if frames[-1].kind == "subshell":
+                    frames.pop()
+                continue
+            if token == "{":
+                if frames[-1].kind != "function":
+                    frames.append(_Frame("group"))
+                continue
+            if token == "}":
+                if frames[-1].kind in ("group", "function"):
+                    frames.pop()
+                continue
+            continue
+        word = token
+        if expect_redirect:
+            word.redirect_target = True
+            expect_redirect = False
+        keyword = word.resolved
+        if keyword == "if":
+            frames.append(_Frame("if-cond"))
+            continue
+        if keyword == "then":
+            pop_to(("if-cond",), push="then")
+            continue
+        if keyword == "elif":
+            pop_to(("then", "else"), push="if-cond")
+            continue
+        if keyword == "else":
+            pop_to(("then",), push="else")
+            continue
+        if keyword == "fi":
+            pop_to(("then", "else", "if-cond"))
+            continue
+        if keyword in ("while", "until"):
+            frames.append(_Frame("loop-cond"))
+            continue
+        if keyword == "for":
+            frames.append(_Frame("for-head"))
+            continue
+        if keyword == "case":
+            frames.append(_Frame("case-head"))
+            continue
+        if keyword == "in" and frames[-1].kind in ("case-head", "for-head"):
+            flush()
+            if frames[-1].kind == "case-head":
+                frames[-1] = _Frame("case-body")
+            continue
+        if keyword == "esac":
+            pop_to(("case-body", "case-head"))
+            continue
+        if keyword == "do":
+            flush()
+            pop_to(("loop-cond", "for-head"), push="loop-body")
+            continue
+        if keyword == "done":
+            pop_to(("loop-body", "loop-cond", "for-head"))
+            continue
+        if FUNCTION_DEFINITION_RE.match(keyword):
+            if not reported_function:
+                analysis.problems.append(
+                    f"{decorated('a command')} declares the shell function {keyword!r}; the "
+                    "approved plan is a list of commands, and a function body is a command this "
+                    "guard cannot prove runs on the path that matters"
+                )
+                reported_function = True
+            frames.append(_Frame("function"))
+            continue
+        pending.append(word)
+    flush()
+    return analysis
+
+
+def analyze_steps(steps: list[Step]) -> list[tuple[int, Step, ShellAnalysis]]:
+    """Analyze each step's script, in order, and keep the step it belongs to."""
+    return [(index, step, analyze_script(step.script())) for index, step in enumerate(steps)]
+
+
+def _matches_relocation(command: ShellCommand) -> bool:
+    return (
+        len(command.argv) == 3
+        and command.argv[0] == "mv"
+        and command.argv[1] == ".trusted-verifier-policy"
+        and command.argv[2] == "${RUNNER_TEMP}/trusted-verifier"
+    )
+
+
+def _matches_ancestry(command: ShellCommand) -> bool:
+    return (
+        len(command.argv) >= 3
+        and command.argv[0] == "git"
+        and command.argv[1] == "merge-base"
+        and command.argv[2] == "--is-ancestor"
+    )
+
+
+def _matches_pointer(command: ShellCommand) -> bool:
+    return (
+        not command.argv
+        and command.assignments.get(TRACKED_VERIFIER_VARIABLE) == TRUSTED_VERIFIER_POINTER
+    )
+
+
+def _matches_probe_seed(command: ShellCommand) -> bool:
+    """A record written into the probe root, so the probe judges content.
+
+    A verifier that fails on an *empty* root proves only that it fails somewhere.
+    Seeding the probe root with a record the protected verifier has to refuse is
+    what makes "PASS there" mean "it ignored --root".
+    """
+    if not command.argv or command.argv[0] not in RECORD_WRITERS:
+        return False
+    return any(path.startswith(EXPECTED_ROOT_PROBE_DIR_VALUE + "/") for path in command.redirects)
+
+
+def _matches_probe(command: ShellCommand) -> bool:
+    return (
+        len(command.argv) == 4
+        and _basename(command.argv[0]) in SHELL_INTERPRETERS
+        and command.argv[1] == TRUSTED_VERIFIER_POINTER
+        and command.argv[2] == "--root"
+        and command.argv[3] == EXPECTED_ROOT_PROBE_DIR_VALUE
+    )
+
+
+def _matches_run(command: ShellCommand) -> bool:
+    return (
+        len(command.argv) == 4
+        and _basename(command.argv[0]) in SHELL_INTERPRETERS
+        and command.argv[1] == TRUSTED_VERIFIER_POINTER
+        and command.argv[2] == "--root"
+        and command.argv[3] == "."
+    )
 
 
 def check_ci(text: str, label: str = CI_PATH) -> list[str]:
     """Require the evidence job's executed steps to run protected policy."""
     problems: list[str] = []
-    lines = job_lines(text, RUBRIC_JOB_ID)
-    if lines is None:
+    jobs = iter_jobs(text)
+    if RUBRIC_JOB_ID not in jobs:
         return [f"{label}: missing the {RUBRIC_JOB_ID!r} evidence job"]
+    lines = jobs[RUBRIC_JOB_ID]
 
     condition = _job_field(lines, "if")
     if condition != EXPECTED_CONDITION:
@@ -513,6 +1189,15 @@ def check_ci(text: str, label: str = CI_PATH) -> list[str]:
     steps = parse_steps(lines)
     if not steps:
         return problems + [f"{label}: the {RUBRIC_JOB_ID} job declares no steps"]
+
+    analyses = analyze_steps(steps)
+    commands: list[tuple[int, Step, ShellCommand]] = [
+        (index, step, command)
+        for index, step, analysis in analyses
+        for command in analysis.commands
+    ]
+    for _index, _step, analysis in analyses:
+        problems.extend(f"{label}: {problem}" for problem in analysis.problems)
 
     # 1. Policy arrives from the protected lane, staged inside the work tree, as a
     #    step field rather than as text somewhere in the job.
@@ -533,81 +1218,104 @@ def check_ci(text: str, label: str = CI_PATH) -> list[str]:
             "from the protected lane"
         )
 
-    # 2. The reviewed plan, as executed shell lines, in this order.
-    executed = _executed_positions(steps)
+    # 2. The reviewed plan, as commands that provably execute, in this order.
+    executable = [
+        (index, step, command) for index, step, command in commands if command.must_run
+    ]
     required = (
-        ("the policy relocation out of the candidate tree", lambda line: line == EXPECTED_POLICY_RELOCATION),
-        ("the ancestry proof", lambda line: EXPECTED_ANCESTRY_PROOF in line),
-        ("the protected verifier pointer", lambda line: line == EXPECTED_VERIFIER_POINTER),
+        ("the policy relocation out of the candidate tree", _matches_relocation),
+        ("the ancestry proof", _matches_ancestry),
+        ("the protected verifier pointer", _matches_pointer),
         (
-            "the executed --root capability probe",
-            lambda line: line.startswith("if " + EXPECTED_ROOT_PROBE_RUN)
-            or line.startswith("if ! " + EXPECTED_ROOT_PROBE_RUN),
+            "a record written into the --root probe root, so the probe judges content",
+            _matches_probe_seed,
         ),
-        ("the protected verifier run at the candidate root", lambda line: line == EXPECTED_RUN),
+        ("the executed --root capability probe", _matches_probe),
+        ("the protected verifier run at the candidate root", _matches_run),
     )
     cursor = 0
     found: dict[str, int] = {}
     for description, predicate in required:
         position = None
-        for offset in range(cursor, len(executed)):
-            if predicate(executed[offset][1]):
+        for offset in range(cursor, len(executable)):
+            if predicate(executable[offset][2]):
                 position = offset
                 break
         if position is None:
             problems.append(
                 f"{label}: the {RUBRIC_JOB_ID} job does not execute {description} "
-                f"({cursor and 'after the previous step, ' or ''}beyond the last required command); "
-                "a step that survives only as a comment runs nothing"
+                f"({'after the previous step, ' if cursor else ''}as a command reached on every "
+                "path); text in a comment, a statically false branch, dead code after an exit or "
+                "a function body runs nothing"
             )
             continue
         found[description] = position
         cursor = position + 1
 
     if policy_checkout is not None and found:
-        first_step = executed[min(found.values())][0]
+        first_step = executable[min(found.values())][0]
         if first_step <= policy_checkout:
             problems.append(
                 f"{label}: the {RUBRIC_JOB_ID} job verifies before it has checked out the "
                 "protected policy"
             )
 
-    # 3. The ancestry proof and the probe must be able to fail. A required command
-    #    whose failure arm exits 0 is a report, not a gate.
-    for description, marker in (
-        ("the ancestry proof", EXPECTED_ANCESTRY_PROOF),
-        ("the --root capability probe", EXPECTED_ROOT_PROBE_RUN),
+    # 3. The protected verifier is bound once, by the pointer, before anything runs
+    #    it. A second binding - an assignment, an `export`, an `eval` written to
+    #    look like one - names a different file than the one the plan verified,
+    #    which is why the probe and the run resolve `verifier` through it.
+    bindings = [binding for _index, _step, analysis in analyses for binding in analysis.bindings]
+    if not bindings:
+        problems.append(
+            f"{label}: the {RUBRIC_JOB_ID} job never binds the protected verifier pointer "
+            f"({TRUSTED_VERIFIER_POINTER!r})"
+        )
+    elif len(bindings) > 1:
+        problems.append(
+            f"{label}: the {RUBRIC_JOB_ID} job binds {TRACKED_VERIFIER_VARIABLE} "
+            f"{len(bindings)} times ({bindings}); the protected pointer is bound once, so the "
+            "probe and the run provably execute the same file"
+        )
+
+    # 4. The ancestry proof and the probe must be able to fail. A required command
+    #    that is not a condition of an `if` with a non-zero exit arm is a report.
+    for description, predicate in (
+        ("the ancestry proof", _matches_ancestry),
+        ("the --root capability probe", _matches_probe),
     ):
-        step_index = next(
-            (index for index, line in executed if marker in line),
+        carrier = next(
+            (
+                (index, step, command)
+                for index, step, command in commands
+                if predicate(command)
+            ),
             None,
         )
-        if step_index is None:
+        if carrier is None:
             continue
-        step_body = steps[step_index].executed()
-        if not any(re.match(r"^exit 1\b", line) for line in step_body):
+        carrier_step, carrier_command = carrier[1], carrier[2]
+        failing_arm = any(
+            command.depth > carrier_command.depth
+            and command.argv
+            and command.argv[0] in ("exit", "return")
+            and (len(command.argv) < 2 or command.argv[1] != "0")
+            for _index, step, command in commands
+            if step is carrier_step
+        )
+        if carrier_command.role != "a condition" or not failing_arm:
             problems.append(
                 f"{label}: the step carrying {description} has no failing arm; a check that "
                 "cannot fail is a report"
             )
 
-    # 4. No step may invoke the candidate tree's own verifier, and the rubric may
-    #    not execute in CI at all. Both are judged by the path a line invokes, so
-    #    `bash x`, `./x`, `sh x`, `exec x` and a bare `x` are one refusal.
-    for index, line in executed:
-        for invocation in _command_invocations(line, CANDIDATE_VERIFIER_PATH):
-            if invocation.startswith(TRUSTED_VERIFIER_HOME):
-                continue
-            problems.append(
-                f"{label}: step {steps[index].name!r} invokes the candidate tree's own verifier "
-                f"({invocation!r}); only {TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
-            )
-        for hostile in HOSTILE_RUBRIC_PATHS:
-            for invocation in _command_invocations(line, hostile):
-                problems.append(
-                    f"{label}: step {steps[index].name!r} invokes {invocation!r}; the rubric does "
-                    "not execute in CI"
-                )
+    # 5. No job may invoke the candidate tree's own verifier, and the rubric may
+    #    not execute in CI at all. Judged per job, on resolved commands, so a
+    #    second job in the same workspace is not a hiding place.
+    for job_id, body in jobs.items():
+        if job_id == RUBRIC_JOB_ID:
+            continue
+        for _index, _step, analysis in analyze_steps(parse_steps(body)):
+            problems.extend(f"{label}: job {job_id}: {problem}" for problem in analysis.problems)
 
     # A required context that reports green for work it did not do can be
     # satisfied while nothing ran. Two spellings did exactly that here.
@@ -731,7 +1439,9 @@ def _canonical_ci() -> str:
         "          fi\n"
         f"          {EXPECTED_ROOT_PROBE_DIR}\n"
         "          rm -rf \"${probe}\"\n"
-        "          mkdir -p \"${probe}\"\n"
+        "          mkdir -p \"${probe}/gov-infra/evidence/records/rubric\"\n"
+        "          printf '%s\\n' '{\"schemaVersion\": 1}' > "
+        "\"${probe}/gov-infra/evidence/records/rubric/default.json\"\n"
         + CANONICAL_PROBE_BLOCK
         + f"          {EXPECTED_RUN}\n"
     )
@@ -907,6 +1617,136 @@ def self_test() -> int:
         refused=True,
     )
 
+    # ADV-680-R1-1. Nine hostile trees that the parsed-step reader accepted. Each
+    # one keeps the required *strings* and makes them non-executing, or makes a
+    # different file execute, so only a guard that models the shell refuses them.
+    relocation_step = (
+        "        run: |\n          set -euo pipefail\n          " + EXPECTED_POLICY_RELOCATION + "\n"
+    )
+
+    def relocate(block: str) -> str:
+        return canonical_ci.replace(relocation_step, block)
+
+    hostile(
+        "ci h7-r2 folded-scalar comment",
+        "the required command folded into a comment by `>`",
+        relocate("        run: >\n          #\n          " + EXPECTED_POLICY_RELOCATION + "\n"),
+        "does not execute the policy relocation",
+    )
+    hostile(
+        "ci h7-r2 exit-0 dead code",
+        "the required command after an unconditional exit",
+        relocate(
+            "        run: |\n          set -euo pipefail\n          exit 0\n          "
+            + EXPECTED_POLICY_RELOCATION
+            + "\n"
+        ),
+        "does not execute the policy relocation",
+    )
+    hostile(
+        "ci h7-r2 if-false wrapper",
+        "the required command inside a statically false branch",
+        relocate(
+            "        run: |\n          set -euo pipefail\n          if false; then\n            "
+            + EXPECTED_POLICY_RELOCATION
+            + "\n          fi\n"
+        ),
+        "does not execute the policy relocation",
+    )
+    for label, rebinding, reason in (
+        (
+            "verifier rebound after the pointer",
+            '          verifier="scripts/evidence/verify-all.sh"\n',
+            "rebinds verifier",
+        ),
+        (
+            "verifier exported",
+            '          export verifier="scripts/evidence/verify-all.sh"\n',
+            "declares or exports verifier",
+        ),
+        (
+            "verifier rebound through eval",
+            "          eval 'verifier=scripts/evidence/verify-all.sh'\n",
+            "rebinds verifier",
+        ),
+    ):
+        hostile(
+            f"ci h7-r2 {label}",
+            "the protected pointer rebound to the candidate tree",
+            canonical_ci.replace(
+                f"          {EXPECTED_RUN}\n", rebinding + f"          {EXPECTED_RUN}\n"
+            ),
+            reason,
+        )
+    hostile(
+        "ci h7-r2 eval invocation",
+        "the candidate verifier executed through eval",
+        canonical_ci.replace(
+            f"          {EXPECTED_RUN}\n",
+            '          eval "bash scripts/evidence/verify-all.sh --root ."\n'
+            f"          {EXPECTED_RUN}\n",
+        ),
+        "runs the candidate tree's own verifier through 'bash'",
+    )
+    hostile(
+        "ci h7-r2 find -exec invocation",
+        "the candidate verifier selected and executed by find",
+        canonical_ci.replace(
+            f"          {EXPECTED_RUN}\n",
+            "          find . -name 'verify-all.sh' -exec bash {} --root . \\;\n"
+            f"          {EXPECTED_RUN}\n",
+        ),
+        "selects the candidate tree's own verifier by name",
+    )
+    hostile(
+        "ci h7-r2 function-wrapped invocation",
+        "the candidate verifier executed from a function body",
+        canonical_ci.replace(
+            f"          {EXPECTED_RUN}\n",
+            '          run_verifier() { bash scripts/evidence/verify-all.sh "$@"; }\n'
+            "          run_verifier --root .\n"
+            f"          {EXPECTED_RUN}\n",
+        ),
+        "declares the shell function",
+    )
+    # Every job in the workflow shares the workspace, so a candidate-verifier
+    # invocation outside the judged job is the same act, and an ordinary step in
+    # another job still passes: the ban is about the file, not about job names.
+    # ADV-680-R1-7. An empty probe root proves only that the verifier fails
+    # somewhere; a verifier that ignores --root passes it by re-verifying its own
+    # records. The probe root now has to carry a record the verifier must refuse.
+    hostile(
+        "ci h7-r2 empty-root capability probe",
+        "the probe root with no record in it",
+        canonical_ci.replace(
+            "          printf '%s\\n' '{\"schemaVersion\": 1}' > "
+            "\"${probe}/gov-infra/evidence/records/rubric/default.json\"\n",
+            "",
+        ),
+        "a record written into the --root probe root",
+    )
+    hostile(
+        "ci h7-r2 candidate verifier in a second job",
+        "the candidate verifier executed from a job the plan does not judge",
+        canonical_ci.replace(
+            "  other:\n    name: other\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: echo other\n",
+            "  other:\n    name: other\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: |\n          bash scripts/evidence/verify-all.sh --root .\n",
+        ),
+        "job other:",
+    )
+    expect(
+        "ci ordinary step in a second job is allowed",
+        check_ci(
+            canonical_ci.replace(
+                "      - run: echo other\n",
+                "      - run: |\n          bash scripts/verify-release-readiness.sh origin/staging HEAD staging\n",
+            )
+        ),
+        refused=False,
+    )
+
     # The invocation ban is by path, not by spelling: every one of these names the
     # same candidate-tree verifier, and the old guard only knew `bash <path>`.
     for label, invocation in (
@@ -917,6 +1757,9 @@ def self_test() -> int:
         ("quoted", 'bash "./scripts/evidence/verify-all.sh"'),
         ("absolute", 'bash "${PWD}/scripts/evidence/verify-all.sh"'),
         ("exec", "exec scripts/evidence/verify-all.sh --root ."),
+        ("bash -c", "bash -c 'bash scripts/evidence/verify-all.sh --root .'"),
+        ("command substitution", "out=\"$(scripts/evidence/verify-all.sh --root .)\""),
+        ("find -name exec", "find . -name verify-all.sh -exec sh {} \\;"),
     ):
         expect(
             f"ci candidate verifier invocation ({label})",

@@ -192,16 +192,17 @@ jobs:
           fi
           # A verifier that does not understand `--root` would ignore it and
           # verify the protected lane's own records -- green for a tree nobody
-          # asked about. Mentioning the flag is not honouring it, so the
-          # capability is executed rather than read: point the protected verifier
-          # at a candidate root that holds nothing, and require it to fail. A
-          # verifier that ignores `--root` re-verifies its own valid records,
-          # passes here, and is refused.
+          # asked about. Mentioning the flag is not honouring it, and failing on
+          # an *empty* root proves only that it fails somewhere, so the capability
+          # is executed against content: the probe root carries a record the
+          # protected verifier has to refuse. A verifier that ignores `--root`
+          # re-verifies its own valid records, passes here, and is refused.
           probe="${RUNNER_TEMP}/root-capability-probe"
           rm -rf "${probe}"
-          mkdir -p "${probe}"
+          mkdir -p "${probe}/gov-infra/evidence/records/rubric"
+          printf '%s\n' '{"schemaVersion": 1, "gate": "rubric"}' > "${probe}/gov-infra/evidence/records/rubric/default.json"
           if bash "${verifier}" --root "${probe}" >/dev/null 2>&1; then
-            echo "rubric: FAIL (the protected staging verifier reported PASS for an empty candidate root at ${probe}, so it ignores --root and verifies its own records; land the split-root verifier on staging before this job can judge a candidate)" >&2
+            echo "rubric: FAIL (the protected staging verifier reported PASS for a candidate root carrying a record it must refuse at ${probe}, so it ignores --root and verifies its own records; land the split-root verifier on staging before this job can judge a candidate)" >&2
             exit 1
           fi
           bash "${verifier}" --root .
