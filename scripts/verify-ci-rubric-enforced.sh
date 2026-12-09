@@ -316,13 +316,46 @@ require_contains \
   '"ts/src/create-templates/index.ts",' \
   "deprecated runtime gate must scan ts/src/create-templates/index.ts"
 
+# A negative assertion over a path nobody can read passes, so each release path
+# is proven present before it is proven clean. `require_not_contains` is also a
+# substring test: an invocation is what has to be absent, and a comment that
+# explains why the command is not used must not turn this red.
+require_release_path_present() {
+  local path="$1"
+  [[ -f "${path}" ]] || fail "release path ${path} is missing, so its release-path assertions would pass for the wrong reason"
+}
+
+require_no_rubric_invocation() {
+  local path="$1"
+  python3 - "${path}" <<'PY'
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+invocation = re.compile(r"^\s*(?:-\s+)?(?:run:\s*)?(?:bash\s+|sh\s+|\./)?(?:make\s+rubric|gov-infra/verifiers/gov-verify-rubric\.sh)\b")
+problems = []
+for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    if line.lstrip().startswith("#"):
+        continue
+    if invocation.match(line):
+        problems.append(f"{path}:{lineno}: {line.strip()}")
+if problems:
+    print("release path invokes the rubric:", *problems, sep="\n- ", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
 for release_path in \
   ".github/workflows/prerelease.yml" \
   ".github/workflows/release.yml" \
   "scripts/build-release-assets.sh" \
   "scripts/render-release-notes.sh"; do
-  require_not_contains "${release_path}" "make rubric" "full rubric must not run in release build/publish paths"
-  require_not_contains "${release_path}" "gov-infra/verifiers/gov-verify-rubric.sh" "full rubric must not run in release build/publish paths"
+  require_release_path_present "${release_path}"
+  require_no_rubric_invocation "${release_path}" ||
+    fail "${release_path}: full rubric must not run in release build/publish paths"
   require_not_contains "${release_path}" "Verify deterministic builds" "deterministic builds must not be a release build/publish path"
   require_not_contains "${release_path}" "scripts/verify-deterministic-builds.sh" "release build/publish paths must not run deterministic builds"
 done
