@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -7,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { discoverTree } from './lib/tree.mjs';
-import { rawHttpChunks, readLog, waitForLogLine } from './lib/runtime.mjs';
+import { RunError, rawHttpChunks, readLog, runCommand, waitForLogLine } from './lib/runtime.mjs';
 import { validateLedger, validateManifest } from './lib/manifest.mjs';
 import {
   assertIncrementalStream,
@@ -611,4 +612,78 @@ test('a storage row must use the runner for its kind', async () => {
   row.runner = 'isr-real-storage';
   const result = validateManifest(root, manifest, await discoverTree(root));
   assert.match(messages(result), /storage kind sidecar must use runner strict-csp-real-storage/);
+});
+
+// --- Non-shell command execution (CodeQL alert #33) --------------------------
+//
+// `runCommand` hands a command and its arguments to `spawn` as separate values
+// and states `shell: false`. Node's default is already `shell: false`, but a
+// default is not a statement, so the invariant is now written at the call site
+// and these controls hold it to its word.
+//
+// The metacharacter control discriminates rather than merely passing. With a
+// shell in the path the same argv is concatenated into one command line: the
+// shell splits on `;`, runs the embedded `touch`, hands the child a different
+// argument and its own stdout changes. Nothing here spawns that shell to show
+// it - the absent side effect is the proof.
+
+test('runCommand runs an ordinary command with no shell and reports its stdout', async () => {
+  const { stdout, stderr } = await runCommand({
+    command: process.execPath,
+    args: ['-e', 'process.stdout.write("ordinary")'],
+    label: 'ordinary command',
+  });
+  assert.equal(stdout, 'ordinary');
+  assert.equal(stderr, '');
+});
+
+test('runCommand passes shell syntax through as one argument, uninterpreted', async () => {
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), 'facetheory-non-shell-'));
+  const sentinel = path.join(sandbox, 'sentinel');
+  // One argument carrying every construct a shell would act on: sequencing,
+  // command substitution, quoting, a glob and spaces.
+  const hostile = `literal; touch ${sentinel}; $(touch ${sentinel}) \`touch ${sentinel}\` * "q" 'q'`;
+  try {
+    const { stdout } = await runCommand({
+      command: process.execPath,
+      args: [
+        '-e',
+        'process.stdout.write(JSON.stringify(process.argv.slice(1)))',
+        hostile,
+      ],
+      label: 'metacharacter argument',
+    });
+    assert.deepEqual(JSON.parse(stdout), [hostile]);
+    assert.equal(existsSync(sentinel), false, 'no shell ran the embedded command');
+  } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('a failing command still fails, so the non-shell path is not swallowing errors', async () => {
+  await assert.rejects(
+    runCommand({
+      command: process.execPath,
+      args: ['-e', 'process.stderr.write("boom"); process.exit(3)'],
+      label: 'failing command',
+    }),
+    (error) => {
+      assert.ok(error instanceof RunError);
+      assert.match(error.message, /failing command exited with code 3/);
+      assert.match(error.output, /boom/);
+      return true;
+    },
+  );
+});
+
+test('no local harness spawn enables a shell, and runCommand states shell: false', async () => {
+  const source = await readFile(path.join(ROOT, 'scripts/local/lib/runtime.mjs'), 'utf8');
+  const code = source
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n');
+  assert.doesNotMatch(code, /shell\s*:\s*true/, 'a spawn may not enable a shell');
+  const body = code.slice(code.indexOf('export async function runCommand'));
+  const options = body.slice(body.indexOf('spawn(command, args'));
+  assert.match(options.slice(0, 200), /shell\s*:\s*false/);
 });
