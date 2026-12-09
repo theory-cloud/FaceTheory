@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--container-inspect", required=True)
     parser.add_argument("--network-inspect", default=None)
-    parser.add_argument("--egress", required=True, choices=["none", "restricted"])
+    parser.add_argument("--egress", required=True, choices=["none", "restricted", "nat"])
     parser.add_argument("--network-name", default="")
     parser.add_argument("--source-root", required=True)
     parser.add_argument("--evidence-root", required=True)
@@ -124,10 +124,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.egress == "restricted" and not args.network_name:
+    if args.egress != "none" and not args.network_name:
         print(
-            "container-readback: FAIL (a restricted profile names no network, so the container "
-            "cannot be on an encoded one)",
+            "container-readback: FAIL (a profile that declares egress names no network, so the "
+            "container cannot be on an encoded one)",
             file=sys.stderr,
         )
         return EXIT_FAIL
@@ -200,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     # option that puts NAT or a host binding back, a declared subnet, and no peer
     # but this container. A real non-internal NAT bridge carrying the encoded name
     # fails on the properties rather than on the name.
-    if args.egress == "restricted":
+    if args.egress != "none":
         if not args.network_inspect:
             problems.append(
                 "the profile restricts egress but no network inspect was read, so the network "
@@ -208,9 +208,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             network = load_document(args.network_inspect, "network inspect")
-            problems.extend(
-                isolation.network_inspect_errors(network, owner=facts["name"], allowed_peers=())
+            check = (
+                isolation.network_inspect_errors
+                if args.egress == "restricted"
+                else isolation.network_nat_errors
             )
+            problems.extend(check(network, owner=facts["name"], allowed_peers=()))
             ipam = ((network.get("IPAM") or {}).get("Config") or [{}])
             observation += (
                 f" networkName={args.network_name} internal={network.get('Internal')!r} "

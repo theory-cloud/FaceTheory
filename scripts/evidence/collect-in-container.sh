@@ -102,10 +102,10 @@ if not platform:
 # is how a container ends up with whatever egress the host happened to have.
 isolation = declaration.get("isolation") or {}
 egress = str(isolation.get("networkEgress") or "")
-if egress not in ("none", "restricted"):
+if egress not in ("none", "restricted", "nat"):
     raise SystemExit(
         f"collect-in-container: FAIL (profile {profile!r} must declare isolation.networkEgress "
-        "as 'none' or 'restricted'; no default is assumed)"
+        "as 'none', 'restricted' or 'nat'; no default is assumed)"
     )
 network = str(isolation.get("networkName") or "")
 if egress == "restricted" and not network:
@@ -117,6 +117,11 @@ if egress == "none" and network:
     raise SystemExit(
         f"collect-in-container: FAIL (profile {profile!r} declares networkEgress 'none' with a "
         "networkName; the two declarations contradict each other)"
+    )
+if egress != "none" and not network:
+    raise SystemExit(
+        f"collect-in-container: FAIL (profile {profile!r} declares networkEgress {egress!r} "
+        "without isolation.networkName, so the network it runs on is not encoded"
     )
 print(
     image,
@@ -203,7 +208,7 @@ for name in "${credential_sentinels[@]}"; do
 done
 
 network_args=(--network none)
-if [[ "${network_egress}" == "restricted" ]]; then
+if [[ "${network_egress}" != "none" ]]; then
   network_args=(--network "${network_name}")
 fi
 
@@ -247,9 +252,13 @@ fi
 
 # A declared network that does not exist would otherwise surface as a daemon
 # error mid-collection; name the encoded policy and how to satisfy it instead.
-if [[ "${network_egress}" == "restricted" ]]; then
+if [[ "${network_egress}" != "none" ]]; then
   if ! docker network inspect "${network_name}" >/dev/null 2>&1; then
-    echo "collect-in-container: FAIL (the profile's encoded egress network '${network_name}' does not exist on this container runtime; create it with 'docker network create --driver bridge --internal ${network_name}', which is what makes it internal, or change the profile's isolation declaration)" >&2
+    if [[ "${network_egress}" == "restricted" ]]; then
+      echo "collect-in-container: FAIL (the profile's encoded egress network '${network_name}' does not exist on this container runtime; create it with 'docker network create --driver bridge --internal ${network_name}', which is what makes it internal, or change the profile's isolation declaration)" >&2
+    else
+      echo "collect-in-container: FAIL (the profile's encoded egress network '${network_name}' does not exist on this container runtime; create it with 'docker network create --driver bridge ${network_name}', which is a user-defined bridge rather than the daemon default 'bridge', or change the profile's isolation declaration)" >&2
+    fi
     exit 1
   fi
 fi
@@ -359,7 +368,7 @@ docker inspect --type container "${container_id}" >"${inspect_json}"
 # mode: the encoded name is not the property. A non-internal bridge of the same
 # name carries NAT, and a name-only check accepted it before ADV-680-R1-2.
 network_json=""
-if [[ "${network_egress}" == "restricted" ]]; then
+if [[ "${network_egress}" != "none" ]]; then
   network_json="$(mktemp)"
   docker network inspect "${network_name}" >"${network_json}"
 fi
@@ -380,7 +389,7 @@ readback_args=(
   --log-root "${repo_root}/${local_log_directory}"
   "${scrub_env_args[@]}"
 )
-if [[ "${network_egress}" == "restricted" ]]; then
+if [[ "${network_egress}" != "none" ]]; then
   readback_args+=(--network-name "${network_name}" --network-inspect "${network_json}")
 fi
 

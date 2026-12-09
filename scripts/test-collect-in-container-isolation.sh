@@ -231,11 +231,12 @@ FIXTURES
 }
 
 readback_case() {
-  # readback_case LABEL pass|refuse NEEDLE MUTATION
+  # readback_case LABEL pass|refuse NEEDLE MUTATION [EGRESS]
   local label="$1"
   local expectation="$2"
   local needle="$3"
   local mutation="$4"
+  local egress="${5:-restricted}"
   local output status
   cases=$((cases + 1))
   write_readback_fixtures "${mutation}"
@@ -243,7 +244,7 @@ readback_case() {
   output="$(python3 "${readback}" \
     --container-inspect "${readback_dir}/container.json" \
     --network-inspect "${readback_dir}/network.json" \
-    --egress restricted \
+    --egress "${egress}" \
     --network-name facetheory-evidence-egress \
     --source-root /srcroot \
     --evidence-root /srcroot/gov-infra/evidence/records \
@@ -294,6 +295,27 @@ readback_case "a mount outside the reviewed set is refused" \
 readback_case "a credential that reached the container is refused" \
   refuse "credentials reached the container" \
   'scope["container"]["Config"]["Env"].append("AWS_ACCESS_KEY_ID=leaked")'
+
+# The collector's own profiles declare `nat`, because their commands install
+# dependencies and no-egress would not be truthful for them. That declaration is
+# verified from the daemon too: a user-defined bridge is accepted, and the shape
+# that would make the claim false - the daemon default, an internal network, a
+# host binding, disabled masquerading - is refused by name.
+nat_bridge='scope["network"]["Internal"] = False'
+readback_case "a declared egress network that is the user-defined bridge passes" \
+  pass "" "${nat_bridge}" nat
+readback_case "an egress network that is actually internal is refused" \
+  refuse "a declared egress network is not internal" \
+  'scope["network"]["Internal"] = True' nat
+readback_case "an egress network named after the daemon default is refused" \
+  refuse "is a daemon default" \
+  'scope["network"]["Internal"] = False; scope["network"]["Name"] = "bridge"' nat
+readback_case "an egress network that disables masquerading is refused" \
+  refuse "disables masquerading" \
+  'scope["network"]["Internal"] = False; scope["network"]["Options"] = {"com.docker.network.bridge.enable_ip_masquerade": "false"}' nat
+readback_case "an egress network publishing a host binding is refused" \
+  refuse "untrusted option" \
+  'scope["network"]["Internal"] = False; scope["network"]["Options"] = {"com.docker.network.bridge.host_binding_ipv4": "0.0.0.0"}' nat
 
 # 10. The remediation for a missing network has to produce an internal network:
 #     `docker network create --driver bridge` alone creates a NAT bridge.

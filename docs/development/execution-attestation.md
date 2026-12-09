@@ -130,6 +130,15 @@ declared subnet, and only the plan's own container plus the peers the profile
 declares. A network that is merely *named* `bridge` is the daemon default and
 carries NAT, so it derives `reachable`.
 
+The collector's profiles are the other declaration: their commands install
+dependencies and fetch pinned toolchains, so no-egress is not truthful for them.
+They declare `nat`, and `network_nat_errors` verifies that declaration from the
+daemon - a user-defined bridge that is not the daemon default `bridge`, not
+internal, no host binding, masquerading not disabled, one subnet, and no peer but
+this container. Refusing the disagreement in both directions is what keeps the two
+modes from drifting into each other: a `nat` profile on an internal network and a
+`restricted` profile on a NAT bridge are both refusals.
+
 The gateway address is *not* refused. Docker assigns an IPAM gateway inside an
 internal network's own subnet, and it is an address on that subnet rather than a
 route off the host; refusing it refused every real `--internal` network and left
@@ -233,8 +242,8 @@ in the two places it runs. Measured on this tree:
 
 | Environment | Execution-isolation controls | Why |
 | --- | --- | --- |
-| Runtime-reachable host (a container runtime is present) | 107 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
-| Inside the containment (`--network none`, no runtime reachable) | 104 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
+| Runtime-reachable host (a container runtime is present) | 113 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
+| Inside the containment (`--network none`, no runtime reachable) | 110 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
 
 The lane does not assert either figure. It reads the count each record's own log
 reports for the gate that produced it and prints "controls executed in this

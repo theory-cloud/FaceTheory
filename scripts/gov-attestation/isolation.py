@@ -926,6 +926,126 @@ def network_inspect_errors(
     return errors
 
 
+def network_nat_errors(
+    network: dict[str, Any],
+    *,
+    owner: str = "",
+    allowed_peers: tuple[str, ...] | None = None,
+) -> list[str]:
+    """Every property a declared *egress* network needs, read from the daemon.
+
+    The attestation containment claims `restricted`: an internal network with no
+    path off the subnet. The gate collector is a different claim. Its commands
+    install dependencies (`npm ci`) and fetch pinned toolchains, so no-egress is
+    not truthful for them; the profile declares `nat` instead, and this is the
+    property set that makes the declaration checkable rather than a name - a
+    dedicated user-defined bridge, not the daemon default `bridge`, with the flags
+    and options that would publish a host binding refused, masquerading not
+    disabled, one subnet, and no peer but the plan's own container.
+
+    `Internal` must be *false*. A network that is internal cannot be the declared
+    egress path, and refusing the disagreement in both directions is what keeps
+    the two modes from drifting into one another.
+    """
+    errors: list[str] = []
+    if not isinstance(network, dict):
+        return ["the network description is not an object"]
+    name = network.get("Name")
+    if not isinstance(name, str) or not name:
+        errors.append(
+            "the network description carries no Name, so it cannot be the declared network"
+        )
+        name = ""
+    elif name in (NETWORK_MODE_NONE, "bridge", "host"):
+        errors.append(
+            f"the network {name!r} is a daemon default, not a declared egress network"
+        )
+    if "Internal" not in network:
+        errors.append(
+            f"the network {name!r} does not report Internal, so it cannot prove it is not internal"
+        )
+    elif network.get("Internal") is not False:
+        errors.append(
+            f"the network {name!r} reports Internal={network.get('Internal')!r}, but a declared "
+            "egress network is not internal"
+        )
+    driver = network.get("Driver")
+    if not isinstance(driver, str) or not driver:
+        errors.append(f"the network {name!r} does not report a Driver")
+    elif driver != "bridge" or driver in UNTRUSTED_NETWORK_DRIVERS:
+        errors.append(f"the network {name!r} uses driver {driver!r}, not 'bridge'")
+    for flag in ("EnableIPv6", "Attachable", "Ingress"):
+        value = network.get(flag)
+        if value is not None and value is not False:
+            errors.append(f"the network {name!r} sets {flag}={value!r}")
+    options = network.get("Options")
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        errors.append(f"the network {name!r} carries options that are not an object")
+        options = {}
+    for key, value in sorted(options.items()):
+        lowered = str(key).lower()
+        if any(lowered.startswith(prefix) for prefix in UNTRUSTED_NETWORK_OPTION_PREFIXES):
+            errors.append(f"the network {name!r} sets the untrusted option {key}={value!r}")
+    masquerade = str(
+        options.get("com.docker.network.bridge.enable_ip_masquerade", "")
+    ).lower()
+    if masquerade in ("false", "0", "no"):
+        errors.append(
+            f"the network {name!r} disables masquerading, so its container has no route to the "
+            "registry the declared egress exists for"
+        )
+    ipam = network.get("IPAM")
+    if not isinstance(ipam, dict):
+        errors.append(f"the network {name!r} does not report IPAM, so it declares no subnet")
+        ipam = {}
+    configs = ipam.get("Config")
+    if not isinstance(configs, list):
+        errors.append(
+            f"the network {name!r} reports IPAM.Config as {type(configs).__name__}, not a list"
+        )
+        configs = []
+    subnets = [
+        str(entry["Subnet"])
+        for entry in configs
+        if isinstance(entry, dict) and entry.get("Subnet")
+    ]
+    if not subnets:
+        errors.append(f"the network {name!r} declares no subnet, so it has no topology to prove")
+    containers = network.get("Containers")
+    if containers is None:
+        containers = {}
+    if not isinstance(containers, dict):
+        errors.append(
+            f"the network {name!r} reports Containers as {type(containers).__name__}, not a mapping"
+        )
+        containers = {}
+    owner_name = str(owner or network.get("owner") or "")
+    allowed = (
+        tuple(str(peer) for peer in network.get("allowedPeers") or ())
+        if allowed_peers is None
+        else tuple(str(peer) for peer in allowed_peers)
+    )
+    peers: list[str] = []
+    for key, value in sorted(containers.items()):
+        peers.append(str((value or {}).get("Name") or key) if isinstance(value, dict) else str(value))
+    unexpected = [
+        peer
+        for peer in peers
+        if peer != owner_name
+        and peer not in allowed
+        and not (not owner_name and len(peers) == 1)
+    ]
+    if unexpected:
+        errors.append(
+            f"the network {name!r} carries containers outside allowedPeers "
+            f"{sorted(allowed)}: {unexpected}; the declared egress network carries this "
+            "containment and nothing else"
+        )
+    return errors
+
+
 def container_network_errors(
     container: dict[str, Any], *, network_mode: str, network_name: str = ""
 ) -> list[str]:

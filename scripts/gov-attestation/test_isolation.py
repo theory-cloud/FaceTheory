@@ -615,6 +615,72 @@ def main() -> int:
                 detail=f"expected {needle!r}, got {errors}",
             )
 
+        # The collector's profiles declare the other egress mode: a dedicated
+        # user-defined bridge, because their commands install dependencies. The
+        # declaration is verified from the daemon, not from the name - the daemon
+        # default is refused, a network that is actually internal contradicts the
+        # declaration, and a published host binding or disabled masquerading would
+        # make the claim false.
+        nat_network = {
+            "Name": "facetheory-evidence-egress",
+            "Driver": "bridge",
+            "Internal": False,
+            "EnableIPv6": False,
+            "Attachable": False,
+            "Ingress": False,
+            "Options": {},
+            "IPAM": {"Config": [{"Subnet": "172.22.0.0/16", "Gateway": "172.22.0.1"}]},
+            "Containers": {"abc": {"Name": "facetheory-plan-container"}},
+        }
+        suite.expect(
+            "an ordinary user-defined egress bridge passes the declared-egress readback",
+            passed=not isolation.network_nat_errors(
+                nat_network, owner="facetheory-plan-container"
+            ),
+            detail="; ".join(
+                isolation.network_nat_errors(nat_network, owner="facetheory-plan-container")
+            ),
+        )
+        for label, mutate_network, needle in (
+            (
+                "actually internal",
+                lambda network: network.__setitem__("Internal", True),
+                "a declared egress network is not internal",
+            ),
+            (
+                "named after the daemon default",
+                lambda network: network.__setitem__("Name", "bridge"),
+                "is a daemon default",
+            ),
+            (
+                "disabling masquerading",
+                lambda network: network["Options"].update(
+                    {"com.docker.network.bridge.enable_ip_masquerade": "false"}
+                ),
+                "disables masquerading",
+            ),
+            (
+                "publishing a host binding",
+                lambda network: network["Options"].update(
+                    {"com.docker.network.bridge.host_binding_ipv4": "0.0.0.0"}
+                ),
+                "untrusted option",
+            ),
+            (
+                "carrying an undeclared peer",
+                lambda network: network["Containers"].update({"def": {"Name": "someone-else"}}),
+                "outside allowedPeers",
+            ),
+        ):
+            duplicate = json.loads(json.dumps(nat_network))
+            mutate_network(duplicate)
+            errors = isolation.network_nat_errors(duplicate, owner="facetheory-plan-container")
+            suite.expect(
+                f"an egress network {label} is refused by the declared-egress readback",
+                passed=any(needle in error for error in errors),
+                detail=f"expected {needle!r}, got {errors}",
+            )
+
         # The container's own host surfaces: each was accepted before this fix.
         base_container = {
             "networkMode": "none",
