@@ -351,19 +351,34 @@ def export_tree(repo: Path, head_sha: str, destination: Path) -> None:
     tar_path.write_bytes(archive.stdout)
     try:
         with tarfile.open(tar_path) as handle:
+            # Every member is written here rather than extracted: the archive is
+            # ours, but `git archive` content is still source content, and a
+            # member that names `../..` or a symlink must never be able to write
+            # outside the workspace. Directories, regular files and nothing else.
+            root = destination.resolve()
             for member in handle.getmembers():
-                target = (destination / member.name).resolve()
+                target = (root / member.name).resolve()
                 require(
-                    str(target).startswith(str(destination.resolve())),
+                    str(target) == str(root) or str(target).startswith(str(root) + "/"),
                     "source-unbound",
                     f"archive member escapes the workspace: {member.name}",
                 )
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
                 require(
-                    member.isfile() or member.isdir(),
+                    member.isfile(),
                     "source-unbound",
                     f"archive member is not a regular file or directory: {member.name}",
                 )
-            handle.extractall(destination)
+                source = handle.extractfile(member)
+                require(
+                    source is not None,
+                    "source-unbound",
+                    f"archive member has no readable content: {member.name}",
+                )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(source.read())
     finally:
         tar_path.unlink(missing_ok=True)
 
