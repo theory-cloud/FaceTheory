@@ -82,7 +82,6 @@ POLICY_CHECKOUT_REF_KEY = "ref"
 POLICY_CHECKOUT_REF_VALUE = "refs/heads/staging"
 POLICY_CHECKOUT_PATH_KEY = "path"
 POLICY_CHECKOUT_PATH_VALUE = ".trusted-verifier-policy"
-POLICY_STAGING_DIR = ".trusted-verifier-policy"
 EXPECTED_POLICY_RELOCATION = 'mv .trusted-verifier-policy "${RUNNER_TEMP}/trusted-verifier"'
 EXPECTED_VERIFIER_POINTER = (
     'verifier="${RUNNER_TEMP}/trusted-verifier/scripts/evidence/verify-all.sh"'
@@ -408,8 +407,6 @@ SHELL_KEYWORDS = frozenset(
         "for",
         "case",
         "esac",
-        "{{",
-        "}}",
         "sudo",
         "env",
         "exec",
@@ -422,7 +419,7 @@ SHELL_KEYWORDS = frozenset(
     }
 )
 SHELL_INTERPRETERS = frozenset(
-    {"bash", "sh", "dash", "zsh", "ksh", "source", ".", "python", "python3", "node", "run"}
+    {"bash", "sh", "dash", "zsh", "ksh", "source", ".", "python", "python3", "node"}
 )
 ASSIGNMENT_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)=")
 
@@ -476,13 +473,11 @@ def _command_invocations(line: str, path: str) -> list[str]:
         while index < len(words):
             word = words[index]
             target = _target_path(word)
-            if target.endswith(path) and not ASSIGNMENT_RE.match(word):
-                invocations.append(target)
-                break
             if target.endswith(path):
-                # An assignment whose value is the path is not an invocation,
-                # but it is how the trusted pointer is spelled; the run that
-                # uses it is judged on its own.
+                # `NAME=<path>` is how the trusted pointer is spelled, not an
+                # invocation; the run that uses it is judged on its own.
+                if not ASSIGNMENT_RE.match(word):
+                    invocations.append(target)
                 break
             if word in SHELL_INTERPRETERS or target in SHELL_INTERPRETERS:
                 interpreter = target
