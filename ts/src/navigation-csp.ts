@@ -143,6 +143,110 @@ export interface FaceCspSnapshotContent {
 export type FaceNavigationCspMarkupShape = 'parsed-serialized' | 'fetched-bytes';
 
 /**
+ * The screening verdict an injectable content slice carries.
+ *
+ * A snapshot on its own cannot be screened after the fact: the question a screen
+ * answers — *would the destination's own policy have blocked this?* — needs the
+ * destination's policy, and only the caller that read the response has it. So the
+ * trust boundary is a verdict, recorded by a producer that had the policy and
+ * required before anything is injected:
+ *
+ * - `screened` — the destination declared a policy, it was read, and this content
+ *   cleared it. The policy travels with the verdict so the sink can screen again.
+ * - `no-destination-policy` — the destination declared none, so nothing constrains
+ *   what it serves. This is a verdict, not a skip: the producer looked and found
+ *   nothing to enforce.
+ *
+ * Absent, neither holds: nobody looked. That is not a third verdict a sink may
+ * accept — it is the state `<sink>` refuses, naming the two compositions that
+ * record one.
+ */
+export type FaceNavigationCspScreening = 'screened' | 'no-destination-policy';
+
+/** The verdict fields an injectable content slice carries alongside its content. */
+export interface FaceNavigationCspScreenVerdict {
+  /** The destination policy this content cleared. Present only when `cspScreening` is `'screened'`. */
+  csp?: FaceCspInlinePolicy;
+  /** The verdict the producer recorded, or absent when no producer recorded one. */
+  cspScreening?: FaceNavigationCspScreening;
+}
+
+/**
+ * Screens a content slice against a destination `Content-Security-Policy` header
+ * and returns the verdict the slice must carry from then on.
+ *
+ * `null` — and an empty or blank header — means the destination declared no
+ * policy, so the verdict is `no-destination-policy` rather than a screen with
+ * nothing to read. A header that does declare a policy screens the content, and a
+ * violation throws before the caller can attach the verdict: a snapshot that
+ * fails the screen is never constructible through this function.
+ *
+ * This is the one place a verdict is produced, so `fetchFaceNavigationSnapshot`,
+ * `parseFaceNavigationSnapshot` and `snapshotFaceDocument` cannot drift into
+ * recording different verdicts for the same destination.
+ */
+export function screenFaceNavigationCspContent(
+  content: FaceCspSnapshotContent,
+  contentSecurityPolicy: string | null | undefined,
+): { csp?: FaceCspInlinePolicy; cspScreening: FaceNavigationCspScreening } {
+  const policy = cspInlinePolicyFromHeader(contentSecurityPolicy);
+  if (policy === null) return { cspScreening: 'no-destination-policy' };
+  validateFaceNavigationCspSnapshot(content, policy);
+  return { csp: policy, cspScreening: 'screened' };
+}
+
+/**
+ * The injection guard: refuses an injectable content slice that carries no
+ * screening verdict, and re-screens every slice it does admit.
+ *
+ * Re-screening at the sink is deliberate. A snapshot is a plain mutable object, so
+ * screening when it was produced and injecting later is a time-of-check/
+ * time-of-use gap; the bytes reach the document here, so the destination policy is
+ * enforced here. The screen is idempotent — it is the same pure reading of the
+ * same strings — so a snapshot that passed once passes again, and one mutated into
+ * a violation after the screen is refused rather than revived.
+ *
+ * `contentSecurityPolicy` lets the sink caller declare the destination policy
+ * itself, which is the second composition that records a verdict: a consumer that
+ * read the response without going through `fetchFaceNavigationSnapshot` passes the
+ * header it already holds instead of a pre-recorded verdict.
+ */
+export function ensureFaceNavigationCspScreening(
+  content: FaceCspSnapshotContent,
+  verdict: FaceNavigationCspScreenVerdict,
+  options: {
+    /** The destination header value the sink caller is declaring, if any. */
+    contentSecurityPolicy?: string | null;
+    /** The sink the refusal is attributed to, for the message. */
+    sink: string;
+  },
+): void {
+  if (options.contentSecurityPolicy !== undefined) {
+    const policy = cspInlinePolicyFromHeader(options.contentSecurityPolicy);
+    if (policy !== null) validateFaceNavigationCspSnapshot(content, policy);
+    return;
+  }
+
+  if (verdict.csp !== undefined) {
+    if (verdict.cspScreening !== 'screened') {
+      throw new Error(
+        `FaceTheory SPA navigation refused to inject content whose screening verdict disagrees with itself at ${options.sink}: a destination policy is recorded without the 'screened' verdict, so the content may have cleared a policy it was never screened against`,
+      );
+    }
+    validateFaceNavigationCspSnapshot(content, verdict.csp);
+    return;
+  }
+
+  // A destination that declared no policy constrains nothing: the content is what
+  // that destination itself would have served.
+  if (verdict.cspScreening === 'no-destination-policy') return;
+
+  throw new Error(
+    `FaceTheory SPA navigation refused to inject content with no destination-policy verdict at ${options.sink}: nothing has decided whether this content is what the destination's Content-Security-Policy permits, and content a destination policy blocks must not be revived under a weaker shell policy. Record a verdict where the destination response is read — parseFaceNavigationSnapshot(html, { contentSecurityPolicy }) or snapshotFaceDocument(document, { contentSecurityPolicy }) — or declare the policy at the sink: applyFaceNavigationSnapshot(snapshot, { contentSecurityPolicy }). Pass null when the destination declared no Content-Security-Policy.`,
+  );
+}
+
+/**
  * The character references an HTML serializer writes into an attribute value, and
  * therefore the only ones serialized parsed markup can carry.
  *

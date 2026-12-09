@@ -245,6 +245,10 @@ test('spa helpers: apply snapshots preserves the shell when a view container exi
           </body>
         </html>`,
       {
+        // The fixture stands in for a destination that declared no
+        // Content-Security-Policy; the snapshot records that verdict and stays
+        // injectable.
+        contentSecurityPolicy: null,
         parser: new currentDom.window.DOMParser(),
         url: 'http://localhost/next',
         viewSelector: DEFAULT_FACE_VIEW_SELECTOR,
@@ -812,6 +816,10 @@ test('spa helpers: loadFaceNavigationModule rejects cross-origin bootstrap modul
           </body>
         </html>`,
       {
+        // The fixture stands in for a destination that declared no
+        // Content-Security-Policy; the snapshot records that verdict and stays
+        // injectable.
+        contentSecurityPolicy: null,
         parser: new dom.window.DOMParser(),
         url: 'http://localhost/next',
         viewSelector: DEFAULT_FACE_VIEW_SELECTOR,
@@ -855,6 +863,10 @@ test('spa helpers: head sync drops id-only hydration markers and never revives l
           <body><main data-facetheory-view><p>Next</p></main></body>
         </html>`,
       {
+        // The fixture stands in for a destination that declared no
+        // Content-Security-Policy; the snapshot records that verdict and stays
+        // injectable.
+        contentSecurityPolicy: null,
         parser: new currentDom.window.DOMParser(),
         url: 'http://localhost/next',
         viewSelector: DEFAULT_FACE_VIEW_SELECTOR,
@@ -908,6 +920,10 @@ test('spa helpers: head sync keeps typed JSON hydration markers readable and ine
           <body><main data-facetheory-view><p>Typed</p></main></body>
         </html>`,
       {
+        // The fixture stands in for a destination that declared no
+        // Content-Security-Policy; the snapshot records that verdict and stays
+        // injectable.
+        contentSecurityPolicy: null,
         parser: new currentDom.window.DOMParser(),
         url: 'http://localhost/typed',
         viewSelector: DEFAULT_FACE_VIEW_SELECTOR,

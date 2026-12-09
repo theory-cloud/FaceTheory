@@ -138,6 +138,55 @@ The ordinary parsed journey is unchanged, and is the intended path: `fetch` pars
 the response before the screen sees it, and the destination's own complied-with policy
 passes untouched.
 
+### The parsed-snapshot trust boundary
+
+Screening needs the destination's policy, and only the caller that read the
+destination response holds it. A snapshot on its own therefore cannot be screened
+after the fact, and `parseFaceNavigationSnapshot` does not pretend otherwise: it
+records a **verdict** — `snapshot.cspScreening` — and an injection requires one.
+
+- `'screened'` — the destination declared a `Content-Security-Policy`, it was read,
+  the content cleared it, and the derived policy travels on `snapshot.csp`.
+- `'no-destination-policy'` — the destination declared none, so nothing constrains
+  what it serves. This is a verdict, not a skip: the caller looked and found nothing
+  to enforce.
+- absent — nobody looked. `applyFaceNavigationSnapshot` refuses the snapshot with an
+  error that names both compositions which record a verdict, so the framework's own
+  fetch path is not the only way to be screened.
+
+There are two ways to record one, and both take the header value as read (or `null`
+when the destination declares no policy):
+
+```typescript
+// Parse-time: the parse screens and records the verdict on the snapshot.
+const snapshot = parseFaceNavigationSnapshot(html, {
+  contentSecurityPolicy: response.headers.get('content-security-policy'),
+});
+
+// Sink-time: declare it where the content is injected instead.
+applyFaceNavigationSnapshot(snapshot, {
+  contentSecurityPolicy: response.headers.get('content-security-policy'),
+});
+```
+
+`snapshotFaceDocument(document, { contentSecurityPolicy })` takes the same option for
+a document the caller has already parsed, and `fetchFaceNavigationSnapshot` is
+unchanged in use: it hands the response header to that parse, so the fetch
+composition and a self-fetching caller are one screening path rather than two.
+
+**This is a breaking change** for a caller that parsed a response itself, carried no
+policy, and injected the snapshot: it now refuses instead of injecting unscreened
+content. Pass the header you already hold — or `null`, when the destination really
+declares none.
+
+The sink also re-screens against the policy the snapshot carries immediately before
+it writes. A snapshot is a plain mutable object, so screening when it was produced and
+injecting later is a time-of-check/time-of-use gap; the sink is where the markup
+actually reaches the document. The screen is a pure reading of the same strings, so a
+screened snapshot passes again unchanged and one mutated into a violation after the
+screen is refused. The refusal happens before the first DOM mutation, so a refused
+injection leaves the document as it was.
+
 The default controller reports a refusal through `onError`; use that hook to fall
 back to a full page load (`window.location.assign(url)`) when the destination
 legitimately needs content its own policy blocks. Report-only headers never
