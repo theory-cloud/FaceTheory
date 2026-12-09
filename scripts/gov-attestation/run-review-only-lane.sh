@@ -225,12 +225,37 @@ PY
 
 python3 - "${bundle}/attestation.json" "${bundle}/execution.json" "${GITHUB_STEP_SUMMARY:-}" "${run_facts:+api}" <<'PY'
 import json
+import re
 import sys
+from pathlib import Path
 
 attestation = json.load(open(sys.argv[1], encoding="utf-8"))
 execution = json.load(open(sys.argv[2], encoding="utf-8"))
 summary_path = sys.argv[3]
 run_readback_derived = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else "no-facts"
+
+# How many controls actually executed *here* is an environment fact, not a
+# constant: the isolation suite runs three more controls when a container runtime
+# is reachable than when it is contained itself, because the container-topology
+# checks have nothing to inspect without a runtime. The count is therefore read
+# from the log of each record this execution produced, so the number in the
+# summary is the number that ran in this containment.
+log_dir = Path(sys.argv[1]).parent / "logs"
+control_counts = []
+for record in attestation.get("records") or []:
+    log_path = log_dir / f"{record['gate']}-{record['profile']}.log"
+    try:
+        text = log_path.read_text(encoding="utf-8")
+    except OSError:
+        continue
+    match = re.search(r"PASS \((\d+) ", text)
+    if match:
+        control_counts.append(f"{record['gate']}={match.group(1)}")
+controls_line = (
+    "- controls executed in this containment: " + ", ".join(control_counts)
+    if control_counts
+    else "- controls executed in this containment: not reported"
+)
 runner = execution["execution"]["runner"]
 network = execution["execution"]["isolation"].get("network") or {}
 records = ", ".join(f"{item['gate']}/{item['profile']}={item['status']}" for item in attestation["records"])
@@ -246,6 +271,7 @@ lines = [
     f"- verifier ancestry observed: `{str(attestation['attestation']['verification']['protected_ref_readback']['verifier_checkout_ancestor']).lower()}`",
     f"- artifact manifest: `{attestation['inputs']['manifest_sha256']}`",
     f"- records: {records}",
+    controls_line,
     f"- isolation observed: host home mounted "
     f"`{str(execution['execution']['isolation']['hostHomeMounted']).lower()}`, host socket mounted "
     f"`{str(execution['execution']['isolation']['hostSocketMounted']).lower()}`, credential variables "

@@ -73,12 +73,14 @@ two repositories run one primitive rather than two formats:
 | `isolation.py` | Fresh workspace, allowlisted environment, sentinel probes, the encoded containment, the negative egress probe, plan validation, digest-bound execution. |
 | `isolation-profile.json` | The encoded containment: the digest-pinned image, `networkEgress: none`, the `--network none` container and the probes a run must satisfy. |
 | `producer.py` | The isolated execution producer: runs the plan, writes records, logs, manifest and a review-only attestation. |
+| `run_readback.py` | Reads the run back from the run API and derives the runner kind from those facts; refuses a claimed kind that disagrees. |
 | `consumer.py` | The fail-closed consumer: `--require review-only` or `--require merge-eligible`. |
 | `plan/review-only.json` | The digest-bound command plan the producer executes. |
 | `run-review-only-lane.sh` | Produce and verify, end to end, and print what was bound. |
 
 Controls live beside them (`test_attestation.py`, `test_consumer.py`,
-`test_isolation.py`, `test_split_root.py`) and run for real:
+`test_isolation.py`, `test_split_root.py`, `test_runner_kind.py`) and run for
+real:
 
 ```bash
 bash scripts/verify-attestation.sh
@@ -117,6 +119,25 @@ container runtime there is no containment — the producer refuses with
 `isolation-runtime-unavailable` rather than labelling the host context — so the
 isolation controls require a container runtime and fail closed without one.
 
+### The runner kind is derived, never labelled
+
+`execution.runner.kind` is a statement about authority, so it cannot be an
+argument. `run_readback.py` reads the run from GitHub's own record — the run's
+workflow path, event, run attempt, head and the job's runner labels — and derives
+the kind from those facts before the producer writes anything:
+
+- without facts only `isolated_local_container` exists;
+- a protected kind claimed without facts is refused as `runner-kind-unproven`;
+- a claim that disagrees with the facts is refused as `runner-kind-forged`;
+- `fresh_ci_container`, and with it the `protected_attestation_workflow` trust
+  class, needs **both** the encoded protected producer workflow path and a
+  GitHub-hosted runner. A hosted runner alone does not reach it, and a
+  self-hosted label never does.
+
+The producer refuses facts naming another run, attempt, head or event, so an older
+attempt cannot certify a re-run. `test_runner_kind.py` drives the shipped readback
+through a fake `gh` and proves each of those refusals, including the forged label.
+
 That is why the evidence is review-only, why `acceptance.merge_eligible` is
 `false`, and why the consumer refuses a merge requirement on it.
 
@@ -124,10 +145,14 @@ A merge-eligible attestation needs `protected_attestation_workflow`, a verifier
 checkout from a protected ref with proven ancestry, an independent readback of the
 run, attempt, head, tree and artifact manifest, and a verified `pull_request`
 source on `refs/pull/<n>/head`. The policy names
-`.github/workflows/ci.yml#evidence-attestation-protected` for that producer; no
-such job exists in this tree, so the consumer refuses any document claiming the
-protected class with `protected-workflow-absent`. That refusal is the honest
-state until the producer is enabled.
+`.github/workflows/ci.yml#evidence-attestation-protected` for that producer. No
+such job exists in this tree yet, so the consumer refuses any document claiming
+the protected class with `protected-workflow-absent`; the runner kind and the
+trust class are now derived from the run API rather than asserted, which is the
+part a pin-changing pull request could otherwise self-certify. Enabling the
+protected producer as a merge authority is a separate, reviewed step: it must land
+on the protected ref before it judges a candidate, and the candidate that lands it
+still reports review-only evidence.
 
 ## The pending-policy bootstrap
 
@@ -138,6 +163,21 @@ eligibility gets `BLOCKED` (`protected-policy-pending`) instead of a pass, and
 only when it opts in with `--bootstrap-ref`. `BLOCKED` is a non-zero exit and is
 never treated as green. The tolerance closes the moment the protected ref carries
 the policy path (`bootstrap-closed`).
+
+## Acceptance evidence: what ran, and where
+
+The controls are not one number, because the isolation suite is not the same size
+in the two places it runs. Measured on this tree:
+
+| Environment | Execution-isolation controls | Why |
+| --- | --- | --- |
+| Runtime-reachable host (a container runtime is present) | 64 | The three container-topology controls have a container to inspect: network mode, endpoints, port bindings, mounts, capabilities, security options. |
+| Inside the containment (`--network none`, no runtime reachable) | 61 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
+
+The lane does not assert either figure. It reads the count each record's own log
+reports for the gate that produced it and prints "controls executed in this
+containment" in the job summary, so the number a reviewer reads is the number that
+ran in that environment — not a constant that drifts from it.
 
 ## Boundaries
 
