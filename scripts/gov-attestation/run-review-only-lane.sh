@@ -36,6 +36,7 @@ runner_kind="${FACETHEORY_ATTESTATION_RUNNER_KIND:-isolated_local_container}"
 source_ref="${FACETHEORY_ATTESTATION_REF:-}"
 source_event="${FACETHEORY_ATTESTATION_EVENT:-}"
 run_id="${GITHUB_RUN_ID:-}"
+source_sha="${FACETHEORY_ATTESTATION_SOURCE_SHA:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --repo) repo="$2"; shift 2 ;;
     --protected-ref) protected_ref="$2"; shift 2 ;;
     --runner-kind) runner_kind="$2"; shift 2 ;;
+    --source-sha) source_sha="$2"; shift 2 ;;
     --ref) source_ref="$2"; shift 2 ;;
     --event) source_event="$2"; shift 2 ;;
     --run-id) run_id="$2"; shift 2 ;;
@@ -63,8 +65,22 @@ fail() {
 }
 
 repo="$(cd "${repo}" && pwd -P)"
-head_sha="$(git -C "${repo}" rev-parse HEAD)"
-tree_sha="$(git -C "${repo}" rev-parse 'HEAD^{tree}')"
+
+# The candidate head this evidence binds. CI names it explicitly because the job
+# checks out the pull-request merge ref (as every job here does) while the
+# evidence must bind the head commit the pull request proposes.
+if [[ -z "${source_sha}" ]]; then
+  source_sha="$(git -C "${repo}" rev-parse HEAD)"
+fi
+case "${source_sha}" in
+  ????????????????????????????????????????) ;;
+  *) fail "source-sha-invalid: --source-sha must be a 40-character commit id" ;;
+esac
+if ! git -C "${repo}" cat-file -e "${source_sha}^{commit}" 2>/dev/null; then
+  fail "source-sha-unavailable: ${source_sha} is not in this checkout; fetch the candidate head"
+fi
+head_sha="${source_sha}"
+tree_sha="$(git -C "${repo}" rev-parse "${source_sha}^{tree}")"
 
 # The source this execution names. A pull request names its own head ref; a
 # local run names the branch it is on and is classified `local`, which the
@@ -121,6 +137,7 @@ producer_args=(
   --out "${bundle}"
   --workspace-root "${work_root}"
   --repo "${repo}"
+  --source-sha "${source_sha}"
   --ref "${source_ref}"
   --event "${source_event}"
   --protected-ref "${protected_ref}"

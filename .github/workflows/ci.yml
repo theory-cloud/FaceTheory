@@ -162,16 +162,23 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout the candidate head
+      # The default checkout, exactly like every other job here: the pull-request
+      # ref, with no credentials persisted and no secret in scope. The candidate
+      # head is fetched by name below and named explicitly to the producer, so the
+      # evidence binds the head commit this pull request proposes rather than the
+      # merge commit the checkout happens to produce.
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The candidate head, not the pull-request merge commit: the attestation
-          # binds the exact head and tree this PR proposes.
-          ref: refs/pull/${{ github.event.pull_request.number }}/head
           persist-credentials: false
-      - name: Fetch the protected lane this evidence descends from
-        run: git fetch --no-tags origin "+refs/heads/staging:refs/remotes/origin/staging"
+      - name: Fetch the candidate head and the protected lane
+        run: |
+          git fetch --no-tags origin \
+            "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/candidate-head" \
+            "+refs/heads/staging:refs/remotes/origin/staging"
       - name: Run the execution-attestation controls
         run: bash scripts/verify-attestation.sh
       - name: Produce and verify the review-only attestation
+        env:
+          FACETHEORY_ATTESTATION_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/gov-attestation/run-review-only-lane.sh --runner-kind fresh_ci_container

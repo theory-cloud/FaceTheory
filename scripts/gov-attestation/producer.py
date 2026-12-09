@@ -262,6 +262,15 @@ def main(argv: list[str] | None = None) -> int:
         help="fresh-workspace root; defaults to a new system temporary directory",
     )
     parser.add_argument(
+        "--source-sha",
+        default=None,
+        help=(
+            "the exact commit this execution attests (defaults to HEAD). CI checks out the "
+            "pull-request merge ref and names the candidate head here, so the evidence binds the "
+            "head commit rather than the merge commit the checkout happened to produce"
+        ),
+    )
+    parser.add_argument(
         "--ref", default=None, help="source ref this execution names (defaults to HEAD's ref)"
     )
     parser.add_argument(
@@ -299,8 +308,13 @@ def main(argv: list[str] | None = None) -> int:
         policy = attestation.load_policy()
         schema = attestation.load_schema(policy=policy)
         plan = isolation.load_plan(Path(args.plan))
-        head = git(repo, "rev-parse", "HEAD")
-        tree = git(repo, "rev-parse", "HEAD^{tree}")
+        head = args.source_sha or git(repo, "rev-parse", "HEAD")
+        isolation.require(
+            len(head) == 40,
+            "source-unbound",
+            f"--source-sha must be a 40-character commit id, got {head!r}",
+        )
+        tree = git(repo, "rev-parse", f"{head}^{{tree}}")
         ref = args.ref or git(repo, "rev-parse", "--symbolic-full-name", "HEAD") or "HEAD"
         event_name = args.event or ("pull_request" if ref.startswith("refs/pull/") else "local")
         try:
