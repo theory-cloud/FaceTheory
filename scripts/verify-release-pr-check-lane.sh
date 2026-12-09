@@ -110,32 +110,87 @@ REVIEW_ACTIVITIES = {"submitted", "edited", "dismissed"}
 REVIEW_EVENT_NAMES = ("pull_request_review", "pull_request_review_comment")
 
 
-def condition_keeps_review_event(raw: str) -> tuple[bool, str]:
-    """Return (safe, reason) for a job-level `if:` expression.
+BLOCK_SCALAR_VALUES = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
+# The review activity a job-level condition may name, and the ones that make a
+# required context skip rather than report. `approved` is in this set because the
+# head rule has to run for *every* submitted review: a context that only reports
+# on approval leaves a stale green behind when the approval is later dismissed.
+REVIEW_STATES = ("approved", "changes_requested", "dismissed", "commented", "pending")
+PAYLOAD_CONJUNCT = re.compile(r"github\.event\.(?:review|pull_request)\.[A-Za-z_.]+")
 
-    Safe means no spelling in the expression can make the job skip the
-    code-owner review: no negation, no constant false, and a positive equality
-    or containment test on the review event itself.
+
+def job_level_conditions(body: list[str]) -> list[str]:
+    """Every job-level `if:` on a job, under any YAML spelling.
+
+    `if :` (a space before the colon), a quoted key and a block scalar are all
+    the same key to YAML, so they are all read here. A key this reader could not
+    see is a condition it could not refuse, which is how a disjunction that
+    excluded the code-owner review used to pass.
+    """
+    found: list[str] = []
+    index = 0
+    while index < len(body):
+        line = body[index]
+        match = re.match(r"^    (?:if|[\"']if[\"'])[ \t]*:[ \t]*(?P<value>.*)$", line)
+        index += 1
+        if match is None:
+            continue
+        value = match.group("value").strip()
+        if value not in BLOCK_SCALAR_VALUES:
+            found.append(value)
+            continue
+        collected: list[str] = []
+        while index < len(body):
+            candidate = body[index]
+            if candidate.strip() and not candidate.startswith("      "):
+                break
+            if candidate.strip():
+                collected.append(candidate.strip())
+            index += 1
+        found.append(" ".join(collected))
+    return found
+
+
+def review_condition_errors(raw: str) -> list[str]:
+    """Why this job-level condition is not the approved one, term by term.
+
+    The approved plan for the promoting job carries no job-level condition at
+    all: the lane decision inside the job is what scopes a run, and the job always
+    reports. A condition can therefore only take work away, so each reading of it
+    is refused - and the specific defect is named first, so the refusal is about
+    the term that broke it rather than about the presence of a condition.
     """
     expression = raw.strip()
     if expression.startswith("${{") and expression.endswith("}}"):
         expression = expression[3:-2].strip()
     if not expression:
-        return False, "the condition is empty"
+        return ["it is empty"]
+    errors: list[str] = []
+    states = re.findall(r"['\"](?P<state>" + "|".join(REVIEW_STATES) + r")['\"]", expression)
+    if PAYLOAD_CONJUNCT.search(expression) and states:
+        errors.append(
+            "it narrows the code-owner activity set to "
+            + ", ".join(sorted(set(states)))
+            + ", so a submitted review that is later dismissed, or one that asks for "
+            "changes, would leave this context reported or never reported at all"
+        )
     if "!" in expression:
-        return False, "it negates a term"
+        errors.append("it negates a term")
     if re.search(r"(?<![A-Za-z0-9_-])(false|0)(?![A-Za-z0-9_-])", expression):
-        return False, "it carries a constant-false term"
-    positive = re.search(
-        r"github\.event_name\s*==\s*['\"]pull_request_review(_comment)?['\"]",
-        expression,
-    ) or re.search(
-        r"contains\s*\(\s*github\.event_name\s*,\s*['\"]pull_request_review(_comment)?['\"]\s*\)",
-        expression,
-    )
-    if not positive:
-        return False, "it carries no positive test on the review event"
-    return True, ""
+        errors.append("it carries a constant-false term")
+    named_review = [name for name in REVIEW_EVENT_NAMES if name in expression]
+    if not errors:
+        if named_review:
+            errors.append(
+                "it is still a condition on the review event, and the approved plan carries "
+                "none: the base-branch decision inside the job is what scopes a run"
+            )
+        else:
+            errors.append(
+                "a job-level condition is not part of the approved plan; it can only take "
+                "work away from a job that must always report this context"
+            )
+    return errors
 
 
 def event_block(name: str) -> list[str] | None:
@@ -244,22 +299,19 @@ else:
 job_block: list[str] | None = block_under(f"  {job}:")
 
 if job_block is not None:
-    for line in job_block:
-        condition = re.match(r"^    if:[ \t]*(.+?)[ \t]*$", line)
-        if condition is None:
-            continue
-        # A job-level condition is accepted only when every reading of it keeps
-        # the review event eligible. Naming the event is not enough: `!=` on the
-        # event, a `false &&` conjunct and a negated term all name it while
-        # excluding it, and each of those used to pass this guard.
-        safe, reason = condition_keeps_review_event(condition.group(1))
-        if not safe:
+    # A job-level condition is read under every YAML spelling and judged by its
+    # parsed terms. Naming the event is not enough: `!=` on the event, a `false &&`
+    # conjunct, a payload conjunct that narrows the activity set, and a key
+    # spelled `if :` all name or hide the review event while excluding it, and
+    # each of those used to pass this guard.
+    for condition in job_level_conditions(job_block):
+        reasons = review_condition_errors(condition)
+        if reasons:
             fail(
-                f"job {job} carries `if: {condition.group(1)}`, which can exclude "
-                f"pull_request_review ({reason}), so the code-owner review would "
-                f"never report {context}"
+                f"job {job} carries a job-level condition `{condition}`, which can exclude "
+                f"pull_request_review: " + "; ".join(reasons) + f", so the code-owner review "
+                f"would never report {context}"
             )
-        break
 
 for problem in problems:
     print(problem)
@@ -710,6 +762,85 @@ path.write_text(
 PY
   expect_fixture_failure "a reporting job that excludes the review event fails" \
     "can exclude pull_request_review" "${fixture}"
+
+  # 11d. ADV-680-R0-3. A condition can name the review event and still exclude
+  #      the review that matters. A payload conjunct on the review's own state
+  #      narrows the activity set, so the approval that makes this context a
+  #      required check never runs the job, and a later dismissal leaves an old
+  #      green behind. Each narrowing is refused by the state it names.
+  add_job_condition() {
+    local fixture="$1"
+    local condition="$2"
+    python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" "${condition}" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+condition = sys.argv[2]
+text = path.read_text(encoding="utf-8")
+anchor = "  promotion-hygiene:\n    name: promotion-hygiene\n"
+path.write_text(
+    text.replace(anchor, anchor + "    " + condition + "\n", 1), encoding="utf-8"
+)
+PY
+  }
+
+  for state in dismissed changes_requested approved; do
+    fixture="$(new_fixture "review-state-narrowed-to-${state}")"
+    add_job_condition "${fixture}" \
+      "if: github.event_name == 'pull_request_review' && github.event.review.state == '${state}'"
+    expect_fixture_failure \
+      "a reporting job whose review condition is narrowed to ${state} fails" \
+      "narrows the code-owner activity set to ${state}" "${fixture}"
+  done
+
+  # 11e. YAML spelling is not a way to hide the condition: `if :` with a space
+  #      before the colon and a quoted key are the same key to YAML, and both
+  #      escaped the old scan entirely, so the job was skipped in silence.
+  fixture="$(new_fixture review-condition-if-space-colon)"
+  add_job_condition "${fixture}" "if : github.event.review.state == 'dismissed'"
+  expect_fixture_failure "a reporting job condition spelled 'if :' fails" \
+    "narrows the code-owner activity set to dismissed" "${fixture}"
+
+  fixture="$(new_fixture review-condition-quoted-key)"
+  add_job_condition "${fixture}" "\"if\": github.event.review.state == 'changes_requested'"
+  expect_fixture_failure "a reporting job condition under a quoted key fails" \
+    "narrows the code-owner activity set to changes_requested" "${fixture}"
+
+  # 11f. A block scalar is one expression over several lines, and the whole of it
+  #      is parsed. Reading only the first line was reading a different plan.
+  fixture="$(new_fixture review-condition-block-scalar)"
+  python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+anchor = "  promotion-hygiene:\n    name: promotion-hygiene\n"
+path.write_text(
+    text.replace(
+        anchor,
+        anchor
+        + "    if: >-\n"
+        + "      github.event_name == 'pull_request_review' &&\n"
+        + "      github.event.review.state == 'dismissed'\n",
+        1,
+    ),
+    encoding="utf-8",
+)
+PY
+  expect_fixture_failure "a reporting job condition in a block scalar fails" \
+    "narrows the code-owner activity set to dismissed" "${fixture}"
+
+  # A positive control: the approved plan carries no job-level condition, and the
+  # in-job lane decision is what scopes a run, so the faithful copy must still
+  # pass after every refusal above.
+  cases=$((cases + 1))
+  if ! bash "${guard}" --root "${baseline}" >/dev/null 2>&1; then
+    echo "release-pr-check-lane self-test: FAIL (the accepted plan stopped passing)" >&2
+    exit 1
+  fi
+  echo "release-pr-check-lane self-test: PASS the accepted plan carries no job-level condition"
 
   echo "release-pr-check-lane self-test: PASS (${cases} cases)"
 }
