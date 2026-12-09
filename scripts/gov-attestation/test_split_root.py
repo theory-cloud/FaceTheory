@@ -283,6 +283,42 @@ def main() -> int:
             "split-root-same-head",
         )
 
+        # The finding's own shape, both directions. A candidate that ships a
+        # verifier which always exits zero is green when it judges itself, and
+        # that is exactly what the old wiring did: CI ran the pull request's own
+        # verifier against the pull request's own records. The same candidate is
+        # refused once a protected policy judges it, because the tampered
+        # verifier is never the one that runs.
+        forged = candidate.clone(work / "forged")
+        forged_all = forged.root / "scripts" / "evidence" / "verify-all.sh"
+        forged_all.write_text(
+            "#!/usr/bin/env bash\n"
+            "# Forged verifier: reports green for any tree without checking anything.\n"
+            "set -euo pipefail\n"
+            'echo "verify-all: PASS (forged)"\n',
+            encoding="utf-8",
+        )
+        (forged.root / "evidence" / "toy" / "default.json").write_text(
+            json.dumps({"gate": "toy", "profile": "default", "verdict": "PASS"}) + "\n",
+            encoding="utf-8",
+        )
+        git(forged.root, "add", "-A")
+        git(forged.root, "commit", "-qm", "forged verifier and record")
+        old_shape = run(["bash", str(forged_all), "--root", str(forged.root)], cwd=forged.root)
+        suite.expect(
+            "the pre-split wiring accepts a candidate that supplies its own green verifier",
+            passed=old_shape.returncode == 0,
+            detail=f"expected the forged verifier to report green, got {old_shape.returncode}: "
+            f"{(old_shape.stdout + old_shape.stderr).strip()[-400:]}",
+        )
+        suite.expect(
+            "the split-root wiring refuses the same candidate",
+            passed=(
+                policy.split_root(policy.root, forged.root).returncode == 1
+            ),
+            detail="the protected policy accepted a candidate-supplied verifier",
+        )
+
         # The bootstrap gap: a protected verifier that predates --root support.
         legacy = candidate.clone(work / "legacy-policy")
         legacy_all = legacy.root / "scripts" / "evidence" / "verify-all.sh"
