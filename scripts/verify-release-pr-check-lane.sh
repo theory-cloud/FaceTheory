@@ -25,9 +25,15 @@ set -euo pipefail
 #   4. each required context also has an eligible-event path for that base: the
 #      code-owner review of the pull request starts the same workflow on the
 #      reviewed head (`pull_request_review: [submitted]`), and the reporting job
-#      carries no `if:` that could skip it. A dispatched run never satisfies a
-#      required status check, so without this path the lane would look green and
-#      gate nothing;
+#      carries no `if:` that could skip it. The `jobs:` map is resolved as YAML
+#      rather than scanned as lines, so a condition spelled at a deeper
+#      indentation, under a quoted key, in a block scalar or inside an inline
+#      flow mapping is read too, and every job the reporting job reaches through
+#      its transitive `needs` is judged as well: a condition on one of those
+#      skips the reporting job just as surely, and a skipped job reports no
+#      context, so skip-never-green holds across the whole closure. A dispatched
+#      run never satisfies a required status check, so without this path the lane
+#      would look green and gate nothing;
 #   5. no workflow reintroduces a release-please token fallback: the lane runs on
 #      the built-in token only.
 #
@@ -98,7 +104,8 @@ path = Path(sys.argv[1])
 base = sys.argv[2]
 context = sys.argv[3]
 job = sys.argv[4]
-lines = path.read_text(encoding="utf-8").splitlines()
+text = path.read_text(encoding="utf-8")
+lines = text.splitlines()
 problems: list[str] = []
 
 
@@ -110,7 +117,11 @@ REVIEW_ACTIVITIES = {"submitted", "edited", "dismissed"}
 REVIEW_EVENT_NAMES = ("pull_request_review", "pull_request_review_comment")
 
 
-BLOCK_SCALAR_VALUES = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
+BLOCK_SCALAR_MARKS = "|>"
+# A job id is a two-space key of `jobs:`, so a job's own keys sit at four spaces.
+# That is what the messages below call the file's convention; the judgement
+# itself is structural and does not depend on it.
+JOB_KEY_INDENTATION = 4
 # The review activity a job-level condition may name, and the ones that make a
 # required context skip rather than report. `approved` is in this set because the
 # head rule has to run for *every* submitted review: a context that only reports
@@ -119,36 +130,602 @@ REVIEW_STATES = ("approved", "changes_requested", "dismissed", "commented", "pen
 PAYLOAD_CONJUNCT = re.compile(r"github\.event\.(?:review|pull_request)\.[A-Za-z_.]+")
 
 
-def job_level_conditions(body: list[str]) -> list[str]:
-    """Every job-level `if:` on a job, under any YAML spelling.
+# A job-level condition is not a line that happens to start with `if:` at four
+# spaces: it is a key of the job's mapping, and YAML lets that mapping be written
+# at any consistent indentation, as an inline flow mapping, with a quoted key, or
+# with the expression in a block scalar. A line reader sees none of those, so it
+# certified jobs that GitHub skips -- and a skipped job reports no context. The
+# reader below resolves the workflow's structure instead, with no dependency
+# beyond the standard library: block mappings at any consistent indentation, block
+# sequences, flow mappings and sequences (including across lines), quoted keys,
+# comments, and block scalars.
+class ReaderError(Exception):
+    """A shape this reader cannot resolve.
 
-    `if :` (a space before the colon), a quoted key and a block scalar are all
-    the same key to YAML, so they are all read here. A key this reader could not
-    see is a condition it could not refuse, which is how a disjunction that
-    excluded the code-owner review used to pass.
+    A shape it cannot read is a shape it refuses: a job whose mapping cannot be
+    resolved is a job whose condition cannot be proved absent, and a condition
+    that cannot be proved absent is a run that can be skipped in silence.
     """
-    found: list[str] = []
+
+
+class YMap:
+    """A YAML mapping, and the shape it was written in.
+
+    `style` is `block` or `flow`; `indent` is the column a block mapping's keys
+    start at. Every occurrence of a key is kept, so a job that spells a key twice
+    is judged on both readings rather than the last one only.
+    """
+
+    def __init__(self, style: str, indent: int) -> None:
+        self.style = style
+        self.indent = indent
+        self.entries: list[tuple[str, object]] = []
+
+    def add(self, key: str, value: object) -> None:
+        self.entries.append((key, value))
+
+    def all(self, key: str) -> list[object]:
+        return [value for name, value in self.entries if name == key]
+
+    def keys(self) -> list[str]:
+        return [name for name, _value in self.entries]
+
+    def last(self, key: str) -> object:
+        found = self.all(key)
+        return found[-1] if found else None
+
+
+class YSeq:
+    """A YAML sequence: a block `- item` list, or an inline `[a, b]` list."""
+
+    def __init__(self, style: str) -> None:
+        self.style = style
+        self.items: list[object] = []
+
+
+def strip_comment(text: str) -> str:
+    """Drop a trailing `#` comment, respecting quoted scalars."""
+    quote = ""
     index = 0
-    while index < len(body):
-        line = body[index]
-        match = re.match(r"^    (?:if|[\"']if[\"'])[ \t]*:[ \t]*(?P<value>.*)$", line)
-        index += 1
-        if match is None:
-            continue
-        value = match.group("value").strip()
-        if value not in BLOCK_SCALAR_VALUES:
-            found.append(value)
-            continue
-        collected: list[str] = []
-        while index < len(body):
-            candidate = body[index]
-            if candidate.strip() and not candidate.startswith("      "):
-                break
-            if candidate.strip():
-                collected.append(candidate.strip())
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
             index += 1
-        found.append(" ".join(collected))
+            continue
+        if char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or text[index - 1] in " \t"):
+            return text[:index].rstrip()
+        index += 1
+    return text.rstrip()
+
+
+def unquote(text: str) -> str:
+    """The scalar a quoted key or value holds."""
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        body = text[1:-1]
+        if text[0] == "'":
+            return body.replace("''", "'")
+        return body.replace('\\"', '"').replace("\\\\", "\\")
+    return text
+
+
+def split_key(text: str) -> tuple[str, str] | None:
+    """`key: rest`, or None when this line is not a mapping entry."""
+    depth = 0
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in "\"'":
+            quote = char
+            index += 1
+            continue
+        if char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+        elif char == ":" and depth == 0:
+            # A key separator is a colon followed by a space or the line end;
+            # `if :` is the same key to YAML, so the key is stripped.
+            if text[index + 1 : index + 2] in ("", " ", "\t"):
+                return unquote(text[:index].strip()), text[index + 1 :]
+        index += 1
+    return None
+
+
+class FlowReader:
+    """A reader for one flow collection, accumulated across its lines."""
+
+    def __init__(self, text: str, where: str) -> None:
+        self.text = text
+        self.pos = 0
+        self.where = where
+
+    def read(self) -> object:
+        value = self.value()
+        self.skip_space()
+        if self.pos != len(self.text):
+            raise ReaderError(f"trailing text after a flow value ({self.where})")
+        return value
+
+    def skip_space(self) -> None:
+        while self.pos < len(self.text) and self.text[self.pos] in " \t":
+            self.pos += 1
+
+    def value(self) -> object:
+        self.skip_space()
+        if self.pos >= len(self.text):
+            return ""
+        char = self.text[self.pos]
+        if char == "{":
+            return self.mapping()
+        if char == "[":
+            return self.sequence()
+        if char in "\"'":
+            return self.quoted()
+        return self.plain()
+
+    def key(self) -> str:
+        self.skip_space()
+        if self.pos >= len(self.text):
+            raise ReaderError(f"a flow mapping ends without a key ({self.where})")
+        if self.text[self.pos] in "\"'":
+            return self.quoted()
+        start = self.pos
+        while self.pos < len(self.text) and self.text[self.pos] not in ":,}":
+            self.pos += 1
+        return self.text[start : self.pos].strip()
+
+    def plain(self) -> str:
+        start = self.pos
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if char in ",}]":
+                break
+            if char == ":" and self.text[self.pos + 1 : self.pos + 2] in ("", " ", "\t"):
+                break
+            if char == "#" and self.pos > start and self.text[self.pos - 1] in " \t":
+                break
+            self.pos += 1
+        return strip_comment(self.text[start : self.pos]).strip()
+
+    def quoted(self) -> str:
+        quote = self.text[self.pos]
+        self.pos += 1
+        collected: list[str] = []
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if quote == "'" and char == "'":
+                if self.text[self.pos + 1 : self.pos + 2] == "'":
+                    collected.append("'")
+                    self.pos += 2
+                    continue
+                self.pos += 1
+                return "".join(collected)
+            if quote == '"' and char == "\\":
+                collected.append(self.text[self.pos + 1 : self.pos + 2])
+                self.pos += 2
+                continue
+            if quote == '"' and char == '"':
+                self.pos += 1
+                return "".join(collected)
+            collected.append(char)
+            self.pos += 1
+        raise ReaderError(f"an unterminated quoted scalar ({self.where})")
+
+    def mapping(self) -> YMap:
+        self.pos += 1
+        node = YMap("flow", -1)
+        while True:
+            self.skip_space()
+            if self.pos < len(self.text) and self.text[self.pos] == "}":
+                self.pos += 1
+                return node
+            name = self.key()
+            self.skip_space()
+            value: object = ""
+            if self.pos < len(self.text) and self.text[self.pos] == ":":
+                self.pos += 1
+                value = self.value()
+            node.add(name, value)
+            self.skip_space()
+            if self.pos >= len(self.text):
+                raise ReaderError(f"a flow mapping is not closed ({self.where})")
+            char = self.text[self.pos]
+            if char == ",":
+                self.pos += 1
+                continue
+            if char == "}":
+                self.pos += 1
+                return node
+            raise ReaderError(f"a flow mapping holds unexpected text ({self.where})")
+
+    def sequence(self) -> YSeq:
+        self.pos += 1
+        node = YSeq("flow")
+        while True:
+            self.skip_space()
+            if self.pos < len(self.text) and self.text[self.pos] == "]":
+                self.pos += 1
+                return node
+            node.items.append(self.value())
+            self.skip_space()
+            if self.pos >= len(self.text):
+                raise ReaderError(f"a flow sequence is not closed ({self.where})")
+            char = self.text[self.pos]
+            if char == ",":
+                self.pos += 1
+                continue
+            if char == "]":
+                self.pos += 1
+                return node
+            raise ReaderError(f"a flow sequence holds unexpected text ({self.where})")
+
+
+def flow_complete(text: str) -> bool:
+    """Whether a flow collection has closed, counting brackets outside quotes."""
+    depth = 0
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if quote == '"' and char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                if quote == "'" and text[index + 1 : index + 2] == "'":
+                    index += 2
+                    continue
+                quote = ""
+            index += 1
+            continue
+        if char in "\"'":
+            quote = char
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+        index += 1
+    return quote == "" and depth <= 0
+
+
+class YamlReader:
+    """A structural reader for the workflow's YAML, over its lines.
+
+    This is not a YAML implementation: it reads exactly the shapes a GitHub
+    workflow uses, and raises ReaderError on anything else, so an unreadable job
+    is refused rather than skipped.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.lines = text.splitlines()
+        self.pos = 0
+
+    def read(self) -> object:
+        head = self.peek()
+        if head is None:
+            raise ReaderError("the file holds no YAML content")
+        return self.block(head[1])
+
+    def peek(self) -> tuple[int, int, str] | None:
+        """The next line that is not blank and not a whole-line comment."""
+        index = self.pos
+        while index < len(self.lines):
+            stripped = self.lines[index].strip()
+            if stripped and not stripped.startswith("#"):
+                line = self.lines[index]
+                column = len(line) - len(line.lstrip(" "))
+                return index, column, line[column:].rstrip()
+            index += 1
+        return None
+
+    def block(self, column: int) -> object:
+        head = self.peek()
+        if head is None:
+            return ""
+        index, col, text = head
+        if text[0] in "{[":
+            self.pos = index + 1
+            return self.flow(text, column, index)
+        if text == "-" or text.startswith("- "):
+            return self.sequence(col)
+        if split_key(text) is None:
+            return self.plain_block(col)
+        return self.mapping(col)
+
+    def mapping(self, column: int, first: str | None = None, index: int | None = None) -> YMap:
+        """The mapping whose keys start at `column`, at any indentation."""
+        node = YMap("block", column)
+        if first is not None:
+            pair = split_key(first)
+            if pair is None:
+                raise ReaderError(f"no key separator on line {(index or 0) + 1}")
+            node.add(pair[0], self.value(pair[1], column, index or 0))
+        while True:
+            head = self.peek()
+            if head is None:
+                return node
+            index, col, text = head
+            if col < column:
+                return node
+            if col > column:
+                # Keys of one mapping share one indentation. A line that is
+                # deeper than them is either something this reader cannot place
+                # or a mapping YAML itself would reject, and neither may be
+                # read as "this job carries no condition".
+                raise ReaderError(f"unexpected indentation at line {index + 1}")
+            if text == "-" or text.startswith("- "):
+                return node
+            pair = split_key(text)
+            if pair is None:
+                raise ReaderError(f"no key separator at line {index + 1}")
+            self.pos = index + 1
+            node.add(pair[0], self.value(pair[1], column, index))
+
+    def sequence(self, column: int) -> YSeq:
+        node = YSeq("block")
+        while True:
+            head = self.peek()
+            if head is None:
+                return node
+            index, col, text = head
+            if col != column or not (text == "-" or text.startswith("- ")):
+                return node
+            rest = text[1:]
+            content = rest.lstrip(" ")
+            if not content:
+                self.pos = index + 1
+                child = self.peek()
+                if child is None or child[1] <= column:
+                    node.items.append("")
+                    continue
+                node.items.append(self.block(child[1]))
+                continue
+            item_column = column + (len(text) - len(content))
+            self.pos = index + 1
+            if content[0] in "{[":
+                node.items.append(self.flow(content, column, index))
+                continue
+            if content[0] in BLOCK_SCALAR_MARKS:
+                node.items.append(self.block_scalar(column))
+                continue
+            pair = split_key(content)
+            if pair is not None:
+                # A mapping that starts on the `-` line and continues under it:
+                # its keys share the column the first key starts at.
+                node.items.append(self.mapping(item_column, content, index))
+                continue
+            node.items.append(self.scalar(content))
+
+    def value(self, rest: str, column: int, index: int) -> object:
+        text = rest.strip()
+        # An anchor or tag token is not the value: `key: &anchor` still takes the
+        # block written under it, so the token is dropped and the rest is read.
+        while text[:1] in ("&", "!"):
+            token = text.split(None, 1)
+            text = token[1].strip() if len(token) > 1 else ""
+        if text == "":
+            head = self.peek()
+            if head is None or head[1] <= column:
+                return ""
+            return self.block(head[1])
+        if text[0] in BLOCK_SCALAR_MARKS:
+            return self.block_scalar(column)
+        if text[0] in "{[":
+            return self.flow(text, column, index)
+        return self.scalar(text)
+
+    def scalar(self, text: str) -> str:
+        return unquote(strip_comment(text).strip())
+
+    def plain_block(self, column: int) -> str:
+        """A plain scalar written over several lines at one indentation."""
+        collected: list[str] = []
+        while True:
+            head = self.peek()
+            if head is None or head[1] != column:
+                break
+            index, _col, text = head
+            self.pos = index + 1
+            collected.append(strip_comment(text).strip())
+        return " ".join(part for part in collected if part)
+
+    def block_scalar(self, column: int) -> str:
+        """A `|` or `>` scalar: one expression, read in full as one value.
+
+        Its body is taken verbatim, so a brace, a colon or a `#` inside a shell
+        script is script text and not YAML.
+        """
+        collected: list[str] = []
+        index = self.pos
+        while index < len(self.lines):
+            line = self.lines[index]
+            if not line.strip():
+                collected.append("")
+                index += 1
+                continue
+            line_column = len(line) - len(line.lstrip(" "))
+            if line_column <= column:
+                break
+            collected.append(line.strip())
+            index += 1
+        self.pos = index
+        while collected and collected[-1] == "":
+            collected.pop()
+        return " ".join(part for part in collected if part)
+
+    def flow(self, text: str, column: int, index: int) -> object:
+        """An inline flow collection, followed across as many lines as it spans."""
+        collected = strip_comment(text)
+        while not flow_complete(collected):
+            head = self.peek()
+            if head is None:
+                raise ReaderError(f"an unterminated flow value starts at line {index + 1}")
+            self.pos = head[0] + 1
+            collected = collected + " " + strip_comment(head[2])
+        return FlowReader(collected, f"line {index + 1}").read()
+
+
+def job_conditions(node: YMap, job_id: str) -> list[str]:
+    """Every job-level `if:` on a resolved job mapping, under any spelling.
+
+    The mapping is the job as YAML resolves it, so `if :`, a quoted key, a block
+    scalar, a key indented deeper than the file's convention and a condition
+    inside an inline flow mapping are all the same key and are all read here.
+    """
+    # A merge key pulls another mapping into this one. The merged keys are not
+    # written here, so a condition among them cannot be read -- and a shape this
+    # reader cannot read is refused rather than skipped.
+    if node.all("<<"):
+        fail(
+            f"job {job_id} merges another mapping into itself with `<<`, so a job-level "
+            "condition it hides there cannot be proved absent"
+        )
+    found: list[str] = []
+    for value in node.all("if"):
+        if isinstance(value, str):
+            found.append(value.strip())
+            continue
+        fail(
+            f"job {job_id} carries a job-level condition this reader cannot resolve to an "
+            "expression, so it cannot be proved not to skip the job"
+        )
     return found
+
+
+def condition_location(node: YMap) -> str:
+    """How the condition was written, so the refusal names the shape as well."""
+    if node.style == "flow":
+        return ", declared inline in a flow mapping"
+    if node.indent != JOB_KEY_INDENTATION:
+        return f", declared at {node.indent}-space indentation"
+    return ""
+
+
+def needs_names(node: YMap, job_id: str) -> list[str]:
+    """The jobs this job waits for: a scalar, a flow list or a block list."""
+    names: list[str] = []
+    for value in node.all("needs"):
+        if isinstance(value, str):
+            if not value.strip():
+                continue
+            if value.strip().startswith("${{"):
+                fail(
+                    f"job {job_id} takes its needs from an expression, so the jobs it waits for, "
+                    "and any condition on them, cannot be resolved"
+                )
+                continue
+            names.append(value.strip())
+            continue
+        if isinstance(value, YSeq):
+            for item in value.items:
+                if not isinstance(item, str) or not item.strip():
+                    fail(f"job {job_id} lists a need this reader cannot resolve to a job id")
+                    continue
+                names.append(item.strip())
+            continue
+        fail(f"job {job_id} declares its needs in a shape this reader cannot resolve")
+    return names
+
+
+def judge_job_conditions(wf_jobs: YMap) -> None:
+    """Judge the reporting job and every job its transitive `needs` reaches.
+
+    A condition on the reporting job skips it outright. A condition on a job it
+    needs skips that job, which skips the reporting job, which reports nothing --
+    so skip-never-green holds through the whole closure, not only at the job that
+    happens to carry the context's name.
+    """
+    # A duplicate key is not a workflow GitHub will run: the file fails to parse,
+    # so no job reports at all. That is a refusal, not a pass.
+    names = wf_jobs.keys()
+    duplicates = [name for name in dict.fromkeys(names) if names.count(name) > 1]
+    if duplicates:
+        fail(
+            "declares a job more than once ("
+            + ", ".join(duplicates)
+            + "); a duplicate key is not a workflow GitHub runs, so this context would never report"
+        )
+        return
+    if wf_jobs.all("<<"):
+        fail(
+            "merges another mapping into its jobs: with `<<`, so the jobs it hides there, and "
+            "any condition on them, cannot be resolved"
+        )
+    unresolved = [name for name, value in wf_jobs.entries if not isinstance(value, YMap)]
+    if unresolved:
+        fail(
+            "declares jobs this reader cannot resolve to a mapping ("
+            + ", ".join(dict.fromkeys(unresolved))
+            + "), so a job-level condition on them cannot be proved absent"
+        )
+    reported = wf_jobs.all(job)
+    if not reported:
+        fail(f"has no job {job!r} under jobs:, so no job-level condition on it can be judged")
+        return
+    reporting = reported[-1]
+    if not isinstance(reporting, YMap):
+        fail(f"job {job} is not a mapping this reader can resolve, so its conditions cannot be judged")
+        return
+
+    # The job that carries the context name.
+    for condition in job_conditions(reporting, job):
+        reasons = review_condition_errors(condition)
+        if reasons:
+            fail(
+                f"job {job} carries a job-level condition `{condition}`"
+                + condition_location(reporting)
+                + ", which can exclude pull_request_review: "
+                + "; ".join(reasons)
+                + f", so the code-owner review would never report {context}"
+            )
+
+    # Every job the reporting job waits for, directly or through another job.
+    pending: list[tuple[str, ...]] = [(job,)]
+    seen = {job}
+    while pending:
+        chain_so_far = pending.pop(0)
+        reached = wf_jobs.all(chain_so_far[-1])
+        node = reached[-1] if reached else None
+        if not isinstance(node, YMap):
+            continue
+        for dependency in needs_names(node, chain_so_far[-1]):
+            if dependency not in wf_jobs.keys():
+                fail(
+                    f"job {chain_so_far[-1]} needs {dependency!r}, which is not a job in this "
+                    "workflow, so the conditions that dependency could carry cannot be resolved"
+                )
+                continue
+            if dependency in seen:
+                continue
+            seen.add(dependency)
+            chain = chain_so_far + (dependency,)
+            needed = wf_jobs.all(dependency)[-1]
+            if not isinstance(needed, YMap):
+                continue
+            for condition in job_conditions(needed, dependency):
+                reasons = review_condition_errors(condition)
+                if not reasons:
+                    continue
+                fail(
+                    f"job {job} needs {' -> '.join(chain[1:])}, and job {dependency} carries a "
+                    f"job-level condition `{condition}`"
+                    + condition_location(needed)
+                    + ", which can exclude pull_request_review: "
+                    + "; ".join(reasons)
+                    + f"; a skipped dependency skips {job} too, so the code-owner review would "
+                    f"never report {context}"
+                )
+            pending.append(chain)
 
 
 def review_condition_errors(raw: str) -> list[str]:
@@ -296,22 +873,45 @@ else:
     if 'case "${EVENT_NAME}" in' not in lane_body:
         fail("does not read the event name when deciding the lane")
 
-job_block: list[str] | None = block_under(f"  {job}:")
+# The jobs map is resolved, not scanned. A job-level condition is judged by its
+# parsed terms, and on the job that carries this context's name it is not the
+# only place a condition can hide: `if:` may be spelled `if :`, quoted, written as
+# a block scalar, indented deeper than the file's convention, or placed inside an
+# inline flow mapping, and the reporting job may also simply wait on a job that
+# carries one. Naming the event is not enough either: `!=` on the event, a
+# `false &&` conjunct and a payload conjunct that narrows the activity set all
+# name or hide the review event while excluding it. Every one of those used to
+# pass this guard.
+try:
+    document = YamlReader(text).read()
+    if not isinstance(document, YMap):
+        fail("is not a YAML mapping at the top level, so no job-level condition can be judged absent")
+        document = None
+except ReaderError as exc:
+    fail(
+        f"cannot be resolved as YAML ({exc}), so no job-level condition on its jobs can be "
+        "proved absent"
+    )
+    document = None
 
-if job_block is not None:
-    # A job-level condition is read under every YAML spelling and judged by its
-    # parsed terms. Naming the event is not enough: `!=` on the event, a `false &&`
-    # conjunct, a payload conjunct that narrows the activity set, and a key
-    # spelled `if :` all name or hide the review event while excluding it, and
-    # each of those used to pass this guard.
-    for condition in job_level_conditions(job_block):
-        reasons = review_condition_errors(condition)
-        if reasons:
-            fail(
-                f"job {job} carries a job-level condition `{condition}`, which can exclude "
-                f"pull_request_review: " + "; ".join(reasons) + f", so the code-owner review "
-                f"would never report {context}"
-            )
+if isinstance(document, YMap):
+    declared = document.all("jobs")
+    resolved = [value for value in declared if isinstance(value, YMap)]
+    if not resolved:
+        fail(
+            "has no jobs: mapping this reader can resolve, so no job-level condition on the "
+            "reporting job can be proved absent"
+        )
+    elif len(resolved) != len(declared):
+        fail(
+            "declares jobs: in a shape this reader cannot resolve as a mapping, so no "
+            "job-level condition on the reporting job can be proved absent"
+        )
+    # Every reading is judged. A workflow that declares `jobs:` twice is not a
+    # workflow GitHub runs at all, and reading only the last one would certify a
+    # pull request on a job that never reports.
+    for wf_jobs in resolved:
+        judge_job_conditions(wf_jobs)
 
 for problem in problems:
     print(problem)
@@ -831,6 +1431,103 @@ path.write_text(
 PY
   expect_fixture_failure "a reporting job condition in a block scalar fails" \
     "narrows the code-owner activity set to dismissed" "${fixture}"
+
+  # 11g. ADV-680-R1-5. A condition does not have to be written on the reporting
+  #      job. A job it needs may carry one, and a skipped dependency skips the
+  #      reporting job, which then reports no context at all -- so the whole
+  #      transitive needs closure is judged, not only the job's own `if:`.
+  fixture="$(new_fixture review-needs-gated)"
+  python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+path.write_text(
+    text.replace(
+        "jobs:\n  promotion-hygiene:\n    name: promotion-hygiene\n",
+        "jobs:\n"
+        "  lane-gate:\n"
+        "    name: lane-gate\n"
+        "    if: false\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - name: gate\n"
+        "        run: echo 'gate'\n"
+        "  promotion-hygiene:\n"
+        "    name: promotion-hygiene\n"
+        "    needs: lane-gate\n",
+        1,
+    ),
+    encoding="utf-8",
+)
+PY
+  expect_fixture_failure "a reporting job gated by a job it needs fails" \
+    "a skipped dependency skips promotion-hygiene too" "${fixture}"
+
+  # 11h. ADV-680-R1-5. The keys of one mapping may share any consistent
+  #      indentation, so a job mapping written at six spaces is the same mapping
+  #      to YAML and carries the same condition. A four-space scan saw neither.
+  fixture="$(new_fixture review-condition-deeper-indentation)"
+  python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+out: list[str] = []
+in_job = False
+for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+    if line.rstrip("\n") == "  promotion-hygiene:":
+        in_job = True
+        out.append(line)
+        continue
+    if in_job and line.strip():
+        out.append("  " + line)
+        if line.rstrip("\n") == "    name: promotion-hygiene":
+            out.append("      if: github.event_name == 'pull_request'\n")
+        continue
+    out.append(line)
+path.write_text("".join(out), encoding="utf-8")
+PY
+  expect_fixture_failure "a reporting job condition at deeper indentation fails" \
+    "declared at 6-space indentation" "${fixture}"
+
+  # 11i. ADV-680-R1-5. A job written as an inline flow mapping: its keys, the
+  #      condition among them, are inside one `{...}` that a line reader cannot
+  #      enter. The lane decision and the head binding are in there too, so the
+  #      only thing wrong with this workflow is the shape and the condition.
+  fixture="$(new_fixture review-condition-flow-mapping)"
+  python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+head, _separator, _rest = path.read_text(encoding="utf-8").partition("jobs:\n")
+path.write_text(
+    head
+    + "jobs:\n"
+    + "  promotion-hygiene:\n"
+    + "    {name: promotion-hygiene, if: false, runs-on: ubuntu-latest, timeout-minutes: 5,\n"
+    + "     steps: [\n"
+    + "       {name: Bind a dispatched run to the generated release pull request head,\n"
+    + "        id: bound, if: \"${{ github.event_name == 'workflow_dispatch' }}\", shell: bash,\n"
+    + "        env: {GH_TOKEN: \"${{ github.token }}\",\n"
+    + "              RELEASE_PR_NUMBER: \"${{ inputs.release_pr_number }}\",\n"
+    + "              DISPATCHED_REF_NAME: \"${{ github.ref_name }}\",\n"
+    + "              DISPATCHED_SHA: \"${{ github.sha }}\",\n"
+    + "              REPOSITORY: \"${{ github.repository }}\"},\n"
+    + "        run: 'gh api \"repos/${REPOSITORY}/pulls/${RELEASE_PR_NUMBER}\";"
+    + " read head.get(\"sha\") base.get(\"ref\") head.get(\"repo\")'},\n"
+    + "       {name: Decide the promotion-hygiene lane for the base branch, id: lane,\n"
+    + "        shell: bash,\n"
+    + "        run: 'case \"${EVENT_NAME}\" in esac; echo \"release_lane=${release_lane}\";"
+    + " steps.lane.outputs.release_lane'}\n"
+    + "     ]}\n",
+    encoding="utf-8",
+)
+PY
+  expect_fixture_failure "a reporting job condition inside a flow mapping fails" \
+    "declared inline in a flow mapping" "${fixture}"
 
   # A positive control: the approved plan carries no job-level condition, and the
   # in-job lane decision is what scopes a run, so the faithful copy must still
