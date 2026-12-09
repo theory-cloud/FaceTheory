@@ -179,7 +179,13 @@ test('repro_FT-R2R2-05: SPA navigation keeps one generation and drops hydration'
       `<!doctype html><html><head><title>Next</title>
         <link id="${FACE_HYDRATION_DATA_LINK_ID}" rel="${FACE_HYDRATION_DATA_LINK_REL}" href="/accounts/42?__facetheory_isr_hydration=gone">
       </head><body><main data-facetheory-view><p>stale generation body</p></main></body></html>`,
-      { parser: new dom.window.DOMParser(), viewSelector: '[data-facetheory-view]' },
+      {
+        // The destination in this fixture declares no Content-Security-Policy, so
+        // the snapshot carries that verdict and stays injectable.
+        contentSecurityPolicy: null,
+        parser: new dom.window.DOMParser(),
+        viewSelector: '[data-facetheory-view]',
+      },
     );
     assert.equal(snapshot.hydration?.type, 'external');
 
