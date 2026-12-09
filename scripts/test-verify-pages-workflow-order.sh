@@ -75,6 +75,22 @@ path.write_text("\n".join(rest[:deploy] + block + rest[deploy:]) + "\n", encodin
 PY
 expect_fail "trusted checkout after the verifier" "${tmpdir}/reordered"
 
+# Negative: the trusted checkout ref is constant but not protected. A feature
+# branch satisfies "constant, not event-derived" and is still candidate content.
+seed "${tmpdir}/unprotected-ref"
+python3 - "${tmpdir}/unprotected-ref/${workflow_rel}" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+path.write_text(
+    text.replace("          ref: refs/heads/main\n", "          ref: refs/heads/feat/anything\n"),
+    encoding="utf-8",
+)
+PY
+expect_fail "unprotected constant verifier source ref" "${tmpdir}/unprotected-ref"
+
 # Negative: the trusted checkout ref is event-derived, not a constant branch.
 seed "${tmpdir}/unpinned-ref"
 python3 - "${tmpdir}/unpinned-ref/${workflow_rel}" <<'PY'
