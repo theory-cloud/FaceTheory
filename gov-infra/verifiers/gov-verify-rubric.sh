@@ -481,6 +481,11 @@ gov_check_compliance() {
   scripts/test-verify-pages-workflow-order.sh
   scripts/verify-release-publish-binding.sh
   scripts/test-verify-release-publish-binding.sh
+  # The check-run reader that decides a generated release pull request is green.
+  # Its controls drive the shipped script against a fake gh, so a conclusion that
+  # certifies nothing, a same-named check from another app, a truncated listing
+  # or an unreadable listing is red instead of green.
+  scripts/test-sync-release-pr-checks.sh
 }
 
 gov_check_maintainability() {
