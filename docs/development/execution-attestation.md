@@ -70,7 +70,8 @@ two repositories run one primitive rather than two formats:
 | `attestation-policy.json` | The encoded trust policy: protected refs, producer workflows, isolation modes, freshness, bootstrap, proof limits. |
 | `attestation.py` | Offline JSON Schema evaluation (unknown keywords refused), the contract's semantic invariants, credential-shape refusal, binding and freshness. |
 | `verifier.py` | Verifier identity and protected-ref ancestry, read from git. |
-| `isolation.py` | Fresh workspace, allowlisted environment, sentinel probes, plan validation, digest-bound execution. |
+| `isolation.py` | Fresh workspace, allowlisted environment, sentinel probes, the encoded containment, the negative egress probe, plan validation, digest-bound execution. |
+| `isolation-profile.json` | The encoded containment: the digest-pinned image, `networkEgress: none`, the `--network none` container and the probes a run must satisfy. |
 | `producer.py` | The isolated execution producer: runs the plan, writes records, logs, manifest and a review-only attestation. |
 | `consumer.py` | The fail-closed consumer: `--require review-only` or `--require merge-eligible`. |
 | `plan/review-only.json` | The digest-bound command plan the producer executes. |
@@ -85,14 +86,39 @@ bash scripts/verify-attestation.sh
 
 ## What "review-only" means here
 
-The producer records the isolation it actually had: a fresh workspace exported
-from the committed tree, an allowlisted child environment, no host home and no
-container socket handed to the executed command, and the sentinel probe that
-observes those facts. It is **not** a kernel sandbox, and `network_egress:
-restricted` means the executed plan is offline and its environment carries no
-registry, proxy or cloud pointer — not that a firewall is enforced. That is why
-the evidence is review-only, why `acceptance.merge_eligible` is `false`, and why
-the consumer refuses a merge requirement on it.
+The producer records the isolation it actually had, and the network mode is
+derived from facts it observed rather than declared:
+
+- the workspace is a fresh tree exported from `git archive` of the candidate
+  head, and its digest is compared with the digest of the tree inside the
+  containment before any command executes;
+- the plan runs in a container created with `--network none` from the
+  digest-pinned image named in `isolation-profile.json`, as the invoking uid/gid,
+  with `--cap-drop ALL` and `no-new-privileges`, and with no host home, no
+  container socket, no bind mount and no published port;
+- the runtime's own topology is read back — network mode, endpoints, port
+  bindings, mounts, capabilities, security options — and any disagreement between
+  what the profile declares and what the runtime reports refuses the run;
+- a negative egress probe runs *inside* that container: it lists the interfaces,
+  reads the routing table, resolves the encoded names and attempts the encoded
+  connections. `network_egress: none` is recorded only when that probe sees the
+  loopback interface alone, no route, and no completed resolution or connection.
+
+The mode is enforced, and provable from the record: the lane re-reads the
+documents it just wrote with `isolation.review_only_evidence_errors` and fails
+when they do not carry those facts. The earlier lane wrote `network_egress:
+restricted` as a constant and reported PASS while the host network was live;
+`restricted` is no longer an accepted mode here, and that record shape is refused
+by the same function and kept as a control.
+
+What it is not: a kernel syscall sandbox. The boundary is the container that the
+digest-pinned runtime enforces, and the runtime itself is trusted. Without a
+container runtime there is no containment — the producer refuses with
+`isolation-runtime-unavailable` rather than labelling the host context — so the
+isolation controls require a container runtime and fail closed without one.
+
+That is why the evidence is review-only, why `acceptance.merge_eligible` is
+`false`, and why the consumer refuses a merge requirement on it.
 
 A merge-eligible attestation needs `protected_attestation_workflow`, a verifier
 checkout from a protected ref with proven ancestry, an independent readback of the
