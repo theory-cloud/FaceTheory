@@ -534,6 +534,10 @@ async function main() {
           request,
           results,
           logPath,
+          // Rows that read a startup credential out of the log synchronize on the
+          // line (see waitForLogLine); the child lets them fail fast when it exits
+          // instead of waiting out the deadline.
+          child,
           apptheory,
           env: rowEnv,
           storage,

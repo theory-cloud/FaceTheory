@@ -556,6 +556,87 @@ function logTail(logPath, maxBytes = 8000) {
   }
 }
 
+/**
+ * The start of a row log, or '' when it does not exist yet.
+ *
+ * Startup lines — the URL a server listened on, the example-only session cookies
+ * a row presents — are written once, before the first request, so they live at
+ * the *front* of the log. Reading the tail there is wrong twice: the tail can lag
+ * the write, and a long row would push those lines out of the window entirely.
+ */
+function logHead(logPath, maxBytes = 64 * 1024) {
+  try {
+    return readFileSync(logPath, 'utf8').slice(0, maxBytes);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The last *complete* line in `log` that starts with `prefix`, or null.
+ *
+ * `log` is read while the child is still writing to it, so its last line may be
+ * half a line: `example operator session cookie: facetheory_…` truncated
+ * mid-value still starts with the prefix and still contains `=`, which is why a
+ * partial read must not be answered — a truncated cookie is a wrong cookie, not a
+ * missing one. Only a line the writer finished with a newline counts.
+ */
+function findCompleteLogLine(log, prefix) {
+  const lines = log.split(String.fromCharCode(10));
+  // `split` always yields a final element: '' when the log ends with a newline,
+  // otherwise the writer's in-flight line. Either way it is not a finished line.
+  lines.pop();
+  let found = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.startsWith(prefix)) found = line;
+  }
+  return found;
+}
+
+/**
+ * Waits for a row to report a startup log line, and returns the complete line.
+ *
+ * `waitForPort` answers a socket question: the process is accepting connections.
+ * It does not answer the question a row that reads a credential from the log is
+ * asking — *has the line been printed and flushed to the file?* — because the
+ * example prints its cookies inside the `listen` callback, after the socket is
+ * already accepting, through a pipe and a write stream that are both asynchronous.
+ * Reading at that moment is a race the row loses occasionally and irreproducibly
+ * (6 of 30 spawns on the tree that reported it once), which is a harness defect,
+ * not an example defect: the line always arrives, just not yet.
+ *
+ * So the row synchronizes on the condition it actually needs, with a deadline. A
+ * line that never arrives is still a failure, and a child that exits first fails
+ * fast with its log instead of waiting out the deadline.
+ */
+export async function waitForLogLine({
+  logPath,
+  child,
+  prefix,
+  timeoutMs = 10_000,
+  pollMs = 20,
+}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const line = findCompleteLogLine(logHead(logPath), prefix);
+    if (line !== null) return line;
+    if (child && child.exitCode !== null) {
+      throw new RunError(
+        `the runner exited (code ${child.exitCode}) before the runner log reported "${prefix}"`,
+        logTail(logPath),
+      );
+    }
+    if (Date.now() >= deadline) {
+      throw new RunError(
+        `the runner log does not report "${prefix}" within ${timeoutMs}ms`,
+        logTail(logPath),
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
 export async function waitForPort({ port, child, logPath, timeoutMs = 30_000 }) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {

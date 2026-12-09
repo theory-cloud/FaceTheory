@@ -11,6 +11,7 @@ import {
   assertNotIncludes,
   assertNotMatch,
   readLog,
+  waitForLogLine,
 } from './runtime.mjs';
 import {
   assertIncrementalStream,
@@ -70,13 +71,16 @@ const HANDLER_PROFILES = {
  * Reads the example-only session cookie a node example prints at startup. The
  * examples never accept an unauthenticated control-plane request, so their rows
  * need the positive-control credential the process reports.
+ *
+ * The line is *awaited*, not read: a port that accepts connections says nothing
+ * about whether the `listen` callback that prints the cookie has run, and nothing
+ * about whether the pipe and write stream behind it have flushed. Reading at that
+ * moment fails occasionally with a log holding only the listening line — a harness
+ * race, not an example defect — so the row waits for the line it needs, and a line
+ * that never arrives (or a process that exits first) still fails with the log.
  */
-function exampleCookieFromLog(logPath, prefix) {
-  const line = readLog(logPath)
-    .split(String.fromCharCode(10))
-    .map((entry) => entry.trim())
-    .find((entry) => entry.startsWith(prefix));
-  if (!line) throw new RunError(`the runner log does not report "${prefix}"`);
+async function exampleCookieFromLog({ logPath, child, prefix }) {
+  const line = await waitForLogLine({ logPath, child, prefix });
   const pair = line.slice(prefix.length).split(';')[0].trim();
   if (!pair || !pair.includes('=')) {
     throw new RunError(`the runner log reported an unusable cookie for "${prefix}"`);
@@ -351,9 +355,17 @@ export const RUNNERS = {
     return { detail: `build-time Vue pages for / and /products/{slug}; served ${css}; missing route 404` };
   },
 
-  'operator-visibility-react': async ({ request, logPath }) => {
-    const operatorCookie = exampleCookieFromLog(logPath, 'example operator session cookie: ');
-    const viewerCookie = exampleCookieFromLog(logPath, 'example viewer session cookie: ');
+  'operator-visibility-react': async ({ request, logPath, child }) => {
+    const operatorCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example operator session cookie: ',
+    });
+    const viewerCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example viewer session cookie: ',
+    });
 
     // FT-3: no anonymous caller may receive an authorized guard, and an
     // authenticated-but-unauthorized principal is refused differently.
@@ -434,11 +446,19 @@ export const RUNNERS = {
     };
   },
 
-  'control-plane-preset': async ({ request, row, logPath }) => {
+  'control-plane-preset': async ({ request, row, logPath, child }) => {
     const mode = row.expect?.mode ?? 'relaxed';
     const delivery = row.expect?.delivery ?? 'client-fill';
-    const operatorCookie = exampleCookieFromLog(logPath, 'example operator session cookie: ');
-    const viewerCookie = exampleCookieFromLog(logPath, 'example viewer session cookie: ');
+    const operatorCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example operator session cookie: ',
+    });
+    const viewerCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example viewer session cookie: ',
+    });
     const operatorHeaders = { cookie: operatorCookie };
     const viewerHeaders = { cookie: viewerCookie };
 

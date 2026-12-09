@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { discoverTree } from './lib/tree.mjs';
-import { rawHttpChunks } from './lib/runtime.mjs';
+import { rawHttpChunks, readLog, waitForLogLine } from './lib/runtime.mjs';
 import { validateLedger, validateManifest } from './lib/manifest.mjs';
 import {
   assertIncrementalStream,
@@ -83,6 +83,96 @@ test.after(async () => {
   for (const root of fixtureRoots) {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+/**
+ * repro_THE-3777 — the row that reads a startup credential out of the runner log.
+ *
+ * The row failed once with `the runner log does not report "example operator
+ * session cookie: "` while it passed on recollection, and the log it printed held
+ * only the listening line. The examples print their cookies inside the `listen`
+ * callback, after the socket already accepts connections, through a pipe and a
+ * write stream that are both asynchronous — so `waitForPort`, which answers a
+ * socket question, can return before those bytes reach the file. The row was
+ * reading a condition it had not waited for.
+ *
+ * These controls are deterministic: a writer that appends after a delay stands in
+ * for the example, and each half of the race is asserted separately — the
+ * immediate read must find nothing (that is the defect), and the waiter must find
+ * the complete line. A partial line is its own answer, because a truncated cookie
+ * still contains `=` and is a wrong cookie rather than a missing one.
+ */
+async function cookieLog({ content = '', delayMs = 0, later = '' } = {}) {
+  const root = await createFixture();
+  const logPath = path.join(root, 'row.log');
+  await writeFile(logPath, content);
+  if (later !== '') {
+    const timer = setTimeout(() => writeFile(logPath, `${content}${later}`), delayMs);
+    timer.unref?.();
+  }
+  return logPath;
+}
+
+const COOKIE_PREFIX = 'example operator session cookie: ';
+
+test('repro_THE-3777: a startup line is awaited, not read the moment the port opens', async () => {
+  const line = `${COOKIE_PREFIX}facetheory_example=abc123; Path=/; HttpOnly\n`;
+  const logPath = await cookieLog({ delayMs: 120, later: line });
+
+  // The defect: the row read the log as soon as the socket connected.
+  assert.equal(
+    readLog(logPath).includes(COOKIE_PREFIX),
+    false,
+    'the probe must reproduce the read that happens before the line lands',
+  );
+
+  const found = await waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 5_000 });
+  assert.equal(found, line.trim());
+});
+
+test('repro_THE-3777: a partial line is not answered as if it were the cookie', async () => {
+  const partial = `${COOKIE_PREFIX}facetheory_example=abc123`;
+  const logPath = await cookieLog({ content: partial, delayMs: 120, later: '; Path=/\n' });
+
+  const found = await waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 5_000 });
+  assert.equal(found, `${partial}; Path=/`);
+});
+
+test('repro_THE-3777: a line that never arrives still fails the row', async () => {
+  const logPath = await cookieLog({ content: 'listening on http://127.0.0.1:8227/\n' });
+  await assert.rejects(
+    () => waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 150 }),
+    /the runner log does not report "example operator session cookie: "/,
+  );
+});
+
+test('repro_THE-3777: a runner that exited fails fast instead of waiting', async () => {
+  const logPath = await cookieLog({ content: 'listening on http://127.0.0.1:8227/\n' });
+  const started = Date.now();
+  await assert.rejects(
+    () => waitForLogLine({ logPath, child: { exitCode: 1 }, prefix: COOKIE_PREFIX, timeoutMs: 5_000 }),
+    /exited \(code 1\) before the runner log reported/,
+  );
+  assert.ok(
+    Date.now() - started < 1_000,
+    'an exited child must not be waited out to the deadline',
+  );
+});
+
+test('repro_THE-3777: startup lines survive a log far larger than the tail window', async () => {
+  // The startup lines are written once, at the front. A row that logs requests
+  // afterwards must not lose them: reading the tail of a long log is a second way
+  // to "not report" a cookie that is plainly there.
+  const line = `${COOKIE_PREFIX}facetheory_example=abc123; Path=/\n`;
+  const requests = Array.from(
+    { length: 600 },
+    (_unused, index) => `GET /route-${index} 200 12ms\n`,
+  ).join('');
+  const logPath = await cookieLog({ content: `${line}${requests}` });
+  assert.ok(readLog(logPath).includes(COOKIE_PREFIX) === false, 'the tail must have lost the line');
+
+  const found = await waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 1_000 });
+  assert.equal(found, line.trim());
 });
 
 test('the raw HTTP reader preserves streaming chunk boundaries', async () => {
