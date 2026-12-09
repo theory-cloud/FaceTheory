@@ -174,16 +174,16 @@ verify-release-publish-binding:
 	./scripts/verify-release-publish-binding.sh
 
 verify-materialization-hygiene:
-	./scripts/verify-materialization-hygiene.sh --root "$$(pwd)"
+	bash scripts/verify-materialization-hygiene.sh --root "$$(pwd)"
 
 test-verify-materialization-hygiene:
-	./scripts/test-verify-materialization-hygiene.sh
+	bash scripts/test-verify-materialization-hygiene.sh
 
 test-collect-in-container-isolation:
-	./scripts/test-collect-in-container-isolation.sh
+	bash scripts/test-collect-in-container-isolation.sh
 
 test-sync-release-pr-checks:
-	./scripts/test-sync-release-pr-checks.sh
+	bash scripts/test-sync-release-pr-checks.sh
 
 test-verify-release-publish-binding:
 	./scripts/test-verify-release-publish-binding.sh

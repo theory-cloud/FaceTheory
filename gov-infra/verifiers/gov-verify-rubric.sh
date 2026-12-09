@@ -421,7 +421,10 @@ gov_check_consistency() {
   # ignored", so euid 0 over a checkout it does not own -- where git answers
   # "dubious ownership" with 128 -- failed the rubric for a reason that had
   # nothing to do with .gitignore.
-  scripts/verify-materialization-hygiene.sh --root "${REPO_ROOT}" || return $?
+  # Run through bash: governance scripts are not marked executable (gov-infra
+  # AGENTS.md), and a plain invocation therefore fails with 126 -- BLOCKED, not
+  # FAIL, but still not a verdict.
+  bash scripts/verify-materialization-hygiene.sh --root "${REPO_ROOT}" || return $?
 }
 
 gov_check_completeness() {
@@ -471,14 +474,14 @@ gov_check_compliance() {
   scripts/test-verify-pages-workflow-order.sh
   scripts/verify-release-publish-binding.sh
   scripts/test-verify-release-publish-binding.sh
-  scripts/test-verify-materialization-hygiene.sh
+  bash scripts/test-verify-materialization-hygiene.sh
   # The container collector's isolation is encoded and refused, not assumed.
-  scripts/test-collect-in-container-isolation.sh
+  bash scripts/test-collect-in-container-isolation.sh
   # The check-run reader that decides a generated release pull request is green.
   # Its controls drive the shipped script against a fake gh, so a conclusion that
   # certifies nothing, a same-named check from another app, a truncated listing
   # or an unreadable listing is red instead of green.
-  scripts/test-sync-release-pr-checks.sh
+  bash scripts/test-sync-release-pr-checks.sh
 }
 
 gov_check_maintainability() {
