@@ -73,7 +73,13 @@ def build_manifest(bundle: isolation.ExecutionBundle) -> dict[str, Any]:
                 "kind": bundle.runner_kind,
                 "fresh_workspace": True,
                 "credentials": "none",
-                "network_egress": "restricted",
+                # Derived from the containment's observed facts, never written as
+                # a preference: the producer refused the run if the facts did not
+                # prove the mode.
+                "network_egress": bundle.sentinels.get("networkEgress"),
+                "image_sha256": bundle.image_digest,
+                "containment": bundle.containment_backend,
+                "containment_profile_sha256": bundle.containment_profile_sha256,
                 "host_socket_mounted": bool(bundle.sentinels.get("hostSocketMounted")),
                 "host_home_mounted": bool(bundle.sentinels.get("hostHomeMounted")),
             },
@@ -179,10 +185,12 @@ def build_attestation(
             "completed_at": bundle.completed_at,
             "runner": {
                 "kind": bundle.runner_kind,
-                "image_sha256": bundle.toolchain_sha256,
+                # The image digest the runtime actually resolved against the pin.
+                "image_sha256": bundle.image_digest,
                 "fresh_workspace": True,
                 "credentials": "none",
-                "network_egress": "restricted",
+                # Proven by the containment, not asserted by the producer.
+                "network_egress": bundle.sentinels.get("networkEgress"),
                 "host_socket_mounted": bool(bundle.sentinels.get("hostSocketMounted")),
                 "host_home_mounted": bool(bundle.sentinels.get("hostHomeMounted")),
             },
@@ -358,6 +366,19 @@ def main(argv: list[str] | None = None) -> int:
         workspace, home, log_dir = isolation.prepare_workspace(
             root, home_dir, repo=repo, head_sha=head
         )
+        # The containment is established before anything executes, and it is
+        # required here: an attestation describes a run whose egress mode was
+        # enforced and observed, so the producer refuses rather than accepting a
+        # context that merely lacks a pointer to the network.
+        profile = isolation.load_containment_profile()
+        containment = isolation.establish_containment(
+            profile,
+            workspace=workspace,
+            home=home,
+            log_dir=log_dir,
+            host_home=home_dir,
+            allow_in_context=False,
+        )
     except (isolation.IsolationError, attestation.ContractError) as exc:
         print(f"producer: FAIL ({exc})", file=sys.stderr)
         return 1
@@ -376,6 +397,9 @@ def main(argv: list[str] | None = None) -> int:
         completed_at=started,
         toolchain=[],
         toolchain_sha256="",
+        image_digest=containment.image_digest,
+        containment_backend=containment.backend,
+        containment_profile_sha256=profile.sha256,
         workspace=workspace,
         home=home,
         log_dir=log_dir,
@@ -385,8 +409,17 @@ def main(argv: list[str] | None = None) -> int:
         bundle.toolchain, bundle.toolchain_sha256 = isolation.toolchain_digests(
             repo, [str(item) for item in plan["toolchainLock"]]
         )
-        env = isolation.sanitized_env(home, workspace / ".tmp")
-        bundle.sentinels = isolation.probe_sentinels(workspace, home, home_dir, env)
+        env = containment.child_env()
+        bundle.sentinels = isolation.probe_sentinels(
+            workspace, home, home_dir, env, network=containment.facts
+        )
+        isolation.require_proven_egress(profile.network_egress, containment.facts)
+        isolation.require(
+            bundle.sentinels.get("networkEgress") == profile.network_egress,
+            "network-egress-mismatch",
+            f"the recorded mode {bundle.sentinels.get('networkEgress')!r} is not the proven "
+            f"mode {profile.network_egress!r}",
+        )
         bundle.commands = isolation.execute_plan(
             plan={
                 "id": plan["id"],
@@ -404,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
             home=home,
             log_dir=log_dir,
             host_home=home_dir,
+            containment=containment,
+            profile=profile,
         )
         bundle.completed_at = isolation.utc_timestamp()
         manifest = build_manifest(bundle)
@@ -424,6 +459,7 @@ def main(argv: list[str] | None = None) -> int:
         attestation.require_valid(document, policy, schema)
     except (isolation.IsolationError, attestation.ContractError) as exc:
         print(f"producer: FAIL ({exc})", file=sys.stderr)
+        containment.close()
         if not args.keep_workspace:
             isolation.remove_workspace(workspace)
         return 1
@@ -455,6 +491,7 @@ def main(argv: list[str] | None = None) -> int:
     (out_dir / "attestation.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    containment.close()
     if not args.keep_workspace:
         isolation.remove_workspace(workspace)
     failed = [command for command in bundle.commands if command.exit_code != 0]
@@ -476,6 +513,19 @@ def main(argv: list[str] | None = None) -> int:
                 "credentialEnvNames",
                 "networkEgress",
             )
+        },
+        # The observed network topology, so the lane prints what was proven rather
+        # than the mode it hoped for.
+        "network": {
+            "backend": bundle.containment_backend,
+            "mode": bundle.sentinels.get("networkEgress"),
+            "image": bundle.image_digest,
+            "interfaces": (bundle.sentinels.get("network") or {}).get("interfaces"),
+            "defaultRoute": (bundle.sentinels.get("network") or {}).get("defaultRoute"),
+            "routes": (bundle.sentinels.get("network") or {}).get("routes"),
+            "dns": (bundle.sentinels.get("network") or {}).get("dns"),
+            "tcp": (bundle.sentinels.get("network") or {}).get("tcp"),
+            "container": (bundle.sentinels.get("network") or {}).get("container"),
         },
     }
     print("producer: " + json.dumps(summary, sort_keys=True))

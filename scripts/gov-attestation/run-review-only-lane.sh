@@ -159,6 +159,35 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["manifest_sha256"])
 PY
 )"
 
+# The lane is green only if the run proved the enforced egress mode. A record that
+# says anything else - a label, a fallback, an unobserved context - fails here,
+# rather than being something a reviewer has to notice further down. The check is
+# `isolation.review_only_evidence_errors`, the same function the isolation controls
+# run against the label-only record shape this lane replaced, so the old shape
+# failing here is a tested fact and not a story about history.
+PYTHONDONTWRITEBYTECODE=1 python3 - "${script_root}/scripts/gov-attestation" "${bundle}/execution.json" "${bundle}/attestation.json" <<'PY' || fail "network-isolation-unproven: the run did not prove an enforced network_egress"
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import isolation  # noqa: E402 - imported from the verifier checkout
+
+execution = json.load(open(sys.argv[2], encoding="utf-8"))
+attestation_document = json.load(open(sys.argv[3], encoding="utf-8"))
+problems = isolation.review_only_evidence_errors(execution, attestation_document)
+if problems:
+    print("lane: " + "; ".join(problems), file=sys.stderr)
+    raise SystemExit(1)
+network = execution["execution"]["isolation"]["network"]
+container = network.get("container") or {}
+print(
+    "lane: network isolation proven (egress none, interfaces "
+    f"{network.get('interfaces')}, no route, no completed attempt, network mode "
+    f"{container.get('networkMode')}, mounts {container.get('mounts')}, image "
+    f"{network.get('image', {}).get('observedDigest')})"
+)
+PY
+
 # Review-only verification: the consumer must agree that this document is not a
 # merge authority. A document that somehow claimed eligibility fails here.
 python3 "${script_root}/scripts/gov-attestation/consumer.py" \
@@ -188,6 +217,8 @@ import sys
 attestation = json.load(open(sys.argv[1], encoding="utf-8"))
 execution = json.load(open(sys.argv[2], encoding="utf-8"))
 summary_path = sys.argv[3]
+runner = execution["execution"]["runner"]
+network = execution["execution"]["isolation"].get("network") or {}
 records = ", ".join(f"{item['gate']}/{item['profile']}={item['status']}" for item in attestation["records"])
 lines = [
     "### Review-only execution attestation (`theorycloud_execution_attestation.v0.1`)",
@@ -204,7 +235,20 @@ lines = [
     f"- isolation observed: host home mounted "
     f"`{str(execution['execution']['isolation']['hostHomeMounted']).lower()}`, host socket mounted "
     f"`{str(execution['execution']['isolation']['hostSocketMounted']).lower()}`, credential variables "
-    f"`{execution['execution']['isolation']['credentialEnvNames']}`, egress `{execution['execution']['isolation']['networkEgress']}`",
+    f"`{execution['execution']['isolation']['credentialEnvNames']}`, egress "
+    f"`{execution['execution']['isolation']['networkEgress']}` (derived from the facts below, not declared)",
+    f"- containment: backend `{runner.get('containment')}`, profile "
+    f"`{runner.get('containment_profile_sha256')}`, image `{runner.get('image_sha256')}`",
+    f"- network topology read back: interfaces `{network.get('interfaces')}`, default route "
+    f"`{network.get('defaultRoute')}`, routes `{network.get('routes')}`, "
+    f"dns `{[(item.get('name'), item.get('result')) for item in network.get('dns') or []]}`, "
+    f"tcp `{[(item.get('target'), item.get('result')) for item in network.get('tcp') or []]}`",
+    f"- container read back: network mode `{(network.get('container') or {}).get('networkMode')}`, "
+    f"endpoints `{(network.get('container') or {}).get('networkEndpoints')}`, "
+    f"port bindings `{(network.get('container') or {}).get('portBindings')}`, "
+    f"mounts `{(network.get('container') or {}).get('mounts')}`, "
+    f"cap drop `{(network.get('container') or {}).get('capDrop')}`, "
+    f"security `{(network.get('container') or {}).get('securityOptions')}`",
     "- this lane authorizes no merge; a merge-eligible attestation requires a protected producer "
     "that reads the run back, and that producer is not enabled in this tree",
 ]

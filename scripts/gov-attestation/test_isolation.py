@@ -22,6 +22,7 @@ Exit codes: 0 PASS, 1 FAIL.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -34,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import isolation  # noqa: E402
+import producer  # noqa: E402
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "isolation-control",
@@ -54,6 +56,41 @@ def git(repo: Path, *args: str) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout.strip()
+
+
+def probe_config(profile: isolation.ContainmentProfile) -> str:
+    return json.dumps(
+        {
+            "dnsNames": list(profile.dns_names),
+            "tcpTargets": list(profile.tcp_targets),
+            "connectTimeoutSeconds": profile.connect_timeout,
+        },
+        sort_keys=True,
+    )
+
+
+def ambient_probe(profile: isolation.ContainmentProfile) -> dict:
+    """Probe the context this suite is running in, for real."""
+    result = subprocess.run(
+        ["python3", "-c", isolation.PROBE_PROGRAM, probe_config(profile)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    payload = result.stdout.strip().splitlines()
+    if result.returncode != 0 or not payload:
+        raise RuntimeError(f"the ambient probe failed: {result.stderr.strip()[:300]}")
+    facts = json.loads(payload[-1])
+    facts["egress"] = isolation.observed_egress(facts)
+    return facts
+
+
+def write_profile(directory: Path, mutate) -> Path:
+    source = json.loads((HERE / "isolation-profile.json").read_text(encoding="utf-8"))
+    mutate(source)
+    target = directory / "isolation-profile.json"
+    target.write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
+    return target
 
 
 def plan(**overrides) -> dict:
@@ -304,6 +341,233 @@ def main() -> int:
             ),
             detail=json.dumps(sentinels, sort_keys=True)[:600],
         )
+        suite.expect(
+            "a run that observed no network facts cannot claim an egress mode",
+            passed=sentinels["networkEgress"] is None,
+            detail=(
+                "the probe reported "
+                f"{sentinels['networkEgress']!r} without observing the network at all"
+            ),
+        )
+
+        # --- the encoded containment profile ----------------------------------
+        profile = isolation.load_containment_profile()
+        suite.expect(
+            "the encoded containment profile pins a digest and an enforced mode",
+            passed=(
+                profile.network_egress in isolation.ENFORCED_EGRESS_MODES
+                and profile.image_reference.endswith("@" + profile.image_digest)
+                and isolation.DIGEST_PATTERN.fullmatch(profile.image_digest) is not None
+                and "ALL" in profile.cap_drop
+                and "no-new-privileges" in profile.security_options
+            ),
+            detail=json.dumps(
+                {
+                    "mode": profile.network_egress,
+                    "image": profile.image_reference,
+                    "capDrop": list(profile.cap_drop),
+                },
+                sort_keys=True,
+            ),
+        )
+        suite.expect_refused(
+            "an encoded mode that is not enforced is refused, not labelled",
+            lambda: isolation.load_containment_profile(
+                write_profile(work, lambda raw: raw.__setitem__("networkEgress", "restricted"))
+            ),
+            "network-egress-unsupported",
+        )
+        suite.expect_refused(
+            "an image pinned by tag alone is refused",
+            lambda: isolation.load_containment_profile(
+                write_profile(
+                    work,
+                    lambda raw: raw["image"].__setitem__("reference", "docker.io/library/python:3.12-bookworm"),
+                )
+            ),
+            "containment-image-unpinned",
+        )
+        suite.expect_refused(
+            "a profile that keeps capabilities is refused",
+            lambda: isolation.load_containment_profile(
+                write_profile(work, lambda raw: raw["container"].__setitem__("capDrop", ["NET_RAW"]))
+            ),
+            "must drop ALL capabilities",
+        )
+        suite.expect_refused(
+            "a profile with an undeclared key is refused",
+            lambda: isolation.load_containment_profile(
+                write_profile(work, lambda raw: raw.__setitem__("allowHostNetwork", True))
+            ),
+            "undeclared keys",
+        )
+
+        # --- the mode is derived from facts, never written --------------------
+        # These are the shapes a label-only producer used to accept. Each one is a
+        # real observed-fact shape, not a doc string.
+        egressful = {
+            "interfaces": ["lo", "eth0"],
+            "routes": [{"iface": "eth0", "destination": "00000000"}],
+            "defaultRoute": True,
+            "dns": [{"name": "example.com", "result": "resolved"}],
+            "tcp": [{"target": "1.1.1.1:443", "result": "connected"}],
+        }
+        offline = {
+            "interfaces": ["lo"],
+            "routes": [],
+            "defaultRoute": False,
+            "dns": [{"name": "example.com", "result": "failed"}],
+            "tcp": [{"target": "1.1.1.1:443", "result": "failed"}],
+        }
+        suite.expect(
+            "a context with an interface, a route or a completed connection is observably reachable",
+            passed=isolation.observed_egress(egressful) == "reachable",
+            detail=isolation.observed_egress(egressful),
+        )
+        for field, value in (
+            ("interfaces", ["lo"]),
+            ("routes", []),
+            ("defaultRoute", False),
+            ("dns", [{"name": "example.com", "result": "failed"}]),
+            ("tcp", [{"target": "1.1.1.1:443", "result": "failed"}]),
+        ):
+            mutated = json.loads(json.dumps(egressful))
+            mutated[field] = value
+            suite.expect(
+                f"a context whose {field} alone is clean is still observably reachable",
+                passed=isolation.observed_egress(mutated) == "reachable",
+                detail=json.dumps(mutated, sort_keys=True),
+            )
+        suite.expect(
+            "a context with only loopback, no route and no completed attempt is observably offline",
+            passed=isolation.observed_egress(offline) == "none",
+            detail=json.dumps(offline, sort_keys=True),
+        )
+        suite.expect(
+            "a context whose topology cannot be read is unknown, not offline",
+            passed=isolation.observed_egress({"dns": [], "tcp": []}) == "unknown",
+            detail="a context without topology was classified",
+        )
+        suite.expect_accepted(
+            "the proven-offline fact set is accepted for the enforced mode",
+            lambda: isolation.require_proven_egress("none", dict(offline, egress="none")),
+        )
+        suite.expect_refused(
+            "an unproven context is refused rather than labelled",
+            lambda: isolation.require_proven_egress("none", dict(egressful)),
+            "egress-not-isolated",
+        )
+        suite.expect_refused(
+            "a mode the lane does not enforce is refused",
+            lambda: isolation.require_proven_egress("restricted", dict(offline, egress="none")),
+            "network-egress-unsupported",
+        )
+        suite.expect_refused(
+            "a recorded mode that disagrees with the observed facts is refused",
+            lambda: isolation.require_proven_egress("none", dict(offline, egress="restricted")),
+            "network-egress-mismatch",
+        )
+        suite.expect_refused(
+            "a context whose topology was never observed is refused",
+            lambda: isolation.require_proven_egress("none", {"egress": "none", "dns": [], "tcp": []}),
+            "egress-unobserved",
+        )
+        suite.expect_refused(
+            "a container whose runtime topology is not network-denied is refused",
+            lambda: isolation.require_proven_egress(
+                "none",
+                dict(
+                    offline,
+                    egress="none",
+                    container={
+                        "networkMode": "bridge",
+                        "networkEndpoints": ["bridge.IPAddress=172.17.0.2"],
+                        "portBindings": [],
+                        "mounts": [],
+                        "privileged": False,
+                        "capDrop": ["ALL"],
+                        "securityOptions": ["no-new-privileges"],
+                    },
+                ),
+            ),
+            "network-egress-mismatch",
+        )
+        suite.expect_refused(
+            "a container that mounts a host path is refused",
+            lambda: isolation.require_proven_egress(
+                "none",
+                dict(
+                    offline,
+                    egress="none",
+                    container={
+                        "networkMode": "none",
+                        "networkEndpoints": [],
+                        "portBindings": [],
+                        "mounts": ["bind:/home/steward->/workspace"],
+                        "privileged": False,
+                        "capDrop": ["ALL"],
+                        "securityOptions": ["no-new-privileges"],
+                    },
+                ),
+            ),
+            "network-egress-mismatch",
+        )
+
+        # --- a runtime that is absent fails closed ----------------------------
+        suite.expect_refused(
+            "an unavailable isolation runtime is a refusal, never a label",
+            lambda: isolation.establish_containment(
+                dataclasses.replace(profile, runtime_programs=("facetheory-absent-runtime",)),
+                workspace=workspace_path,
+                home=private_home,
+                log_dir=log_dir,
+                host_home=home,
+                allow_in_context=False,
+            ),
+            "isolation-runtime-unavailable",
+        )
+
+        # --- a context that must contain itself --------------------------------
+        # With no runtime, the current context is accepted only when it proves the
+        # same mode. On a networked host that is a refusal; inside the containment
+        # (where a runtime is absent by construction) it is the proof itself. The
+        # control therefore compares the decision against the ambient observation
+        # instead of assuming which host it runs on.
+        ambient = ambient_probe(profile)
+        fallback = None
+        fallback_error = None
+        try:
+            fallback = isolation.establish_containment(
+                dataclasses.replace(profile, runtime_programs=("facetheory-absent-runtime",)),
+                workspace=workspace_path,
+                home=private_home,
+                log_dir=log_dir,
+                host_home=home,
+            )
+        except isolation.IsolationError as exc:
+            fallback_error = exc
+        if ambient["egress"] == isolation.ENFORCED_EGRESS_MODES[0]:
+            suite.expect(
+                "a context that proves itself offline is accepted without a runtime",
+                passed=(
+                    fallback_error is None
+                    and fallback is not None
+                    and fallback.backend == "in-context"
+                    and fallback.facts.get("egress") == isolation.ENFORCED_EGRESS_MODES[0]
+                ),
+                detail=f"ambient={json.dumps(ambient, sort_keys=True)[:400]}"
+                f" error={fallback_error}",
+            )
+        else:
+            suite.expect(
+                "a networked context is refused when it cannot be contained, never labelled",
+                passed=(
+                    fallback_error is not None
+                    and fallback_error.code == "isolation-runtime-unavailable"
+                ),
+                detail=f"ambient={json.dumps(ambient, sort_keys=True)[:400]}"
+                f" error={fallback_error}",
+            )
 
         # --- execution ---------------------------------------------------------
         results = isolation.execute_plan(
@@ -359,6 +623,267 @@ def main() -> int:
             passed=len(slow) == 1 and slow[0].exit_code == 124,
             detail=f"exit was {slow[0].exit_code if slow else '<missing>'}",
         )
+
+        # --- the containment the plan really runs in --------------------------
+        # This is the control the finding is about: the executed context must be
+        # an *enforced* network-denied one, and its mode must be read back rather
+        # than declared. Where a container runtime is reachable the container
+        # backend is mandatory; inside that container (where no runtime exists) the
+        # ambient context has to prove the same mode for anything to run at all.
+        runtime_reachable = True
+        try:
+            isolation.runtime_program(profile)
+        except isolation.IsolationError:
+            runtime_reachable = False
+        containment = None
+        refused = None
+        try:
+            containment = isolation.establish_containment(
+                profile,
+                workspace=workspace_path,
+                home=private_home,
+                log_dir=log_dir,
+                host_home=home,
+            )
+        except isolation.IsolationError as exc:  # noqa: BLE001 - reported below
+            refused = exc
+        if containment is None:
+            assert refused is not None
+            ambient = ambient_probe(profile)
+            suite.expect(
+                "a containment that cannot be established is a refusal naming the runtime",
+                passed=refused.code == "isolation-runtime-unavailable",
+                detail=f"{refused.code}: {refused.message[:300]}",
+            )
+            suite.expect(
+                "the context that refused containment nevertheless proves no egress itself",
+                passed=ambient["egress"] == "none",
+                detail=json.dumps(ambient, sort_keys=True)[:600],
+            )
+        else:
+            try:
+                facts = containment.facts
+                suite.expect(
+                    "an ordinary plan executes in a context whose egress mode was proven",
+                    passed=(
+                        containment.mode == profile.network_egress
+                        and facts.get("egress") == profile.network_egress
+                        and facts.get("interfaces") == [isolation.LOOPBACK_INTERFACE]
+                        and facts.get("defaultRoute") is False
+                        and not facts.get("routes")
+                        and all(entry.get("result") == "failed" for entry in facts.get("dns") or [])
+                        and all(entry.get("result") == "failed" for entry in facts.get("tcp") or [])
+                    ),
+                    detail=json.dumps(facts, sort_keys=True)[:800],
+                )
+                suite.expect(
+                    "the containment is the enforced backend when a runtime is reachable",
+                    passed=(
+                        containment.backend == "container"
+                        if runtime_reachable
+                        else containment.backend == "in-context"
+                    ),
+                    detail=f"backend={containment.backend} runtime_reachable={runtime_reachable}",
+                )
+                if containment.backend == "container":
+                    container = facts.get("container") or {}
+                    suite.expect(
+                        "the container's own topology is network-denied and capability-dropped",
+                        passed=(
+                            container.get("networkMode") == "none"
+                            and container.get("networkEndpoints") == []
+                            and container.get("portBindings") == []
+                            and container.get("mounts") == []
+                            and container.get("privileged") is False
+                            and container.get("capDrop") == ["ALL"]
+                            and "no-new-privileges" in (container.get("securityOptions") or [])
+                            and container.get("workspaceWritable") is True
+                            and facts.get("image", {}).get("observedDigest") == profile.image_digest
+                        ),
+                        detail=json.dumps(container, sort_keys=True)[:800],
+                    )
+                    suite.expect(
+                        "the executed source is the tree the producer exported",
+                        passed=(
+                            isinstance(facts.get("workspaceDigest"), str)
+                            and facts["workspaceDigest"].startswith("sha256:")
+                        ),
+                        detail=str(facts.get("workspaceDigest")),
+                    )
+                connect_log = log_dir / "containment-connect.log"
+                probe_argv = [
+                    "python3",
+                    "-c",
+                    (
+                        "import socket\n"
+                        "try:\n"
+                        "    socket.create_connection(('1.1.1.1', 443), timeout=2)\n"
+                        "except OSError:\n"
+                        "    print('blocked')\n"
+                        "    raise SystemExit(0)\n"
+                        "print('reachable')\n"
+                        "raise SystemExit(9)\n"
+                    ),
+                ]
+                with connect_log.open("wb") as handle:
+                    attempt = containment.run(
+                        probe_argv,
+                        stdout=handle,
+                        timeout=120,
+                        cwd=containment.child_workspace,
+                    )
+                log_text = connect_log.read_text(encoding="utf-8", errors="replace")
+                suite.expect(
+                    "a command executed inside the containment cannot open a connection",
+                    passed=attempt.returncode == 0 and "blocked" in log_text,
+                    detail=f"exit={attempt.returncode} log={log_text.strip()[:200]}",
+                )
+            finally:
+                containment.close()
+
+        # --- the record the lane publishes: the old shape and the proven one ----
+        # This is the finding's own control. The pre-fix producer wrote
+        # `network_egress: "restricted"` as a constant, reported PASS, and recorded
+        # no network facts at all; that record is refused here. It is reproduced
+        # literally because it is history: no code in this tree can emit it any
+        # more, and a control that could only be described in prose would not be a
+        # control.
+        legacy_runner = {
+            "kind": "isolated_local_container",
+            "fresh_workspace": True,
+            "credentials": "none",
+            "network_egress": "restricted",
+            "image_sha256": "sha256:" + "19" * 32,
+            "host_socket_mounted": False,
+            "host_home_mounted": False,
+        }
+        legacy_execution = {
+            "execution": {
+                "runner": dict(legacy_runner),
+                "isolation": {
+                    "freshWorkspace": True,
+                    "workspaceIsHostHome": False,
+                    "hostHomeMounted": False,
+                    "hostSocketMounted": False,
+                    "hostSocketPathsObserved": [],
+                    "hostSocketPathsReachable": [],
+                    "credentialEnvNames": [],
+                    "hostHomeSentinelPlanted": True,
+                    "networkEgress": "restricted",
+                },
+            }
+        }
+        legacy_attestation = {"execution": {"runner": dict(legacy_runner)}}
+        legacy_errors = isolation.review_only_evidence_errors(
+            legacy_execution, legacy_attestation
+        )
+        suite.expect(
+            "the label-only record the lane used to publish is refused by the readback",
+            passed=(
+                bool(legacy_errors)
+                and any("network_egress" in item for item in legacy_errors)
+                and any("no negative egress attempt" in item for item in legacy_errors)
+                and any("container topology" in item for item in legacy_errors)
+            ),
+            detail="; ".join(legacy_errors)[:800],
+        )
+        suite.expect(
+            "relabelling that record 'none' without facts does not rescue it",
+            passed=bool(
+                isolation.review_only_evidence_errors(
+                    json.loads(
+                        json.dumps(legacy_execution)
+                        .replace('"restricted"', '"none"')
+                    ),
+                    {"execution": {"runner": {"network_egress": "none"}}},
+                )
+            ),
+            detail="a record with no observed topology was accepted",
+        )
+
+        def control_bundle(
+            sentinels: dict, network_facts: dict
+        ) -> "isolation.ExecutionBundle":
+            """The producer's own bundle, so the documents below are its own shape."""
+            image = network_facts.get("image") or {}
+            return isolation.ExecutionBundle(
+                execution_id="exec_control",
+                plan={"id": "control"},
+                plan_sha256="sha256:" + "0" * 64,
+                source_sha="0" * 40,
+                source_tree="1" * 40,
+                ref="refs/heads/example",
+                event_name="local",
+                runner_kind="isolated_local_container",
+                started_at=isolation.utc_timestamp(),
+                completed_at=isolation.utc_timestamp(),
+                toolchain=[],
+                toolchain_sha256="sha256:" + "0" * 64,
+                sentinels=sentinels,
+                image_digest=str(image.get("observedDigest") or ""),
+                containment_backend="container",
+                containment_profile_sha256=profile.sha256,
+                workspace=workspace_path,
+                home=private_home,
+                log_dir=log_dir,
+            )
+
+        def control_documents(network_facts: dict) -> tuple[dict, dict]:
+            # The sentinel record the producer writes, from the network facts the
+            # containment observed: the same two pieces, assembled the same way.
+            sentinels = isolation.probe_sentinels(
+                workspace_path,
+                private_home,
+                home,
+                isolation.sanitized_env(private_home, workspace_path / ".tmp"),
+                network=network_facts,
+            )
+            bundle = control_bundle(sentinels, network_facts)
+            document = producer.build_attestation(
+                bundle=bundle,
+                records=[],
+                manifest_sha256=producer.manifest_digest(producer.build_manifest(bundle)),
+                event_name="local",
+                protected_ref="refs/heads/staging",
+                protected_ref_head_sha="2" * 40,
+                verifier_checkout_sha="3" * 40,
+                run_id="0",
+                workflow=".github/workflows/ci.yml#control",
+                job_id="control",
+            )
+            return producer.build_manifest(bundle), document
+
+        # A record built by the producer from facts that carry no container
+        # topology cannot claim the mode either: this is the in-context shape, and
+        # it is exactly what a host run would produce if no runtime were reachable.
+        topologiless = {key: value for key, value in offline.items()}
+        topologiless["egress"] = "none"
+        topologiless_execution, topologiless_attestation = control_documents(topologiless)
+        suite.expect(
+            "a record without the container's own topology is refused by the readback",
+            passed=any(
+                "container topology" in item
+                for item in isolation.review_only_evidence_errors(
+                    topologiless_execution, topologiless_attestation
+                )
+            ),
+            detail="; ".join(
+                isolation.review_only_evidence_errors(
+                    topologiless_execution, topologiless_attestation
+                )
+            )[:600],
+        )
+
+        if containment is not None and containment.backend == "container":
+            proven_execution, proven_attestation = control_documents(containment.facts)
+            proven_errors = isolation.review_only_evidence_errors(
+                proven_execution, proven_attestation
+            )
+            suite.expect(
+                "the record the contained run really produces passes the same readback",
+                passed=not proven_errors,
+                detail="; ".join(proven_errors)[:800],
+            )
 
         # --- toolchain lock ----------------------------------------------------
         entries, digest = isolation.toolchain_digests(repo, ["VERSION"])

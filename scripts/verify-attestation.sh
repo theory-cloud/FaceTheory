@@ -2,7 +2,9 @@
 # Purpose: verify the FaceTheory isolated-execution / protected-attestation lane.
 #
 # Runs the lane's own controls offline: the contract implementation, the
-# fail-closed consumer, the execution isolation and the split-root verifier.
+# fail-closed consumer, the execution isolation (including the enforced
+# `network_egress: none` containment the plan really executes in) and the
+# split-root verifier.
 # Nothing here reads the network, a cloud API or a home-directory credential; the
 # lane's protected producer (which reads a run back from the run API) is not
 # enabled in this tree, and the consumer refuses that trust class for exactly
@@ -33,9 +35,11 @@ for suite in "${suites[@]}"; do
   fi
 done
 
-# The encoded policy must accept exactly the tracked plan: a plan the policy does
-# not cover, or a policy the plan outgrows, is drift. The schema pin is checked
-# here too, so a contract that changed without the policy changing fails loudly.
+# The encoded policy must accept exactly the tracked plan, and the encoded
+# containment profile must pin the image it runs in and name a mode the lane can
+# actually enforce. A plan the policy does not cover, a policy the plan outgrows, a
+# schema that changed without the policy changing, or a profile that asks for a mode
+# nothing enforces, all fail loudly here.
 if ! PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
 import sys
 from pathlib import Path
@@ -47,6 +51,14 @@ import isolation
 policy = attestation.load_policy()
 attestation.load_schema(policy=policy)
 plan = isolation.load_plan(Path("scripts/gov-attestation/plan/review-only.json"))
+profile = isolation.load_containment_profile()
+if profile.network_egress not in isolation.ENFORCED_EGRESS_MODES:
+    raise SystemExit(
+        f"attestation: FAIL (the containment profile asks for {profile.network_egress!r}, "
+        "which this lane does not enforce)"
+    )
+if not profile.image_reference.endswith("@" + profile.image_digest):
+    raise SystemExit("attestation: FAIL (the containment image is not pinned by digest)")
 for command in plan["commands"]:
     target = Path(command["argv"][1]) if len(command["argv"]) > 1 else Path(command["argv"][0])
     if not target.is_file():
@@ -56,10 +68,16 @@ print(
     + plan["id"]
     + " covers "
     + ", ".join(sorted({command["gate"] for command in plan["commands"]}))
+    + "; containment "
+    + profile.id
+    + " enforces network_egress="
+    + profile.network_egress
+    + " in "
+    + profile.image_reference
 )
 PY
 then
-  echo "attestation: FAIL (the encoded policy or the tracked plan is not consistent)" >&2
+  echo "attestation: FAIL (the encoded policy, the tracked plan or the containment profile is not consistent)" >&2
   exit 1
 fi
 
