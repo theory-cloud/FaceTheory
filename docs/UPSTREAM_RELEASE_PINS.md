@@ -625,9 +625,10 @@ live cover to the next reviewer.
 
 Non-bundled copies are not eligible for an exception and are resolved by upgrade instead. The same advisory batch
 (2026-10-30) also published `GHSA-3g3m-2fjr-6pw4` against `glob` (patched `14.0.2`). A later advisory batch moved both
-overrides to the patched releases: `ts/package.json` overrides `minimatch` to `11.0.10` (`GHSA-3924-r96c-gp9w` affects
-`11.0.6`-`11.0.9`) and `glob` to `14.0.8` (`GHSA-qxr8-q827-836c` and `GHSA-c6wh-w8c3-cv3g` affect `<= 14.0.5`), and
-`ts/package-lock.json` resolves every non-bundled `minimatch` to `11.0.10` and `glob` to `14.0.8`. The same refresh
+overrides to the patched releases: `ts/package.json` overrides `minimatch` to `11.0.12` (`GHSA-3924-r96c-gp9w` affects
+`11.0.6`-`11.0.9`, first patched `11.0.10`, and `11.0.12` is the newest published release) and `glob` to `14.0.8`
+(`GHSA-qxr8-q827-836c` and `GHSA-c6wh-w8c3-cv3g` affect `<= 14.0.5`), and `ts/package-lock.json` resolves every
+non-bundled `minimatch` to `11.0.12` and `glob` to `14.0.8`. The same refresh
 resolves `cross-spawn` to `7.1.2` (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh` and `GHSA-w3gc-668g-rf8f`; every copy
 below `7.1.1` is affected) and `@typescript-eslint/*` to `8.74.0` inside the existing ranges, which also clears the
 `eslint`, `@eslint/config-array`, `c8` and `test-exclude` entries npm reports only because one of their dependencies
@@ -641,6 +642,31 @@ reach bundled content, so the copy cannot be upgraded from this repository. An o
 self-expiring exception for exactly this advisory, package, version and node path on 2026-12-06; it is the entry in
 §Active exceptions and it expires 2026-12-14. While it is live `scripts/verify-npm-audit.sh` passes on all three
 projects; from 2026-12-14 the gate fails again unless a shipped `aws-cdk-lib` bundles a fixed `minimatch`.
+
+#### Rechecked 2026-12-09: the fixed release is published, the bundled copy still cannot move
+
+`minimatch` `11.0.10` (2026-11-30), `11.0.11` (2026-12-07) and `11.0.12` (2026-12-08) are published, and
+`ts/` now resolves its own copy to `11.0.12`. That does not reach the bundled node, and the reason is a property of
+npm rather than of this repository:
+
+- `aws-cdk-lib` `2.278.0` (published 2026-11-20, still the newest on the registry and the newest
+  `aws/aws-cdk` release) lists `minimatch` in `bundleDependencies` and ships `11.0.9` inside the tarball. It was
+  published eleven days before the first fixed release existed, so no repack could contain one.
+- A `minimatch` `overrides` entry — project-wide, or nested under `aws-cdk-lib` for both `aws-cdk-lib` `2.278.0`
+  and a direct `minimatch` dependency — leaves the nested copy at `11.0.9`; the installed file comes out of the
+  tarball. That was measured in a scratch project against the real `aws-cdk-lib` `2.278.0`, twice, with two
+  override shapes.
+- The only copy that can move is the one no project uses at runtime: the non-bundled `node_modules/minimatch`.
+
+So the three audited lockfiles cannot be moved to the fixed release together: `ts/package-lock.json` moves its
+non-bundled copy, and the two `infra/` lockfiles have no non-bundled copy at all — their only `minimatch` is the
+bundled node. Closing Dependabot alerts #117-#119 through dependency state therefore needs an `aws-cdk-lib` release
+that bundles `>= 11.0.10`; until one exists the scoped exception is the only cover, and it is not extended.
+
+`ts/test/unit/repro_the_3776_minimatch_cache_poisoning.test.ts` makes that state executable: it asserts the repository
+copy is on the fixed release and that own `__proto__` options cannot alter a later default match (with an ordinary
+matching control beside it), documents the same poisoning on the bundled copy, and **fails by name** when the bundled
+copy starts resisting it — which is the signal to delete the scoped entry.
 
 ### Recently cleared
 

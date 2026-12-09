@@ -314,7 +314,7 @@
     },
     "brace-expansion": "5.0.12",
     "glob": "14.0.8",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.12",
     "postcss": "8.5.25"
   },
   "sideEffects": false
