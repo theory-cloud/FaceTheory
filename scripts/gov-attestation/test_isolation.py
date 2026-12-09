@@ -952,6 +952,12 @@ def main() -> int:
                             and container.get("capDrop") == ["ALL"]
                             and "no-new-privileges" in (container.get("securityOptions") or [])
                             and container.get("workspaceWritable") is True
+                            # The host surfaces ADV-680-R0-2 found unchecked. On a
+                            # real containment they are all absent, so this is the
+                            # positive control for the refusal set.
+                            and container.get("extraHosts") == []
+                            and container.get("devices") == []
+                            and str(container.get("pidMode") or "") in ("", "private")
                             and facts.get("image", {}).get("observedDigest") == profile.image_digest
                         ),
                         detail=json.dumps(container, sort_keys=True)[:800],

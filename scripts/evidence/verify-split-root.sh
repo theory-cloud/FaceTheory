@@ -98,13 +98,29 @@ done
 
 # A verifier that does not accept `--root` would ignore it and verify the policy
 # root's own records while reporting PASS: green for a tree nobody asked about.
-# Refuse that by name instead of letting version skew hide it.
-for split_root_flag in "${verify_all}" "${verify_gate}"; do
-  if ! grep -q -- '--root' "${split_root_flag}"; then
-    echo "verify-split-root: FAIL (split-root-verifier-stale: ${split_root_flag#"${policy_root}"/} predates split-root verification, so it can only verify its own records; land the split-root verifier on the protected ref before this lane can judge a candidate)" >&2
-    exit 1
-  fi
-done
+# Refuse that by name instead of letting version skew hide it - and refuse it by
+# *behaviour*, because finding the flag's name in the file is satisfied by a
+# comment that describes it (ADV-680-R0-1). So the proof runs the verifier at a
+# candidate root that holds nothing: honouring `--root` means failing there, and
+# ignoring it means re-verifying the policy's own valid records and passing.
+probe_root="$(mktemp -d "${TMPDIR:-/tmp}/facetheory-split-root-probe.XXXXXX")"
+probe_status=0
+bash "${verify_all}" --root "${probe_root}" --registry "${registry}" >/dev/null 2>&1 ||
+  probe_status=$?
+if (( probe_status == 0 )); then
+  rm -rf "${probe_root}"
+  echo "verify-split-root: FAIL (split-root-verifier-stale: scripts/evidence/verify-all.sh reported PASS for an empty candidate root, so it ignores --root and verifies its own records; land the split-root verifier on the protected ref before this lane can judge a candidate)" >&2
+  exit 1
+fi
+# verify-all.sh hands both flags to verify-gate.sh, so a gate verifier that does
+# not parse them would swallow the candidate root further down the chain. With no
+# gate named it refuses about the gate, never about the argument.
+gate_probe="$(bash "${verify_gate}" --root "${probe_root}" 2>&1 || true)"
+rm -rf "${probe_root}"
+if ! grep -Fq -- '--gate' <<<"${gate_probe}"; then
+  echo "verify-split-root: FAIL (split-root-verifier-stale: scripts/evidence/verify-gate.sh does not accept --root, so it can only verify its own records; land the split-root verifier on the protected ref before this lane can judge a candidate)" >&2
+  exit 1
+fi
 
 identity_args=(identity --policy-root "${policy_root}" --candidate-root "${candidate_root}")
 if [[ -n "${protected_ref}" ]]; then

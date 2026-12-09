@@ -339,6 +339,27 @@ echo "legacy verify-all: verifying this checkout"
             "split-root-verifier-stale",
         )
 
+        # ADV-680-R0-6: and a verifier that only *mentions* --root is refused the
+        # same way. This is the review's trick in the split-root lane: the flag's
+        # name in a comment, the candidate root ignored, the policy's own records
+        # verified and PASS reported for a tree nobody asked about.
+        mentioning = candidate.clone(work / "mentioning-policy")
+        for name in ("verify-all.sh", "verify-gate.sh"):
+            (mentioning.root / "scripts" / "evidence" / name).write_text(
+                "#!/usr/bin/env bash\n"
+                "# Usage: this verifier accepts --root DIR and --registry FILE\n"
+                "set -euo pipefail\n"
+                'echo "mentioning verifier: verifying this checkout"\n',
+                encoding="utf-8",
+            )
+        git(mentioning.root, "add", "-A")
+        git(mentioning.root, "commit", "-qm", "verifier that only mentions --root")
+        suite.expect_refusal(
+            "a protected verifier that only mentions --root is refused, not believed",
+            mentioning.split_root(mentioning.root, candidate.root),
+            "split-root-verifier-stale",
+        )
+
         # A candidate whose record no longer describes it.
         stale = candidate.clone(work / "stale")
         (stale.root / "README.md").write_text("changed after the record\n", encoding="utf-8")

@@ -98,9 +98,13 @@ derived from facts it observed rather than declared:
   digest-pinned image named in `isolation-profile.json`, as the invoking uid/gid,
   with `--cap-drop ALL` and `no-new-privileges`, and with no host home, no
   container socket, no bind mount and no published port;
-- the runtime's own topology is read back — network mode, endpoints, port
-  bindings, mounts, capabilities, security options — and any disagreement between
-  what the profile declares and what the runtime reports refuses the run;
+- the runtime's own topology is read back — network mode, the networks attached,
+  endpoints, port bindings, mounts, extra host entries, devices, the pid/ipc/uts
+  namespaces, capabilities, security options — and any disagreement between what
+  the profile declares and what the runtime reports refuses the run. A second
+  network, a `--add-host` entry, a host device or a shared host namespace is a
+  path out of the containment even when the network mode reads `none`, so each is
+  its own refusal;
 - a negative egress probe runs *inside* that container: it lists the interfaces,
   reads the routing table, resolves the encoded names and attempts the encoded
   connections. `network_egress: none` is recorded only when that probe sees the
@@ -109,9 +113,24 @@ derived from facts it observed rather than declared:
 The mode is enforced, and provable from the record: the lane re-reads the
 documents it just wrote with `isolation.review_only_evidence_errors` and fails
 when they do not carry those facts. The earlier lane wrote `network_egress:
-restricted` as a constant and reported PASS while the host network was live;
-`restricted` is no longer an accepted mode here, and that record shape is refused
-by the same function and kept as a control.
+restricted` as a constant and reported PASS while the host network was live; that
+record shape is refused by the same function and kept as a control.
+
+`restricted` is an encoded mode again, and the encoding is a property set rather
+than a word. A profile that declares it must name the network, the `bridge`
+driver, `internal: true` and its peer allowlist, and a daemon default name
+(`none`, `bridge`, `host`) is refused as a containment. The producer creates the
+network with `--internal` — or adopts an existing one only after inspecting it —
+attaches the container to it and asks the daemon again, and the derived mode is
+`restricted` only when `docker network inspect` says: internal, a bridge driver,
+no `EnableIPv6`/`Attachable`/`Ingress`, no NAT or gateway option, no published
+gateway, a declared subnet and exactly one peer. A network that is merely *named*
+`bridge` is the daemon default and carries NAT, so it derives `reachable`. The
+review-only lane still runs in `none`; `restricted` exists so that a profile
+asking for it has something to prove against, instead of a label.
+
+`.github/workflows/ci.yml` is not affected by either: the lane's own profile
+declares `none`, and both modes are read back from the runtime.
 
 What it is not: a kernel syscall sandbox. The boundary is the container that the
 digest-pinned runtime enforces, and the runtime itself is trusted. Without a
@@ -129,6 +148,16 @@ the kind from those facts before the producer writes anything:
 - without facts only `isolated_local_container` exists;
 - a protected kind claimed without facts is refused as `runner-kind-unproven`;
 - a claim that disagrees with the facts is refused as `runner-kind-forged`;
+- a protected kind claimed *with* facts is re-read from the run API before it is
+  believed: `run_readback.revalidate` asks again with the run, attempt, head and
+  job the facts name and compares every immutable field including the kind,
+  refusing the field that disagreed (`run-facts-forged`). A facts file that claims
+  the protected class with nothing to re-read it against is refused
+  (`run-facts-unrevalidated`), because `derived_from` is a string a caller can
+  type; a missing `gh` is `BLOCKED`, not a traceback. The local class needs no
+  re-read, because it names no authority;
+- a jobs page that does not report `total_count` is refused
+  (`run-jobs-unpaginated`) rather than assumed complete;
 - `fresh_ci_container`, and with it the `protected_attestation_workflow` trust
   class, needs **both** the encoded protected producer workflow path and a
   GitHub-hosted runner. A hosted runner alone does not reach it, and a
@@ -149,7 +178,13 @@ source on `refs/pull/<n>/head`. The policy names
 such job exists in this tree yet, so the consumer refuses any document claiming
 the protected class with `protected-workflow-absent`; the runner kind and the
 trust class are now derived from the run API rather than asserted, which is the
-part a pin-changing pull request could otherwise self-certify. Enabling the
+part a pin-changing pull request could otherwise self-certify.
+
+That question is asked of the protected lane's own checkout, named by
+`--protected-root`, and never of the candidate: there is no default root for it
+(`protected-root-missing`), and naming the candidate is refused by name
+(`protected-root-is-candidate`), because a candidate that answers whether it may
+certify itself can add the producer to its own diff. Enabling the
 protected producer as a merge authority is a separate, reviewed step: it must land
 on the protected ref before it judges a candidate, and the candidate that lands it
 still reports review-only evidence.
@@ -171,8 +206,8 @@ in the two places it runs. Measured on this tree:
 
 | Environment | Execution-isolation controls | Why |
 | --- | --- | --- |
-| Runtime-reachable host (a container runtime is present) | 64 | The three container-topology controls have a container to inspect: network mode, endpoints, port bindings, mounts, capabilities, security options. |
-| Inside the containment (`--network none`, no runtime reachable) | 61 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
+| Runtime-reachable host (a container runtime is present) | 102 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
+| Inside the containment (`--network none`, no runtime reachable) | 99 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
 
 The lane does not assert either figure. It reads the count each record's own log
 reports for the gate that produced it and prints "controls executed in this
