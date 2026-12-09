@@ -53,6 +53,19 @@ GITHUB_HOSTED_LABEL_PREFIXES = ("ubuntu-", "windows-", "macos-")
 
 DERIVED_FROM = "run-api:v0.1"
 
+# The events whose candidate head this lane may bind. Both name a pull request, so
+# both can carry evidence about one; they differ in something that matters more.
+CANDIDATE_EVENTS = ("pull_request", "pull_request_target")
+# The protected class is not a job name. GitHub runs a `pull_request` workflow from
+# the *pull request head*, so a job called `evidence-attestation-protected` in a
+# candidate's own diff is a job the candidate wrote: its name is candidate content,
+# exactly like its steps. `pull_request_target` is the only candidate-binding event
+# whose workflow definition comes from the base ref, so it - and the run's own head
+# being that protected ref's commit - is what makes the class mean anything.
+PROTECTED_WORKFLOW_EVENTS = ("pull_request_target",)
+# The ref a protected producer must be produced from, and read back to prove it.
+DEFAULT_PROTECTED_REF = "refs/heads/staging"
+
 
 class ReadbackError(Exception):
     """A named refusal, with the reason a reviewer needs."""
@@ -110,6 +123,26 @@ def split_workflow(spec: str) -> tuple[str, str]:
     return path, job
 
 
+def read_protected_ref(gh_bin: str, repo: str, protected_ref: str) -> tuple[str, str]:
+    """The protected ref's head, read from the API, or a named reason it is unknown.
+
+    A facts file can name any sha it likes; the run API's record of the ref is the
+    only statement about it the candidate cannot write. Reading it here is what
+    turns "this run is from the protected lane" into a fact instead of a claim.
+    """
+    branch = protected_ref.removeprefix("refs/heads/")
+    if not branch or branch == protected_ref and not protected_ref.startswith("refs/heads/"):
+        branch = protected_ref
+    try:
+        payload = gh_json(gh_bin, f"repos/{repo}/commits/{branch}")
+    except ReadbackError as exc:
+        return "", f"{exc.code}: {exc.message}"
+    sha = str(payload.get("sha") or "")
+    if not sha:
+        return "", f"run-api-unreadable: the protected ref {protected_ref!r} reported no sha"
+    return sha, ""
+
+
 def derive(
     *,
     gh_bin: str,
@@ -120,6 +153,7 @@ def derive(
     job_id: str,
     job_name: str,
     protected_workflow: str,
+    protected_ref: str = DEFAULT_PROTECTED_REF,
 ) -> dict[str, Any]:
     protected_path, protected_job = split_workflow(protected_workflow)
 
@@ -149,11 +183,11 @@ def derive(
         )
     observed_path = str(run.get("path") or "")
     event = str(run.get("event") or "")
-    if event != "pull_request":
+    if event not in CANDIDATE_EVENTS:
         raise ReadbackError(
             "run-event-unsupported",
-            f"the run's event is {event or '<absent>'!r}; only a pull_request run can "
-            "carry candidate evidence",
+            f"the run's event is {event or '<absent>'!r}; only "
+            f"{', '.join(CANDIDATE_EVENTS)} can carry candidate evidence",
         )
 
     jobs_payload = gh_json(
@@ -204,10 +238,22 @@ def derive(
     )
     job_workflow = str(job.get("workflow_name") or "")
 
-    protected = observed_path == protected_path and job_id == protected_job
+    # The protected class is judged on three facts that are not the candidate's to
+    # write: the workflow path and job id the encoded policy names, an event whose
+    # workflow definition comes from the protected ref, and the run's own head being
+    # the protected ref's head. `ADV-680-R1-4` demonstrated the gap: a candidate job
+    # named `evidence-attestation-protected` in a `pull_request` run satisfied the
+    # first two, because both were arguments to this function and the run's job list
+    # only matches a display name.
+    protected_ref_sha, protected_ref_problem = read_protected_ref(gh_bin, repo, protected_ref)
+    protected_event = event in PROTECTED_WORKFLOW_EVENTS
+    protected_checkout = bool(protected_ref_sha) and observed_head == protected_ref_sha
+    protected_spec = observed_path == protected_path and job_id == protected_job
+    protected = protected_spec and protected_event and protected_checkout
     # A fresh runner kind is claimable only by the encoded protected producer
-    # workflow on a GitHub-hosted runner: the kind names an authority, so the
-    # facts that establish it have to be the facts that establish the workflow.
+    # workflow, produced from the protected lane, on a GitHub-hosted runner: the
+    # kind names an authority, so the facts that establish it have to be the facts
+    # that establish the workflow, the event and the checkout.
     runner_kind = (
         "fresh_ci_container"
         if protected and github_hosted
@@ -234,8 +280,14 @@ def derive(
         "runner_group": str(job.get("runner_group_name") or ""),
         "runner_labels": labels,
         "github_hosted_runner": github_hosted,
-        "protected_workflow": protected,
         "protected_workflow_spec": protected_workflow,
+        "protected_ref": protected_ref,
+        "protected_ref_sha": protected_ref_sha,
+        "protected_ref_readback": ("ok" if protected_ref_sha else protected_ref_problem),
+        "protected_event": protected_event,
+        "protected_checkout": protected_checkout,
+        "protected_spec_match": protected_spec,
+        "protected_workflow": protected,
         "runner_kind": runner_kind,
     }
 
@@ -259,6 +311,11 @@ REVALIDATED_FIELDS = (
     "runner_name",
     "runner_labels",
     "github_hosted_runner",
+    "protected_ref",
+    "protected_ref_sha",
+    "protected_event",
+    "protected_checkout",
+    "protected_spec_match",
     "protected_workflow",
     "runner_kind",
 )
@@ -299,6 +356,7 @@ def revalidate(facts: dict[str, Any], *, gh_bin: str = "gh") -> list[str]:
             job_id=str(facts["job_id"]),
             job_name=str(facts.get("job_name") or facts["job_id"]),
             protected_workflow=str(facts["protected_workflow_spec"]),
+            protected_ref=str(facts.get("protected_ref") or DEFAULT_PROTECTED_REF),
         )
     except ReadbackError as exc:
         return [f"run-facts-unrevalidated: {exc.code}: {exc.message}"]
@@ -407,6 +465,11 @@ def main(argv: list[str] | None = None) -> int:
         default=".github/workflows/ci.yml#evidence-attestation-protected",
         help="the workflow#job the encoded policy names as the protected producer",
     )
+    parser.add_argument(
+        "--protected-ref",
+        default=DEFAULT_PROTECTED_REF,
+        help="the ref a protected producer must be produced from",
+    )
     parser.add_argument("--gh", default="gh", help="gh binary (a test seam)")
     parser.add_argument("--out", default=None, help="facts file (default: stdout)")
     args = parser.parse_args(argv)
@@ -429,6 +492,7 @@ def main(argv: list[str] | None = None) -> int:
             job_id=args.job_id,
             job_name=args.job_name or args.job_id,
             protected_workflow=args.protected_workflow,
+            protected_ref=args.protected_ref,
         )
     except ReadbackError as exc:
         if exc.code == "run-api-unavailable":
