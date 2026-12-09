@@ -249,7 +249,7 @@ fi
 # error mid-collection; name the encoded policy and how to satisfy it instead.
 if [[ "${network_egress}" == "restricted" ]]; then
   if ! docker network inspect "${network_name}" >/dev/null 2>&1; then
-    echo "collect-in-container: FAIL (the profile's encoded egress network '${network_name}' does not exist on this container runtime; create it with 'docker network create --driver bridge ${network_name}' or change the profile's isolation declaration)" >&2
+    echo "collect-in-container: FAIL (the profile's encoded egress network '${network_name}' does not exist on this container runtime; create it with 'docker network create --driver bridge --internal ${network_name}', which is what makes it internal, or change the profile's isolation declaration)" >&2
     exit 1
   fi
 fi
@@ -354,122 +354,46 @@ trap cleanup_container EXIT
 
 inspect_json="$(mktemp)"
 docker inspect --type container "${container_id}" >"${inspect_json}"
+
+# The network the container joined is read from the daemon too, in restricted
+# mode: the encoded name is not the property. A non-internal bridge of the same
+# name carries NAT, and a name-only check accepted it before ADV-680-R1-2.
+network_json=""
+if [[ "${network_egress}" == "restricted" ]]; then
+  network_json="$(mktemp)"
+  docker network inspect "${network_name}" >"${network_json}"
+fi
+
+# The credential names this collector scrubs are the names the readback checks:
+# one list, so "the container got no credential" is a statement about the names
+# this script actually stripped.
+scrub_env_args=()
+for name in "${credential_sentinels[@]}"; do
+  scrub_env_args+=(--scrub-env "${name}")
+done
+
+readback_args=(
+  --container-inspect "${inspect_json}"
+  --egress "${network_egress}"
+  --source-root "${repo_root}"
+  --evidence-root "${repo_root}/${evidence_directory}"
+  --log-root "${repo_root}/${local_log_directory}"
+  "${scrub_env_args[@]}"
+)
+if [[ "${network_egress}" == "restricted" ]]; then
+  readback_args+=(--network-name "${network_name}" --network-inspect "${network_json}")
+fi
+
 facts_status=0
-python3 - "${inspect_json}" "${network_egress}" "${network_name}" \
-  "${repo_root}" "${repo_root}/${evidence_directory}" "${repo_root}/${local_log_directory}" <<'PY' || facts_status=$?
-import json
-import sys
-
-(
-    inspect_path,
-    egress,
-    network_name,
-    source_root,
-    evidence_root,
-    log_root,
-) = sys.argv[1:7]
-
-with open(inspect_path, encoding="utf-8") as handle:
-    data = json.load(handle)
-entry = data[0] if isinstance(data, list) else data
-host = entry.get("HostConfig") or {}
-config = entry.get("Config") or {}
-
-problems: list[str] = []
-
-expected_mode = "none" if egress == "none" else network_name
-observed_mode = str(host.get("NetworkMode") or "")
-if observed_mode != expected_mode:
-    problems.append(
-        f"network mode is {observed_mode!r}, the profile declares {expected_mode!r}"
-    )
-
-if host.get("Privileged"):
-    problems.append("the container is privileged")
-
-cap_drop = {str(value).upper() for value in host.get("CapDrop") or []}
-if "ALL" not in cap_drop:
-    problems.append(f"no capability was dropped (CapDrop={sorted(cap_drop)})")
-
-# The daemon normalises capability names to their CAP_ form, so compare the
-# normalised name rather than one spelling of it.
-cap_add = sorted(
-    str(value).upper().removeprefix("CAP_") for value in host.get("CapAdd") or []
-)
-if cap_add != ["CHOWN"]:
-    problems.append(f"capabilities were added beyond CHOWN: {cap_add}")
-
-security = [str(value) for value in host.get("SecurityOpt") or []]
-if not any(value.startswith("no-new-privileges") for value in security):
-    problems.append("no-new-privileges is absent")
-
-pids_limit = host.get("PidsLimit")
-if pids_limit is None or int(pids_limit) != 2048:
-    problems.append(f"the process limit is {pids_limit!r}, not 2048")
-
-allowed_binds = {
-    f"{source_root}:/src:ro",
-    f"{evidence_root}:/out",
-    f"{log_root}:/out-local",
-}
-binds = [str(value) for value in host.get("Binds") or []]
-unexpected_binds = [value for value in binds if value not in allowed_binds]
-if unexpected_binds:
-    problems.append(f"mounts outside the reviewed set: {unexpected_binds}")
-for required_bind in allowed_binds:
-    if required_bind not in binds:
-        problems.append(f"missing reviewed mount: {required_bind}")
-
-tmpfs = sorted(str(key) for key in (host.get("Tmpfs") or {}))
-if tmpfs != ["/root/.npm", "/tmp"]:
-    problems.append(f"tmpfs mounts are {tmpfs}, not the reviewed set")
-
-credential_names = {
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_SECURITY_TOKEN",
-    "AWS_PROFILE",
-    "AWS_CONFIG_FILE",
-    "AWS_SHARED_CREDENTIALS_FILE",
-    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-    "AWS_WEB_IDENTITY_TOKEN_FILE",
-    "AWS_ROLE_ARN",
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-    "NPM_TOKEN",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-    "AZURE_CLIENT_SECRET",
-}
-inherited = []
-for item in config.get("Env") or []:
-    name, _, value = str(item).partition("=")
-    if name in credential_names and value:
-        inherited.append(name)
-if inherited:
-    problems.append(f"credentials reached the container: {sorted(inherited)}")
-
-observation = (
-    f"network={observed_mode} privileged={bool(host.get('Privileged'))} "
-    f"capDrop={sorted(cap_drop)} capAdd={cap_add} "
-    f"securityOpt={security} pidsLimit={pids_limit} "
-    f"binds={binds} tmpfs={tmpfs} credentialEnv={sorted(inherited)}"
-)
-
-if problems:
-    print("collect-in-container: FAIL (isolation readback)", file=sys.stderr)
-    print(f"observed: {observation}", file=sys.stderr)
-    for problem in problems:
-        print(f"- {problem}", file=sys.stderr)
-    raise SystemExit(1)
-
-print(f"collect-in-container: isolation readback verified ({observation})", file=sys.stderr)
-PY
+python3 "${repo_root}/scripts/evidence/container_readback.py" "${readback_args[@]}" ||
+  facts_status=$?
 rm -f "${inspect_json}"
+if [[ -n "${network_json}" ]]; then
+  rm -f "${network_json}"
+fi
 
 if (( facts_status != 0 )); then
-  echo "collect-in-container: FAIL (the container the daemon built is not the container the profile declared; nothing ran)" >&2
+  echo "collect-in-container: FAIL (isolation readback: the container the daemon built is not the container the profile declared; nothing ran)" >&2
   exit 1
 fi
 

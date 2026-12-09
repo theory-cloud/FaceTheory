@@ -160,4 +160,146 @@ grep -Fq 'nothing ran' "${subject}" ||
   fail "the readback refusal must say that no gate command ran"
 echo "test-collect-in-container-isolation: PASS the isolation readback gates the start"
 
+# 9. The readback verifies the same properties the attestation lane verifies.
+#    Before ADV-680-R1-2 it checked the network *name*, the capability list and
+#    the credential environment, so a non-internal NAT bridge carrying the encoded
+#    name passed, and so did a host device, an `--add-host` entry and shared host
+#    PID/IPC. Each control below is a real inspect document the daemon could
+#    return; the positive control is the container this collector asks for.
+readback="${root}/scripts/evidence/container_readback.py"
+[[ -f "${readback}" ]] || fail "missing ${readback}"
+readback_dir="${tmpdir}/readback"
+mkdir -p "${readback_dir}"
+
+write_readback_fixtures() {
+  python3 - "${readback_dir}" "$1" <<'FIXTURES'
+import json
+import sys
+from pathlib import Path
+
+base = Path(sys.argv[1])
+mutation = sys.argv[2]
+container = [
+    {
+        "Name": "/facetheory-evidence-ts-floor-node22-1",
+        "HostConfig": {
+            "NetworkMode": "facetheory-evidence-egress",
+            "Binds": [
+                "/srcroot:/src:ro",
+                "/srcroot/gov-infra/evidence/records:/out",
+                "/srcroot/.evidence-local:/out-local",
+            ],
+            "Tmpfs": {"/tmp": "", "/root/.npm": ""},
+            "CapDrop": ["ALL"],
+            "CapAdd": ["CHOWN"],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "PidsLimit": 2048,
+            "Privileged": False,
+            "Devices": [],
+            "ExtraHosts": [],
+            "PidMode": "",
+            "IpcMode": "private",
+            "UTSMode": "",
+            "UsernsMode": "",
+            "CgroupnsMode": "private",
+            "PortBindings": {},
+        },
+        "Config": {"Env": ["PATH=/usr/bin", "AWS_ACCESS_KEY_ID=", "CI=1"]},
+        "NetworkSettings": {
+            "Networks": {"facetheory-evidence-egress": {"IPAddress": "172.20.0.2"}}
+        },
+    }
+]
+network = [
+    {
+        "Name": "facetheory-evidence-egress",
+        "Driver": "bridge",
+        "Internal": True,
+        "EnableIPv6": False,
+        "Attachable": False,
+        "Ingress": False,
+        "Options": {},
+        "IPAM": {"Config": [{"Subnet": "172.20.0.0/16", "Gateway": "172.20.0.1"}]},
+        "Containers": {"abc123": {"Name": "facetheory-evidence-ts-floor-node22-1"}},
+    }
+]
+scope = {"container": container[0], "network": network[0]}
+exec(mutation, {"scope": scope})  # noqa: S102 - the test supplies the expression
+(base / "container.json").write_text(json.dumps(container), encoding="utf-8")
+(base / "network.json").write_text(json.dumps(network), encoding="utf-8")
+FIXTURES
+}
+
+readback_case() {
+  # readback_case LABEL pass|refuse NEEDLE MUTATION
+  local label="$1"
+  local expectation="$2"
+  local needle="$3"
+  local mutation="$4"
+  local output status
+  cases=$((cases + 1))
+  write_readback_fixtures "${mutation}"
+  set +e
+  output="$(python3 "${readback}" \
+    --container-inspect "${readback_dir}/container.json" \
+    --network-inspect "${readback_dir}/network.json" \
+    --egress restricted \
+    --network-name facetheory-evidence-egress \
+    --source-root /srcroot \
+    --evidence-root /srcroot/gov-infra/evidence/records \
+    --log-root /srcroot/.evidence-local \
+    --scrub-env AWS_ACCESS_KEY_ID 2>&1)"
+  status=$?
+  set -e
+  if [[ "${expectation}" == "pass" ]]; then
+    [[ ${status} -eq 0 ]] || {
+      printf '%s\n' "${output}" >&2
+      fail "${label}: expected the readback to accept it"
+    }
+  else
+    [[ ${status} -ne 0 ]] || fail "${label}: expected a refusal, got exit 0"
+    grep -Fq -- "${needle}" <<<"${output}" || {
+      printf '%s\n' "${output}" >&2
+      fail "${label}: missing ${needle}"
+    }
+  fi
+  echo "test-collect-in-container-isolation: PASS ${label}"
+}
+
+readback_case "a genuine internal egress network and the asked-for container pass" \
+  pass "" 'pass'
+readback_case "a non-internal bridge carrying the encoded name is refused" \
+  refuse "is not internal" 'scope["network"]["Internal"] = False'
+readback_case "a host device is refused" \
+  refuse "declares devices" \
+  'scope["container"]["HostConfig"]["Devices"] = [{"PathOnHost": "/dev/kvm", "PathInContainer": "/dev/kvm"}]'
+readback_case "an added host entry is refused" \
+  refuse "declares extraHosts" \
+  'scope["container"]["HostConfig"]["ExtraHosts"] = ["host.docker.internal:host-gateway"]'
+readback_case "sharing the host pid namespace is refused" \
+  refuse "pidMode" \
+  'scope["container"]["HostConfig"]["PidMode"] = "host"'
+readback_case "sharing the host ipc namespace is refused" \
+  refuse "ipcMode" \
+  'scope["container"]["HostConfig"]["IpcMode"] = "host"'
+readback_case "a NAT option on the network is refused" \
+  refuse "untrusted option" \
+  'scope["network"]["Options"] = {"com.docker.network.bridge.enable_ip_masquerade": "true"}'
+readback_case "an undeclared peer on the network is refused" \
+  refuse "outside allowedPeers" \
+  'scope["network"]["Containers"]["def456"] = {"Name": "someone-else"}'
+readback_case "a mount outside the reviewed set is refused" \
+  refuse "mounts outside the reviewed set" \
+  'scope["container"]["HostConfig"]["Binds"].append("/:/host")'
+readback_case "a credential that reached the container is refused" \
+  refuse "credentials reached the container" \
+  'scope["container"]["Config"]["Env"].append("AWS_ACCESS_KEY_ID=leaked")'
+
+# 10. The remediation for a missing network has to produce an internal network:
+#     `docker network create --driver bridge` alone creates a NAT bridge.
+cases=$((cases + 1))
+grep -Fq -- "docker network create --driver bridge --internal" "${subject}" ||
+  fail "the missing-network remediation must tell the operator to create an --internal network"
+echo "test-collect-in-container-isolation: PASS the remediation creates an internal network"
+
 echo "test-collect-in-container-isolation: PASS (${cases} cases)"
