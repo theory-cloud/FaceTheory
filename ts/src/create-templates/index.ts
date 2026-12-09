@@ -39,30 +39,120 @@ function renderJson(value: unknown): string {
 // through as `dependencyVersions`, so a manifest that drifted below the floor
 // would render a starter that advertises a CDK deploy path `npm install` refuses
 // with `ERESOLVE` - the same defect one layer up, with no gate between them.
+//
+// The floors are minimums under *semver precedence*, which is not numeric-tuple
+// order: `2.278.0-beta.1` and `2.278.0-rc.1` rank below `2.278.0`, so a starter
+// pinned to one would miss the peer while looking equal to it. Only an exact
+// version is judged; a range, tag, path, URL, or git spec is refused outright
+// because the generator cannot prove what it resolves to.
 export const APP_THEORY_CDK_PEER_FLOORS: Readonly<Record<string, string>> = {
   'aws-cdk-lib': '2.278.0',
   constructs: '10.8.1',
 };
 
-function parseRange(declared: string): [number, number, number] {
-  const [major = 0, minor = 0, patch = 0] = declared
-    .trim()
-    .replace(/^[\^~>=<\s]*/, '')
-    .split('.')
-    .map((part) => Number.parseInt(part, 10));
-  return [
-    Number.isFinite(major) ? major : 0,
-    Number.isFinite(minor) ? minor : 0,
-    Number.isFinite(patch) ? patch : 0,
-  ];
+// Semver 2.0.0 §9, as both the version and the prerelease grammar allow.
+// Anything this pattern rejects is a range (`^2.278.0`, `>=2.278.0`, `2.x`, `*`),
+// a tag (`latest`), a path (`file:`, `workspace:*`), or a URL/git spec, none of
+// which the generator can prove resolves to a version at or above the floor.
+const EXACT_SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+interface ExactVersion {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+  readonly prerelease: readonly string[];
 }
 
-function belowFloor(declared: string, floor: string): boolean {
-  const [declaredMajor, declaredMinor, declaredPatch] = parseRange(declared);
-  const [floorMajor, floorMinor, floorPatch] = parseRange(floor);
-  if (declaredMajor !== floorMajor) return declaredMajor < floorMajor;
-  if (declaredMinor !== floorMinor) return declaredMinor < floorMinor;
-  return declaredPatch < floorPatch;
+function parseExactVersion(spec: string): ExactVersion | null {
+  const match = EXACT_SEMVER.exec(spec.trim());
+  if (!match) return null;
+  const [, major = '', minor = '', patch = '', prerelease] = match;
+  return {
+    major: Number(major),
+    minor: Number(minor),
+    patch: Number(patch),
+    prerelease: prerelease === undefined ? [] : prerelease.split('.'),
+  };
+}
+
+function comparePrerelease(
+  left: readonly string[],
+  right: readonly string[],
+): number {
+  // Semver 2.0.0 §11.3: a release outranks every prerelease of the same
+  // `major.minor.patch`, which is exactly why `2.278.0-beta.1` is below the
+  // `2.278.0` floor even though its numeric triple is equal.
+  if (left.length === 0 && right.length === 0) return 0;
+  if (left.length === 0) return 1;
+  if (right.length === 0) return -1;
+
+  // §11.4: identifiers compare left to right; numeric identifiers compare
+  // numerically and rank below alphanumeric ones; a longer list that shares
+  // every earlier identifier wins.
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const a = left[index];
+    const b = right[index];
+    if (a === undefined) return -1;
+    if (b === undefined) return 1;
+
+    const aNumeric = /^\d+$/.test(a);
+    const bNumeric = /^\d+$/.test(b);
+    if (aNumeric && bNumeric) {
+      const difference = Number(a) - Number(b);
+      if (difference !== 0) return difference < 0 ? -1 : 1;
+      continue;
+    }
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+    if (a !== b) return a < b ? -1 : 1;
+  }
+  return 0;
+}
+
+function compareVersions(left: ExactVersion, right: ExactVersion): number {
+  if (left.major !== right.major) return left.major < right.major ? -1 : 1;
+  if (left.minor !== right.minor) return left.minor < right.minor ? -1 : 1;
+  if (left.patch !== right.patch) return left.patch < right.patch ? -1 : 1;
+  return comparePrerelease(left.prerelease, right.prerelease);
+}
+
+function assertFloorMet(name: string, declared: string, floor: string): void {
+  const floorVersion = parseExactVersion(floor);
+  if (floorVersion === null) {
+    throw new Error(
+      `generator peer floor ${name}@${floor} is not an exact semver version`,
+    );
+  }
+
+  const declaredVersion = parseExactVersion(declared);
+  if (declaredVersion === null) {
+    // Fail closed: a range, tag, path, URL, or git spec is refused rather than
+    // guessed at, and the refusal names the spec it refused.
+    throw new Error(
+      `starter dependency ${name}@${declared} is not an exact version, so the generator cannot prove it meets the ` +
+        `@theory-cloud/apptheory-cdk peer floor ${floor}; declare the exact ${name} version the starter should install`,
+    );
+  }
+
+  if (compareVersions(declaredVersion, floorVersion) < 0) {
+    const prereleaseNote =
+      declaredVersion.prerelease.length > 0
+        ? ' (semver ranks a prerelease below the release it precedes)'
+        : '';
+    throw new Error(
+      `starter dependency ${name}@${declared} is below the @theory-cloud/apptheory-cdk peer floor ${floor}${prereleaseNote}; ` +
+        'a starter that misses it renders a CDK deploy path npm refuses with ERESOLVE',
+    );
+  }
+
+  if (declaredVersion.prerelease.length > 0) {
+    // Above the floor by precedence, but still a prerelease: npm resolves a
+    // starter pinned to one outside the release the CDK peer contract names.
+    throw new Error(
+      `starter dependency ${name}@${declared} is a prerelease, and the generator refuses a prerelease for the ` +
+        `@theory-cloud/apptheory-cdk peer floor ${floor}; declare the exact released ${name} version`,
+    );
+  }
 }
 
 function dependencyVersion(
@@ -72,12 +162,7 @@ function dependencyVersion(
 ): string {
   const declared = ctx.dependencyVersions[name] ?? fallback;
   const floor = APP_THEORY_CDK_PEER_FLOORS[name];
-  if (floor !== undefined && belowFloor(declared, floor)) {
-    throw new Error(
-      `starter dependency ${name}@${declared} is below the @theory-cloud/apptheory-cdk peer floor ${floor}; ` +
-        'a starter that misses it renders a CDK deploy path npm refuses with ERESOLVE',
-    );
-  }
+  if (floor !== undefined) assertFloorMet(name, declared, floor);
   return declared;
 }
 
