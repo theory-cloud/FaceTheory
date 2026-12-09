@@ -302,6 +302,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=None, help="positive integer run identity")
     parser.add_argument("--job-id", default="evidence-attestation-review-only")
     parser.add_argument(
+        "--gh",
+        default="gh",
+        help=(
+            "gh binary used to re-read a protected run-facts claim; a claim that cannot be "
+            "re-read is refused rather than believed (a test seam)"
+        ),
+    )
+    parser.add_argument(
         "--run-facts",
         default=None,
         help=(
@@ -386,7 +394,16 @@ def main(argv: list[str] | None = None) -> int:
         run_facts: dict[str, Any] | None = None
         if args.run_facts:
             try:
-                run_facts = run_readback.load_facts(Path(args.run_facts))
+                # A facts file only describes a run while the run still says the
+                # same thing. `derived_from` is a string any caller can type, so a
+                # protected claim is re-read from the run API here and every
+                # immutable field is compared, including the runner kind.
+                run_facts = run_readback.load_facts(
+                    Path(args.run_facts),
+                    revalidate_with=lambda payload: run_readback.revalidate(
+                        payload, gh_bin=args.gh
+                    ),
+                )
             except run_readback.ReadbackError as exc:
                 raise isolation.IsolationError(
                     "run-facts-unproven", f"{exc.code}: {exc.message}"

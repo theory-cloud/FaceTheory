@@ -223,6 +223,16 @@ def main() -> int:
             ),
         )
         expect_refusal(
+            "a jobs page that does not say how many jobs it holds is refused",
+            lambda: derive(
+                tmp,
+                run=run_record(),
+                jobs={key: value for key, value in jobs_record(labels=["ubuntu-24.04"]).items() if key != "total_count"},
+                job_id="evidence-attestation-review-only",
+                job_name="Evidence attestation (review-only)",
+            ),
+        )
+        expect_refusal(
             "a truncated jobs listing is refused",
             lambda: derive(
                 tmp,
@@ -258,6 +268,78 @@ def main() -> int:
         good_facts.write_text(json.dumps(facts), encoding="utf-8")
         loaded = run_readback.load_facts(good_facts)
         check("a readback facts file loads", loaded["run_id"] == "4242")
+
+        # --- ADV-680-R0-4: a protected claim is read back, not typed ----------
+        #
+        # `derived_from` is a string, so a file that carries it is a file that
+        # copied it. The review demonstrated the consequence: a hand-written facts
+        # file claiming `fresh_ci_container` produced the protected trust class.
+        # A protected claim now has to be re-read from the run API, and the re-read
+        # has to agree field by field.
+        asserted = tmp / "asserted-protected.json"
+        asserted.write_text(json.dumps(protected), encoding="utf-8")
+        expect_refusal(
+            "a protected facts file with no re-read of the run is refused",
+            lambda: run_readback.load_facts(asserted),
+        )
+
+        revalidating_gh = fake_gh(
+            tmp,
+            run=run_record(),
+            jobs=jobs_record(
+                labels=["ubuntu-24.04"], name="Evidence attestation (protected)"
+            ),
+        )
+        reloaded = run_readback.load_facts(
+            asserted,
+            revalidate_with=lambda payload: run_readback.revalidate(
+                payload, gh_bin=str(revalidating_gh)
+            ),
+        )
+        check(
+            "a protected facts file the run still confirms loads",
+            reloaded["runner_kind"] == "fresh_ci_container",
+            reloaded["runner_kind"],
+        )
+
+        # Every field the facts claim is compared with the run, so a file that
+        # edited one of them - a hosted runner label, the protected workflow flag,
+        # the job - is refused by the field it changed.
+        for field, value in (
+            ("github_hosted_runner", False),
+            ("protected_workflow", False),
+            ("runner_name", "someones-laptop"),
+            ("run_attempt", 2),
+        ):
+            forged = dict(protected, **{field: value})
+            forged_path = tmp / f"forged-{field}.json"
+            forged_path.write_text(json.dumps(forged), encoding="utf-8")
+            expect_refusal(
+                f"a protected facts file that rewrites {field} is refused",
+                lambda forged_path=forged_path: run_readback.load_facts(
+                    forged_path,
+                    revalidate_with=lambda payload: run_readback.revalidate(
+                        payload, gh_bin=str(revalidating_gh)
+                    ),
+                ),
+            )
+
+        problems = run_readback.revalidate(
+            dict(protected, runner_name="someones-laptop"), gh_bin=str(revalidating_gh)
+        )
+        check(
+            "the re-read names the field that disagreed",
+            any("run-facts-forged" in item and "runner_name" in item for item in problems),
+            str(problems),
+        )
+        unreadable = run_readback.revalidate(
+            protected, gh_bin=str(tmp / "absent-gh")
+        )
+        check(
+            "a re-read that cannot read the run refuses instead of passing",
+            any("run-facts-unrevalidated" in item for item in unreadable),
+            str(unreadable),
+        )
 
         # --- the claim decision ----------------------------------------------
         kind, trust, problems = run_readback.resolve_claim(None, None)

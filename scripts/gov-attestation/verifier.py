@@ -259,7 +259,10 @@ def readback_errors(document: dict[str, Any], observed: Identity) -> list[str]:
     errors: list[str] = []
     verification = (document.get("attestation") or {}).get("verification") or {}
     readback = verification.get("protected_ref_readback") or {}
-    if not isinstance(readback, dict):
+    # An absent readback is *missing*, not merely mismatched: `or {}` used to turn
+    # a document with no readback at all into one that failed field-by-field, which
+    # reported the wrong defect for the wrong reason.
+    if not isinstance(readback, dict) or not readback:
         return ["verifier-lineage-missing: the attestation carries no protected-ref readback"]
     if verification.get("verifier_checkout_sha") != observed.verifier_checkout_sha:
         errors.append(

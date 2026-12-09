@@ -118,16 +118,33 @@ def evaluate(args: argparse.Namespace) -> tuple[int, str]:
 
     if trust_class == "protected_attestation_workflow" or eligible:
         # A protected claim is checked against the tree that would have produced
-        # it, and against the ancestry this lane can prove - never against the
-        # document's own word for either.
-        policy_root = Path(args.policy_root).resolve() if args.policy_root else Path.cwd()
-        absent = protected_workflow_errors(policy.protected_verifier_workflow, policy_root)
+        # it - the protected lane's own checkout - and against the ancestry this
+        # lane can prove, never against the document's own word for either.
+        #
+        # That tree is named, not assumed. `ADV-680-R0-4` found this asking the
+        # *candidate* whether the protected producer exists, which a candidate can
+        # answer by adding the job to its own diff. There is no default root for
+        # this question: a caller that cannot name the protected checkout gets a
+        # refusal, and naming the candidate is refused by name.
+        if not args.protected_root:
+            return EXIT_FAIL, (
+                "protected-root-missing: a protected claim has to be judged against the "
+                "protected lane's own checkout; no --protected-root was named"
+            )
+        protected_root = Path(args.protected_root).resolve()
+        candidate_root = Path(args.repo).resolve() if args.repo else Path.cwd()
+        if protected_root == candidate_root.resolve():
+            return EXIT_FAIL, (
+                "protected-root-is-candidate: the policy root and the candidate root are the "
+                "same tree, so the candidate would answer whether it may certify itself"
+            )
+        absent = protected_workflow_errors(policy.protected_verifier_workflow, protected_root)
         if absent:
             return EXIT_FAIL, "; ".join(absent)
         try:
             observed = verifier.identity(
-                policy_root,
-                Path(args.repo).resolve() if args.repo else Path.cwd(),
+                protected_root,
+                candidate_root,
                 protected_ref=expected.protected_ref,
             )
         except verifier.VerifierError as exc:
@@ -193,7 +210,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require", default="merge-eligible", choices=["merge-eligible", "review-only"])
     parser.add_argument("--policy", default=None)
     parser.add_argument("--schema", default=None)
-    parser.add_argument("--policy-root", default=None)
+    parser.add_argument(
+        "--protected-root",
+        default=None,
+        help=(
+            "the protected lane's own checkout; required to judge a protected claim, and "
+            "refused when it is the candidate"
+        ),
+    )
     parser.add_argument("--repo", default=None)
     parser.add_argument(
         "--bootstrap-ref",

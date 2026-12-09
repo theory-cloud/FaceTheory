@@ -64,13 +64,23 @@ class ReadbackError(Exception):
 
 
 def gh_json(gh_bin: str, path: str, *, expected: type = dict) -> Any:
-    result = subprocess.run(
-        [gh_bin, "api", path],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=None,
-    )
+    try:
+        result = subprocess.run(
+            [gh_bin, "api", path],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=None,
+        )
+    except OSError as exc:
+        # A missing binary is a refused read, not a traceback: the lane's documented
+        # answer to "there is no `gh`" is BLOCKED, and any caller that swallowed the
+        # exception could not tell an absent tool from an absent run.
+        raise ReadbackError(
+            "run-api-unavailable",
+            f"{gh_bin} could not be executed ({exc.strerror or exc}); the run cannot be "
+            "read back, and an unread run is not evidence",
+        ) from exc
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip().splitlines()[:3]
         raise ReadbackError(
@@ -153,7 +163,16 @@ def derive(
     if not isinstance(jobs, list):
         raise ReadbackError("run-api-unreadable", "the jobs listing carries no jobs array")
     total = jobs_payload.get("total_count")
-    if isinstance(total, int) and total > len(jobs):
+    # `total_count` is how a page says whether it is the whole answer. Treating a
+    # missing count as "one page is enough" is a silent truncation: the job whose
+    # runner carried this execution could simply not be in the page read.
+    if not isinstance(total, int) or isinstance(total, bool):
+        raise ReadbackError(
+            "run-jobs-unpaginated",
+            f"the jobs listing carries no integer total_count ({total!r}), so this readback "
+            "cannot prove it saw every job of the attempt",
+        )
+    if total > len(jobs):
         raise ReadbackError(
             "run-jobs-truncated",
             f"the jobs listing is truncated ({len(jobs)} of {total}); the runner this job "
@@ -221,8 +240,88 @@ def derive(
     }
 
 
-def load_facts(path: Path) -> dict[str, Any]:
-    """Read facts a producer was handed, refusing anything it cannot vouch for."""
+# The facts a document may not paraphrase. `derived_from` is a string a caller
+# can type, so it is not evidence of anything on its own: what makes a facts file
+# worth reading is that the same values can be read back from the run now. These
+# are the fields the re-read compares, and the fields a protected claim cannot be
+# made without.
+REVALIDATED_FIELDS = (
+    "repo",
+    "run_id",
+    "run_attempt",
+    "event",
+    "head_sha",
+    "run_head_sha",
+    "pull_request_head_shas",
+    "workflow_path",
+    "job_id",
+    "job_name",
+    "runner_name",
+    "runner_labels",
+    "github_hosted_runner",
+    "protected_workflow",
+    "runner_kind",
+)
+PROTECTED_KINDS = ("fresh_ci_container",)
+FACT_FIELDS = ("repo", "run_id", "run_attempt", "head_sha", "job_id", "runner_kind") + (
+    "protected_workflow_spec",
+)
+
+
+def revalidate(facts: dict[str, Any], *, gh_bin: str = "gh") -> list[str]:
+    """Re-read the run and require the facts to be what the run still says.
+
+    This is the difference between a fact and a label. `ADV-680-R0-4` showed the
+    difference: a hand-written file carrying `derived_from: run-api:v0.1` and
+    `runner_kind: fresh_ci_container` was accepted as facts and produced the
+    protected trust class, because `derived_from` is a string anybody can type.
+    Nothing in a file can prove it came from the API, so the only proof is asking
+    again - with the same run, attempt, head and job - and comparing every
+    immutable field, including the kind.
+    """
+    missing = [field for field in FACT_FIELDS if field not in facts]
+    if missing:
+        return [
+            f"run-facts-incomplete: the facts carry no {', '.join(missing)}, so there is "
+            "nothing to re-read the run with"
+        ]
+    try:
+        attempt = int(str(facts["run_attempt"]))
+    except (TypeError, ValueError):
+        return [f"run-facts-incomplete: run_attempt {facts['run_attempt']!r} is not an integer"]
+    try:
+        fresh = derive(
+            gh_bin=gh_bin,
+            repo=str(facts["repo"]),
+            run_id=str(facts["run_id"]),
+            attempt=attempt,
+            head_sha=str(facts["head_sha"]),
+            job_id=str(facts["job_id"]),
+            job_name=str(facts.get("job_name") or facts["job_id"]),
+            protected_workflow=str(facts["protected_workflow_spec"]),
+        )
+    except ReadbackError as exc:
+        return [f"run-facts-unrevalidated: {exc.code}: {exc.message}"]
+    problems: list[str] = []
+    for field in REVALIDATED_FIELDS:
+        if facts.get(field) != fresh.get(field):
+            problems.append(
+                f"run-facts-forged: {field} is {facts.get(field)!r} in the facts file but "
+                f"{fresh.get(field)!r} in the run"
+            )
+    return problems
+
+
+def load_facts(
+    path: Path, *, revalidate_with=None
+) -> dict[str, Any]:
+    """Read facts a producer was handed, refusing anything it cannot vouch for.
+
+    A facts file that claims a protected runner kind is accepted only when
+    `revalidate_with` is supplied and the run it names agrees: the caller passes
+    the re-reader, which is `run_readback.derive` against the run API. Everything
+    else is a label, and a label cannot upgrade an execution.
+    """
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -240,6 +339,17 @@ def load_facts(path: Path) -> dict[str, Any]:
         raise ReadbackError(
             "run-facts-unproven", f"{path} carries no recognised runner kind"
         )
+    if payload.get("runner_kind") in PROTECTED_KINDS:
+        if revalidate_with is None:
+            raise ReadbackError(
+                "run-facts-unrevalidated",
+                f"{path} claims the protected runner kind {payload.get('runner_kind')!r}, and a "
+                "protected claim has to be read back from the run API; a facts file alone is a "
+                "string a caller can type",
+            )
+        problems = revalidate_with(payload)
+        if problems:
+            raise ReadbackError("run-facts-unrevalidated", "; ".join(problems))
     return payload
 
 
@@ -321,6 +431,9 @@ def main(argv: list[str] | None = None) -> int:
             protected_workflow=args.protected_workflow,
         )
     except ReadbackError as exc:
+        if exc.code == "run-api-unavailable":
+            print(f"run-readback: BLOCKED ({exc})", file=sys.stderr)
+            return EXIT_BLOCKED
         print(f"run-readback: FAIL ({exc})", file=sys.stderr)
         return EXIT_FAIL
 

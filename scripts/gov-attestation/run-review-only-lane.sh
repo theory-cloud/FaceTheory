@@ -203,6 +203,11 @@ PY
 
 # Review-only verification: the consumer must agree that this document is not a
 # merge authority. A document that somehow claimed eligibility fails here.
+#
+# No policy root is named, because this lane makes no protected claim and the
+# consumer refuses to judge one without the protected lane's own checkout. Naming
+# the candidate here - which is what this call used to do - is exactly the shape
+# ADV-680-R0-4 refused: the candidate would answer whether it may certify itself.
 python3 "${script_root}/scripts/gov-attestation/consumer.py" \
   --attestation "${bundle}/attestation.json" \
   --expect-head "${head_sha}" \
@@ -218,7 +223,6 @@ PY
   --expect-manifest "${manifest_sha256}" \
   --expect-verifier "${protected_head}" \
   --expect-protected-ref "${protected_ref}" \
-  --policy-root "${repo}" \
   --repo "${repo}" \
   --require review-only \
   || fail "attestation-not-accepted: the review-only attestation was refused"
