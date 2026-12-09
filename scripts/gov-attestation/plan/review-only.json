@@ -1,0 +1,48 @@
+{
+  "planVersion": 1,
+  "id": "evidence-trust-controls",
+  "description": "The isolated review-only execution: the attestation contract controls, the fail-closed consumer controls, the execution-isolation controls and the split-root verifier controls. Every command is self-contained and needs no network, cloud API, home-directory credential or git metadata, because the exported workspace deliberately has none; the split-root controls build their own throwaway git repositories.",
+  "toolchainLock": [
+    ".go-version",
+    "VERSION",
+    "ts/package-lock.json"
+  ],
+  "commands": [
+    {
+      "gate": "attestation-contract",
+      "profile": "default",
+      "argv": [
+        "python3",
+        "scripts/gov-attestation/test_attestation.py"
+      ],
+      "timeoutSeconds": 600
+    },
+    {
+      "gate": "attestation-consumer",
+      "profile": "default",
+      "argv": [
+        "python3",
+        "scripts/gov-attestation/test_consumer.py"
+      ],
+      "timeoutSeconds": 600
+    },
+    {
+      "gate": "execution-isolation",
+      "profile": "default",
+      "argv": [
+        "python3",
+        "scripts/gov-attestation/test_isolation.py"
+      ],
+      "timeoutSeconds": 900
+    },
+    {
+      "gate": "verifier-split-root",
+      "profile": "default",
+      "argv": [
+        "python3",
+        "scripts/gov-attestation/test_split_root.py"
+      ],
+      "timeoutSeconds": 900
+    }
+  ]
+}

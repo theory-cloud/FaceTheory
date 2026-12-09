@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Isolated-execution producer for the FaceTheory review-only evidence lane.
+
+The producer runs a digest-bound command plan against the **committed** candidate
+tree inside a fresh workspace with an allowlisted environment, then writes:
+
+* `execution.json` — the artifact manifest (source, plan and toolchain digests,
+  per-command argv/exit/log digests, and the isolation facts it observed);
+* `records/` — one record per gate/profile, carrying the real exit code;
+* `logs/` — the captured command output each record digest points at;
+* `attestation.json` — a `theorycloud_execution_attestation.v0.1` document in the
+  `isolated_local` class with `merge_eligible: false`.
+
+The produced attestation is deliberately **not** merge-eligible: an execution
+producer cannot attest itself. Only a separately trusted producer running from a
+protected ref can read the run back and issue an attestation that authorizes a
+candidate merge, and that producer does not exist in this repository yet.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import attestation  # noqa: E402
+import isolation  # noqa: E402
+import verifier  # noqa: E402
+
+CONTRACT = attestation.CONTRACT
+REPO = "theory-cloud/FaceTheory"
+
+
+def git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+    if result.returncode != 0:
+        raise isolation.IsolationError(
+            "source-unbound",
+            f"git {' '.join(args)} failed: {result.stderr.decode('utf-8', 'replace').strip()}",
+        )
+    return result.stdout.decode("utf-8").strip()
+
+
+def record_status(exit_code: int) -> str:
+    return "PASS" if exit_code == 0 else "FAIL"
+
+
+def build_manifest(bundle: isolation.ExecutionBundle) -> dict[str, Any]:
+    return {
+        "schemaVersion": 1,
+        "execution_id": bundle.execution_id,
+        "source": {
+            "repo": REPO,
+            "sha": bundle.source_sha,
+            "tree": bundle.source_tree,
+            "ref": bundle.ref,
+            "event_name": bundle.event_name,
+        },
+        "plan": {"id": bundle.plan["id"], "sha256": bundle.plan_sha256},
+        "toolchain": {"files": bundle.toolchain, "sha256": bundle.toolchain_sha256},
+        "execution": {
+            "started_at": bundle.started_at,
+            "completed_at": bundle.completed_at,
+            "runner": {
+                "kind": bundle.runner_kind,
+                "fresh_workspace": True,
+                "credentials": "none",
+                "network_egress": "restricted",
+                "host_socket_mounted": bool(bundle.sentinels.get("hostSocketMounted")),
+                "host_home_mounted": bool(bundle.sentinels.get("hostHomeMounted")),
+            },
+            "isolation": bundle.sentinels,
+        },
+        "commands": [
+            {
+                "gate": command.gate,
+                "profile": command.profile,
+                "argv": list(command.argv),
+                "argv_sha256": command.argv_sha256(),
+                "exit_code": command.exit_code,
+                "started_at": command.started_at,
+                "completed_at": command.completed_at,
+                "log_sha256": command.log_sha256,
+                "log_bytes": command.log_bytes,
+                "log_ref": f"logs/{command.gate}-{command.profile}.log",
+            }
+            for command in bundle.commands
+        ],
+    }
+
+
+def manifest_digest(manifest: dict[str, Any]) -> str:
+    return isolation.digest_bytes(isolation.canonical_json(manifest))
+
+
+def write_records(bundle: isolation.ExecutionBundle, out_dir: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    records_dir = out_dir / "records"
+    records_dir.mkdir(parents=True, exist_ok=True)
+    for command in bundle.commands:
+        record = {
+            "schemaVersion": 1,
+            "gate": command.gate,
+            "profile": command.profile,
+            "status": record_status(command.exit_code),
+            "argv": list(command.argv),
+            "argv_sha256": command.argv_sha256(),
+            "exitCode": command.exit_code,
+            "startedAt": command.started_at,
+            "finishedAt": command.completed_at,
+            "logDigest": command.log_sha256,
+            "source": {"sha": bundle.source_sha, "tree": bundle.source_tree},
+            "executionId": bundle.execution_id,
+        }
+        record["recordDigest"] = isolation.digest_bytes(isolation.canonical_json(record))
+        path = records_dir / f"{command.gate}-{command.profile}.json"
+        path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        records.append(
+            {
+                "gate": command.gate,
+                "profile": command.profile,
+                "status": record["status"],
+                "record_sha256": record["recordDigest"],
+                "artifact_uri": f"evidence://facetheory/{bundle.execution_id}/"
+                f"{command.gate}-{command.profile}.json",
+            }
+        )
+    return records
+
+
+def build_attestation(
+    *,
+    bundle: isolation.ExecutionBundle,
+    records: list[dict[str, Any]],
+    manifest_sha256: str,
+    event_name: str,
+    protected_ref: str,
+    protected_ref_head_sha: str,
+    verifier_checkout_sha: str,
+    run_id: str,
+    workflow: str,
+    job_id: str,
+) -> dict[str, Any]:
+    eligible = False  # an execution producer can never authorize its own merge
+    return {
+        "contract": CONTRACT,
+        "execution_id": bundle.execution_id,
+        "created_at": iso_now(),
+        "producer": {
+            "repo": REPO,
+            "workflow": workflow,
+            "run_id": run_id,
+            "run_attempt": 1,
+            "job_id": job_id,
+            "trust_class": "isolated_local",
+        },
+        "source": {
+            "repo": REPO,
+            "sha": bundle.source_sha,
+            "tree": bundle.source_tree,
+            "ref": bundle.ref,
+            "event_name": event_name,
+        },
+        "inputs": {
+            "manifest_sha256": manifest_sha256,
+            "command_plan_sha256": bundle.plan_sha256,
+            "toolchain_lock_sha256": bundle.toolchain_sha256,
+        },
+        "execution": {
+            "started_at": bundle.started_at,
+            "completed_at": bundle.completed_at,
+            "runner": {
+                "kind": bundle.runner_kind,
+                "image_sha256": bundle.toolchain_sha256,
+                "fresh_workspace": True,
+                "credentials": "none",
+                "network_egress": "restricted",
+                "host_socket_mounted": bool(bundle.sentinels.get("hostSocketMounted")),
+                "host_home_mounted": bool(bundle.sentinels.get("hostHomeMounted")),
+            },
+            "commands": [
+                {
+                    "gate": command.gate,
+                    "profile": command.profile,
+                    "argv_sha256": command.argv_sha256(),
+                    "exit_code": command.exit_code,
+                    "log_sha256": command.log_sha256,
+                }
+                for command in bundle.commands
+            ],
+        },
+        "records": records,
+        "attestation": {
+            "issuer": f"https://github.com/{REPO}/actions",
+            "subject": f"repo:{REPO}:execution:{bundle.execution_id}",
+            "bundle_uri": f"attestation://facetheory/{bundle.execution_id}/execution.json",
+            "verification": {
+                "verified": False,
+                "verifier": "not-independently-attested",
+                "verified_at": bundle.completed_at,
+                "verification_log_sha256": manifest_sha256,
+                "verifier_checkout_sha": verifier_checkout_sha,
+                "protected_ref": protected_ref,
+                # Observed, not asserted: the producer resolved the protected
+                # ref and proved the verifier commit is reachable from it before
+                # it wrote this document, and refuses instead of guessing.
+                "protected_ref_readback": {
+                    "ref": protected_ref,
+                    "observed_head_sha": protected_ref_head_sha,
+                    "verifier_checkout_ancestor": True,
+                },
+                "run_readback": {
+                    "head_sha": bundle.source_sha,
+                    "tree_sha": bundle.source_tree,
+                    "run_attempt": 1,
+                    "artifact_manifest_sha256": manifest_sha256,
+                },
+            },
+        },
+        "acceptance": {
+            "merge_eligible": eligible,
+            "reason": (
+                "Isolated execution producer: review-only until a separately trusted producer "
+                "reads the run back from the protected ref. This lane cannot authorize a merge."
+            ),
+            "post_merge_recheck_required": True,
+        },
+        "proof": {
+            "execution_observed": True,
+            "source_bound": True,
+            "does_not_prove": [
+                "deployment",
+                "customer_workload",
+                "live_github_enforcement",
+                "cloud_configuration",
+                "red_team_result",
+            ],
+        },
+    }
+
+
+def iso_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the isolated review-only execution plan.")
+    parser.add_argument("--plan", required=True, help="path to the digest-bound command plan")
+    parser.add_argument("--out", required=True, help="directory for the execution bundle")
+    parser.add_argument("--repo", default=None, help="repository checkout (defaults to cwd)")
+    parser.add_argument(
+        "--workspace-root",
+        default=None,
+        help="fresh-workspace root; defaults to a new system temporary directory",
+    )
+    parser.add_argument(
+        "--ref", default=None, help="source ref this execution names (defaults to HEAD's ref)"
+    )
+    parser.add_argument(
+        "--event",
+        default=None,
+        choices=["pull_request", "workflow_dispatch", "push", "local"],
+        help="source event (defaults to pull_request when a PR ref is named, else local)",
+    )
+    parser.add_argument("--protected-ref", default="refs/heads/staging")
+    parser.add_argument(
+        "--verifier-checkout",
+        default=None,
+        help="the protected-ref commit this producer was invoked from",
+    )
+    parser.add_argument("--run-id", default=None, help="positive integer run identity")
+    parser.add_argument("--job-id", default="evidence-attestation-review-only")
+    parser.add_argument(
+        "--runner-kind",
+        default="isolated_local_container",
+        choices=["isolated_local_container", "fresh_ci_container"],
+        help=(
+            "the execution environment this run actually had: a contained local runner, or the "
+            "fresh credential-free CI runner the review-only lane runs in"
+        ),
+    )
+    parser.add_argument("--keep-workspace", action="store_true")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve() if args.repo else Path.cwd().resolve()
+    out_dir = Path(args.out).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    home_dir = isolation.host_home()
+
+    try:
+        policy = attestation.load_policy()
+        schema = attestation.load_schema(policy=policy)
+        plan = isolation.load_plan(Path(args.plan))
+        head = git(repo, "rev-parse", "HEAD")
+        tree = git(repo, "rev-parse", "HEAD^{tree}")
+        ref = args.ref or git(repo, "rev-parse", "--symbolic-full-name", "HEAD") or "HEAD"
+        event_name = args.event or ("pull_request" if ref.startswith("refs/pull/") else "local")
+        try:
+            protected_head = verifier.resolve_commit(repo, args.protected_ref)
+        except verifier.VerifierError as exc:
+            raise isolation.IsolationError(
+                "protected-ref-unresolvable",
+                f"{args.protected_ref} is not resolvable in this checkout, so the run cannot "
+                "name the protected verifier it descends from",
+            ) from exc
+        verifier_checkout = args.verifier_checkout or protected_head
+        isolation.require(
+            verifier_checkout != head,
+            "verifier-self",
+            "the producer cannot name its own head as the verifier checkout; pass "
+            "--verifier-checkout with the protected-ref commit it was invoked from",
+        )
+        try:
+            ancestry = verifier.is_ancestor(repo, verifier_checkout, protected_head)
+        except verifier.VerifierError as exc:
+            raise isolation.IsolationError(
+                "verifier-lineage-unproven", f"the verifier ancestry could not be read: {exc.message}"
+            ) from exc
+        isolation.require(
+            ancestry is True,
+            "verifier-lineage-unproven",
+            f"the verifier checkout {verifier_checkout} is not reachable from "
+            f"{args.protected_ref} ({protected_head}); the evidence cannot claim that lane",
+        )
+        run_id = args.run_id or str(int(time.time()))
+        isolation.require(
+            str(run_id).isdigit() and int(run_id) > 0,
+            "run-id-invalid",
+            "the run identity must be a positive integer string",
+        )
+        root = (
+            Path(args.workspace_root).resolve()
+            if args.workspace_root
+            else Path(tempfile.mkdtemp(prefix="facetheory-attestation-root-"))
+        )
+        workspace, home, log_dir = isolation.prepare_workspace(
+            root, home_dir, repo=repo, head_sha=head
+        )
+    except (isolation.IsolationError, attestation.ContractError) as exc:
+        print(f"producer: FAIL ({exc})", file=sys.stderr)
+        return 1
+
+    started = isolation.utc_timestamp()
+    bundle = isolation.ExecutionBundle(
+        execution_id=f"exec_facetheory_{int(time.time())}_{head[:12]}",
+        plan=plan,
+        plan_sha256=isolation.digest_bytes(Path(args.plan).read_bytes()),
+        source_sha=head,
+        source_tree=tree,
+        ref=ref,
+        event_name=event_name,
+        runner_kind=args.runner_kind,
+        started_at=started,
+        completed_at=started,
+        toolchain=[],
+        toolchain_sha256="",
+        workspace=workspace,
+        home=home,
+        log_dir=log_dir,
+    )
+    exit_code = 0
+    try:
+        bundle.toolchain, bundle.toolchain_sha256 = isolation.toolchain_digests(
+            repo, [str(item) for item in plan["toolchainLock"]]
+        )
+        env = isolation.sanitized_env(home, workspace / ".tmp")
+        bundle.sentinels = isolation.probe_sentinels(workspace, home, home_dir, env)
+        bundle.commands = isolation.execute_plan(
+            plan={
+                "id": plan["id"],
+                "commands": [
+                    {
+                        "gate": command["gate"],
+                        "profile": command["profile"],
+                        "argv": [str(item) for item in command["argv"]],
+                        "timeoutSeconds": command.get("timeoutSeconds", 1800),
+                    }
+                    for command in plan["commands"]
+                ],
+            },
+            workspace=workspace,
+            home=home,
+            log_dir=log_dir,
+            host_home=home_dir,
+        )
+        bundle.completed_at = isolation.utc_timestamp()
+        manifest = build_manifest(bundle)
+        manifest_sha256 = manifest_digest(manifest)
+        records = write_records(bundle, out_dir)
+        document = build_attestation(
+            bundle=bundle,
+            records=records,
+            manifest_sha256=manifest_sha256,
+            event_name=event_name,
+            protected_ref=args.protected_ref,
+            protected_ref_head_sha=protected_head,
+            verifier_checkout_sha=verifier_checkout,
+            run_id=str(run_id),
+            workflow=f".github/workflows/ci.yml#{args.job_id}",
+            job_id=args.job_id,
+        )
+        attestation.require_valid(document, policy, schema)
+    except (isolation.IsolationError, attestation.ContractError) as exc:
+        print(f"producer: FAIL ({exc})", file=sys.stderr)
+        if not args.keep_workspace:
+            isolation.remove_workspace(workspace)
+        return 1
+
+    logs_dir = out_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    for command in bundle.commands:
+        target = logs_dir / f"{command.gate}-{command.profile}.log"
+        if command.log_path.exists():
+            target.write_bytes(command.log_path.read_bytes())
+    manifest["artifact"] = {
+        "manifest_sha256": manifest_sha256,
+        "attestation": "attestation.json",
+        "records": "records",
+        "logs": "logs",
+    }
+    (out_dir / "execution.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (out_dir / "manifest.json").write_text(
+        json.dumps(
+            {"manifest_sha256": manifest_sha256, "artifact": manifest["artifact"]},
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "attestation.json").write_text(
+        json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    if not args.keep_workspace:
+        isolation.remove_workspace(workspace)
+    failed = [command for command in bundle.commands if command.exit_code != 0]
+    summary = {
+        "execution_id": bundle.execution_id,
+        "head": bundle.source_sha,
+        "tree": bundle.source_tree,
+        "manifest_sha256": manifest_sha256,
+        "merge_eligible": document["acceptance"]["merge_eligible"],
+        "commands": [
+            {"gate": c.gate, "profile": c.profile, "exit_code": c.exit_code} for c in bundle.commands
+        ],
+        "isolation": {
+            key: bundle.sentinels.get(key)
+            for key in (
+                "freshWorkspace",
+                "hostHomeMounted",
+                "hostSocketMounted",
+                "credentialEnvNames",
+                "networkEgress",
+            )
+        },
+    }
+    print("producer: " + json.dumps(summary, sort_keys=True))
+    if failed:
+        for command in failed:
+            print(
+                f"producer: FAIL ({command.gate}/{command.profile}) exit {command.exit_code}; "
+                f"log {command.log_path}",
+                file=sys.stderr,
+            )
+        exit_code = 1
+    else:
+        print("producer: PASS (every plan command exited zero; review-only, merge_eligible=false)")
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
