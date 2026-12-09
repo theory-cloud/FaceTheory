@@ -212,6 +212,12 @@ docker_args=(
   --platform "${container_platform}"
   "${network_args[@]}"
   --cap-drop ALL
+  # The one capability granted, and the one use for it: the finished records are
+  # handed back with the checkout's ownership so the host worktree stays writable.
+  # Everything else -- raw sockets, mounts, module loading, ptrace -- stays
+  # dropped. `linux-root` is the profile that genuinely needs privilege, so
+  # running the collector as the invoking uid is not an option for every profile.
+  --cap-add CHOWN
   --security-opt no-new-privileges
   --pids-limit 2048
   -e CI=1
@@ -223,7 +229,7 @@ docker_args=(
   -e "HOST_UID=${host_uid}"
   -e "HOST_GID=${host_gid}"
   "${container_env_args[@]}"
-  --tmpfs /tmp:rw,size=1g
+  --tmpfs /tmp:rw,size=2g
   --tmpfs /root/.npm:rw,size=4g
   -v "${repo_root}:/src:ro"
   -v "${repo_root}/${evidence_directory}:/out"
@@ -239,6 +245,15 @@ if [[ "${print_command}" == "true" ]]; then
   exit 0
 fi
 
+# A declared network that does not exist would otherwise surface as a daemon
+# error mid-collection; name the encoded policy and how to satisfy it instead.
+if [[ "${network_egress}" == "restricted" ]]; then
+  if ! docker network inspect "${network_name}" >/dev/null 2>&1; then
+    echo "collect-in-container: FAIL (the profile's encoded egress network '${network_name}' does not exist on this container runtime; create it with 'docker network create --driver bridge ${network_name}' or change the profile's isolation declaration)" >&2
+    exit 1
+  fi
+fi
+
 docker "${docker_args[@]}" "${image}" \
   bash -lc '
     set -euo pipefail
@@ -251,7 +266,10 @@ docker "${docker_args[@]}" "${image}" \
         [[ -e "${HOME}/${probe}" ]] && violations+=("host home contains ${probe}")
       done
     fi
-    for probe in /var/run/docker.sock /run/docker.sock /src/.git; do
+    # `/src` is the read-only checkout the collector copies from, so its `.git`
+    # is part of the reviewed input and is not copied into the work tree (see the
+    # tar excludes). A container socket or a mounted host home is not.
+    for probe in /var/run/docker.sock /run/docker.sock /var/run/podman/podman.sock; do
       [[ -e "${probe}" ]] && violations+=("${probe} is visible")
     done
     for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN GITHUB_TOKEN GH_TOKEN NPM_TOKEN GOOGLE_APPLICATION_CREDENTIALS; do
@@ -283,6 +301,12 @@ docker "${docker_args[@]}" "${image}" \
 
     cd "${work}"
 
+    # Temporary space stays off the work tree (an untracked directory would make
+    # the tree dirty and the collector refuses a dirty tree) and off the small
+    # /tmp tmpfs, which cannot hold a packed tarball with coverage output.
+    export TMPDIR=/var/tmp/facetheory-collector
+    mkdir -p "${TMPDIR}"
+
     # The checkout is a git worktree whose .git file points at the parent
     # repository, which is not mounted here. A local repository over the same
     # file set gives the collector its git-backed input enumeration and a clean
@@ -297,7 +321,11 @@ docker "${docker_args[@]}" "${image}" \
     if [[ "${EVIDENCE_FORCE:-false}" == "true" ]]; then
       collect_args+=(--force)
     fi
-    bash scripts/evidence/collect.sh "${collect_args[@]}"
+    # A failing gate still leaves its log and its record behind: the log is what
+    # a reader needs in order to see why the gate failed, and dropping it here
+    # would turn a diagnosable failure into a digest with no content.
+    collect_status=0
+    bash scripts/evidence/collect.sh "${collect_args[@]}" || collect_status=$?
 
     cp -a "${work}/${EVIDENCE_DIRECTORY}/." /out/
 
@@ -309,6 +337,8 @@ docker "${docker_args[@]}" "${image}" \
     fi
 
     chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /out /out-local
+
+    exit "${collect_status}"
   '
 
 echo "collect-in-container: wrote ${evidence_directory}/${gate}/${profile}.json" >&2
