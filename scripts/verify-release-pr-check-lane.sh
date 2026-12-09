@@ -106,6 +106,7 @@ def fail(message: str) -> None:
     problems.append(f"{path.name} {message}")
 
 
+REVIEW_ACTIVITIES = {"submitted", "edited", "dismissed"}
 REVIEW_EVENT_NAMES = ("pull_request_review", "pull_request_review_comment")
 
 
@@ -170,6 +171,27 @@ def values(block: list[str], key: str) -> list[str] | None:
     return None
 
 
+def block_under(heading: str) -> list[str] | None:
+    """Return the lines under a two-space YAML key, blanks included.
+
+    A blank line is part of a block (`run: |` bodies contain them), so the
+    reader skips blanks instead of ending there; the previous inline scans
+    stopped at the first one and could not see a job-level `if:` below it.
+    """
+    for index, line in enumerate(lines):
+        if line.rstrip() != heading:
+            continue
+        collected: list[str] = []
+        for candidate in lines[index + 1 :]:
+            if candidate.strip() and not candidate.startswith((" ", "\t")):
+                break
+            if re.match(r"^  [A-Za-z0-9_-]+:[ \t]*$", candidate):
+                break
+            collected.append(candidate)
+        return collected
+    return None
+
+
 review = event_block("pull_request_review")
 if review is None:
     fail(
@@ -180,26 +202,46 @@ else:
     types = values(review, "types")
     if not types or "submitted" not in types:
         fail("does not subscribe its pull_request_review trigger to the submitted activity")
-    branches = values(review, "branches")
-    if branches is None:
+    # GitHub delivers exactly these activities for pull_request_review. A type
+    # GitHub never emits is not a narrower subscription: it is an unsupported
+    # filter that silently changes nothing, so a workflow gated "on approved" is
+    # gated on `submitted` in practice while reading as something else.
+    unsupported = [value for value in types if value not in REVIEW_ACTIVITIES]
+    if unsupported:
         fail(
-            "does not scope its pull_request_review trigger to a base branch, so every "
-            "staging review would run it too"
+            "declares pull_request_review activities GitHub never delivers "
+            f"({unsupported}); supported activities are {sorted(REVIEW_ACTIVITIES)}"
         )
-    elif base not in branches:
-        fail(f"does not subscribe its pull_request_review trigger to base {base!r} (branches: {branches})")
+    # `branches:` on pull_request_review is documentary: GitHub applies branch
+    # filters to `pull_request`, not to this event, so a submitted review on any
+    # pull request starts the workflow. The binding decision is the in-job lane
+    # step, so that is what is required here. When the workflow does carry the
+    # list, it must still name this base, because the two statements must agree.
+    branches = values(review, "branches")
+    if branches is not None and base not in branches:
+        fail(
+            f"documents its pull_request_review scope as {branches}, which omits this base "
+            f"{base!r}; the documentary list and the served base must agree"
+        )
 
-job_block: list[str] | None = None
-for index, line in enumerate(lines):
-    if line.rstrip() == f"  {job}:":
-        job_block = []
-        for candidate in lines[index + 1 :]:
-            if not candidate.startswith((" ", "\t")):
-                break
-            if re.match(r"^  [A-Za-z0-9_-]+:[ \t]*$", candidate):
-                break
-            job_block.append(candidate)
-        break
+# The event cannot be branch-filtered, so the workflow must decide the lane in
+# the job and gate every check behind that decision. Without this, a submitted
+# review on a staging pull request would run release checks against a
+# non-release base -- or, worse, a "clean no-op" arm could be read as a pass.
+lane_decision = block_under(f"  {job}:")
+if lane_decision is None:
+    fail(f"has no job {job!r} to carry the lane decision")
+else:
+    lane_body = "\n".join(lane_decision)
+    if "steps.lane.outputs.release_lane" not in lane_body:
+        fail(
+            "does not gate its checks on a lane decision for the base branch, which is the "
+            "only scoping a pull_request_review trigger supports"
+        )
+    if 'case "${EVENT_NAME}" in' not in lane_body:
+        fail("does not read the event name when deciding the lane")
+
+job_block: list[str] | None = block_under(f"  {job}:")
 
 if job_block is not None:
     for line in job_block:
@@ -548,10 +590,36 @@ PY
   expect_fixture_failure "a verifying workflow without the review trigger fails" \
     "has no pull_request_review trigger" "${fixture}"
 
-  # 10. The review trigger subscribed to the wrong base: the review of a release
-  #     pull request would not run the context that base requires.
-  fixture="$(new_fixture review-without-base)"
+  # 10a. An activity GitHub never delivers for this event. It is an unsupported
+  #      filter, not a narrower subscription: the workflow would still run on
+  #      `submitted` while reading as if it ran on something else.
+  fixture="$(new_fixture review-unsupported-activity)"
   python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+path.write_text(
+    text.replace(
+        "    types: [submitted]\n",
+        "    types: [submitted, approved]\n",
+        1,
+    ),
+    encoding="utf-8",
+)
+PY
+  expect_fixture_failure "an unsupported review activity fails" \
+    "activities GitHub never delivers" "${fixture}"
+
+  # 10b. The documentary branch list and the served base disagree, so the
+  #      trigger states a scope the job does not keep.
+  fixture="$(new_fixture review-documented-scope-disagrees)"
+  python3 - "${fixture}/.github/workflows/promotion-hygiene.yml" <<'PY'
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
@@ -562,8 +630,17 @@ path.write_text(
     encoding="utf-8",
 )
 PY
-  expect_fixture_failure "a review trigger that skips a release base fails" \
-    "does not subscribe its pull_request_review trigger to base 'premain'" "${fixture}"
+  expect_fixture_failure "a documentary review scope that omits a served base fails" \
+    "the documentary list and the served base must agree" "${fixture}"
+
+  # 10c. The lane decision removed: with no branch filtering available for this
+  #      event, nothing scopes the run to the release bases any more.
+  fixture="$(new_fixture review-without-lane-decision)"
+  sed -i.bak 's/steps\.lane\.outputs\.release_lane == .true./always()/g' \
+    "${fixture}/.github/workflows/promotion-hygiene.yml"
+  rm -f "${fixture}/.github/workflows/promotion-hygiene.yml.bak"
+  expect_fixture_failure "a workflow without the in-job lane decision fails" \
+    "does not gate its checks on a lane decision" "${fixture}"
 
   # 11b. A condition that names the review event and then negates the event:
   #      the review never runs the job, so the context never reports.
