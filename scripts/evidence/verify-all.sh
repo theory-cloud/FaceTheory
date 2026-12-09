@@ -25,7 +25,7 @@
 # Usage: scripts/evidence/verify-all.sh [--root DIR] [--registry FILE]
 set -euo pipefail
 
-script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 root="${script_root}"
 registry="${script_root}/scripts/evidence/validation-gates.json"
 while [[ $# -gt 0 ]]; do

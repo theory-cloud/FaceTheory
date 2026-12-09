@@ -29,7 +29,7 @@
 # Usage: scripts/evidence/verify-gate.sh --gate <gate-id> [--profile <id>] [--root DIR] [--registry FILE]
 set -euo pipefail
 
-script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 repo_root="${script_root}"
 registry_path="${script_root}/scripts/evidence/validation-gates.json"
 
