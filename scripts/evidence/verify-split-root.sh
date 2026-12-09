@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Purpose: let a protected-ref verifier judge a candidate root instead of itself.
+#
+# The gate registry and the verify scripts are *policy*; the records are *proof*.
+# A pull request can change both, so running "the candidate's verifier against the
+# candidate's records" proves only that the candidate agrees with itself. This
+# entry point takes the two trees explicitly:
+#
+#   * `--policy-root`   the protected checkout the verifier and registry come from
+#   * `--candidate-root` the tree whose records are being judged
+#
+# It refuses the shapes that would make the split collapse back into
+# self-verification:
+#
+#   * the same tree on both sides (`split-root-self`);
+#   * a verifier checkout that *is* the candidate head (`split-root-same-head`);
+#   * a policy verifier that predates `--root` support, because such a verifier
+#     silently verifies the policy root's own records while looking green
+#     (`split-root-verifier-stale`) - this is the bootstrap gap, named;
+#   * a verifier that is not reachable from the named protected ref
+#     (`split-root-verifier-not-ancestor`).
+#
+# On success it writes the verifier identity it observed, so an attestation can
+# bind the exact verifier checkout, surface digests and protected-ref ancestry
+# rather than asserting them.
+#
+# Usage: scripts/evidence/verify-split-root.sh --policy-root DIR --candidate-root DIR
+#                                                   [--protected-ref REF] [--out FILE]
+set -euo pipefail
+
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+policy_root=""
+candidate_root=""
+protected_ref=""
+out=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --policy-root)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "verify-split-root: FAIL (--policy-root requires a value)" >&2; exit 1; }
+      policy_root="$2"
+      shift 2
+      ;;
+    --candidate-root)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "verify-split-root: FAIL (--candidate-root requires a value)" >&2; exit 1; }
+      candidate_root="$2"
+      shift 2
+      ;;
+    --protected-ref)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "verify-split-root: FAIL (--protected-ref requires a value)" >&2; exit 1; }
+      protected_ref="$2"
+      shift 2
+      ;;
+    --out)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "verify-split-root: FAIL (--out requires a value)" >&2; exit 1; }
+      out="$2"
+      shift 2
+      ;;
+    --help|-h)
+      cat <<'USAGE'
+usage: scripts/evidence/verify-split-root.sh --policy-root DIR --candidate-root DIR
+                                             [--protected-ref REF] [--out FILE]
+
+Verifies the candidate root's records with the policy root's verifier and gate
+registry. Refuses self-verification, a verifier checkout that is the candidate
+head, a verifier that predates --root support, and a verifier that is not
+reachable from the named protected ref. On success writes the observed verifier
+identity as JSON.
+USAGE
+      exit 0
+      ;;
+    *)
+      echo "verify-split-root: FAIL (unknown argument: $1)" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "${policy_root}" || -z "${candidate_root}" ]]; then
+  echo "verify-split-root: FAIL (--policy-root and --candidate-root are required)" >&2
+  exit 1
+fi
+
+policy_root="$(cd "${policy_root}" && pwd -P)"
+candidate_root="$(cd "${candidate_root}" && pwd -P)"
+
+verify_all="${policy_root}/scripts/evidence/verify-all.sh"
+verify_gate="${policy_root}/scripts/evidence/verify-gate.sh"
+registry="${policy_root}/scripts/evidence/validation-gates.json"
+verifier_module="${policy_root}/scripts/gov-attestation/verifier.py"
+
+for required in "${verify_all}" "${verify_gate}" "${registry}" "${verifier_module}"; do
+  if [[ ! -f "${required}" ]]; then
+    echo "verify-split-root: FAIL (the policy root has no ${required#"${policy_root}"/}; it cannot act as the verifier)" >&2
+    exit 1
+  fi
+done
+
+# A verifier that does not accept `--root` would ignore it and verify the policy
+# root's own records while reporting PASS: green for a tree nobody asked about.
+# Refuse that by name instead of letting version skew hide it.
+for split_root_flag in "${verify_all}" "${verify_gate}"; do
+  if ! grep -q -- '--root' "${split_root_flag}"; then
+    echo "verify-split-root: FAIL (split-root-verifier-stale: ${split_root_flag#"${policy_root}"/} predates split-root verification, so it can only verify its own records; land the split-root verifier on the protected ref before this lane can judge a candidate)" >&2
+    exit 1
+  fi
+done
+
+identity_args=(identity --policy-root "${policy_root}" --candidate-root "${candidate_root}")
+if [[ -n "${protected_ref}" ]]; then
+  identity_args+=(--protected-ref "${protected_ref}")
+fi
+
+identity_json=""
+if ! identity_json="$(python3 "${verifier_module}" "${identity_args[@]}")"; then
+  echo "verify-split-root: FAIL (the verifier identity could not be read back)" >&2
+  exit 1
+fi
+if [[ -n "${out}" ]]; then
+  printf '%s\n' "${identity_json}" >"${out}"
+fi
+
+verdict=0
+if ! bash "${verify_all}" --root "${candidate_root}" --registry "${registry}"; then
+  verdict=1
+fi
+
+python3 - "${identity_json}" "${verdict}" <<'PY'
+import json
+import sys
+
+identity = json.loads(sys.argv[1])
+verdict = int(sys.argv[2])
+print(
+    "verify-split-root: verifier_checkout={verifier} candidate_head={head} candidate_tree={tree} "
+    "candidate_verifier_used={used} protected_ref={ref} ancestor={ancestor}".format(
+        verifier=identity["verifierCheckoutSha"],
+        head=identity["candidateHeadSha"],
+        tree=identity["candidateTreeSha"],
+        used=str(identity["candidateVerifierUsed"]).lower(),
+        ref=identity["protectedRef"] or "none",
+        ancestor=str(identity["verifierCheckoutAncestor"]).lower(),
+    )
+)
+print(
+    "verify-split-root: candidate_surface_differs={differs} (a differing surface is a candidate "
+    "verifier change that this run did NOT use)".format(
+        differs=str(identity["candidateSurfaceDiffers"]).lower()
+    )
+)
+if verdict == 0:
+    print("verify-split-root: PASS (the protected policy judged this candidate root)")
+else:
+    print("verify-split-root: FAIL (the protected policy refused this candidate root)")
+PY
+
+exit "${verdict}"

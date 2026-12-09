@@ -13,17 +13,62 @@
 # container-bound profile, `scripts/evidence/collect.sh` for a host profile -
 # each with `--force`.
 #
-# Usage: scripts/evidence/verify-all.sh
+# Policy and proof are two different things, and they can come from two different
+# trees. The gate registry and this verifier are *policy*; the records are
+# *proof*. A pull request can change both, so a protected-ref verifier has to be
+# able to judge a candidate root instead of judging its own: `--root` names the
+# tree the records come from and `--registry` names the policy that judges them.
+# Both default to this checkout, which is the ordinary local and CI case, and
+# `scripts/evidence/verify-split-root.sh` is the entry point that refuses to let
+# the two collapse into the same tree by accident.
+#
+# Usage: scripts/evidence/verify-all.sh [--root DIR] [--registry FILE]
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "${repo_root}"
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="${script_root}"
+registry="${script_root}/scripts/evidence/validation-gates.json"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --root)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "verify-all: FAIL (--root requires a value)" >&2; exit 1; }
+      root="$(cd "$2" && pwd -P)"
+      shift 2
+      ;;
+    --registry)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "verify-all: FAIL (--registry requires a value)" >&2; exit 1; }
+      registry="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
+      shift 2
+      ;;
+    --help|-h)
+      cat <<'USAGE'
+usage: scripts/evidence/verify-all.sh [--root DIR] [--registry FILE]
 
-pairs="$(python3 - <<'PY'
+Verifies every gate and tracked proof profile. --root names the tree whose
+records are proof (default: this checkout); --registry names the gate registry
+that judges them (default: the one beside this verifier). Nothing is executed.
+USAGE
+      exit 0
+      ;;
+    *)
+      echo "verify-all: FAIL (unknown argument: $1)" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ ! -f "${registry}" ]]; then
+  echo "verify-all: FAIL (gate registry not found: ${registry})" >&2
+  exit 1
+fi
+cd "${root}"
+
+pairs="$(REGISTRY="${registry}" python3 - <<'PY'
 import json
+import os
 from pathlib import Path
 
-registry = json.loads(Path("scripts/evidence/validation-gates.json").read_text(encoding="utf-8"))
+registry = json.loads(Path(os.environ["REGISTRY"]).read_text(encoding="utf-8"))
 for gate_id, gate in registry["gates"].items():
     for profile in gate.get("profiles") or ["default"]:
         print(f"{gate_id}\t{profile}")
@@ -33,7 +78,11 @@ PY
 failures=0
 while IFS=$'\t' read -r gate profile; do
   [[ -n "${gate}" ]] || continue
-  if bash scripts/evidence/verify-gate.sh --gate "${gate}" --profile "${profile}"; then
+  if bash "${script_root}/scripts/evidence/verify-gate.sh" \
+    --root "${root}" \
+    --registry "${registry}" \
+    --gate "${gate}" \
+    --profile "${profile}"; then
     continue
   fi
   failures=$((failures + 1))
