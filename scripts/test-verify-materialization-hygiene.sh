@@ -39,10 +39,19 @@ expect() {
 case "\$1" in
   -c) shift 2 ;;
 esac
+root_arg=""
 case "\$1" in
-  -C) shift 2 ;;
+  -C) root_arg="\$2"; shift 2 ;;
 esac
 case "\$1" in
+  rev-parse)
+    case "${mode}" in
+      clean|not-ignored|tracked|refuses) printf '%s\\n' "\${root_arg}"; exit 0 ;;
+      not-a-repository) exit 128 ;;
+      subdirectory) printf '%s\\n' "\${root_arg}/.."; exit 0 ;;
+      *) echo "fake git: unexpected rev-parse in mode ${mode}" >&2; exit 1 ;;
+    esac
+    ;;
   ls-files)
     case "${mode}" in
       clean|not-ignored) exit 1 ;;
@@ -78,10 +87,80 @@ FAKE
   echo "test-verify-materialization-hygiene: PASS ${label}"
 }
 
+expect_with_needle() {
+  # expect_with_needle MODE EXPECTED_EXIT NEEDLE LABEL
+  local mode="$1"
+  local expected="$2"
+  local needle="$3"
+  local label="$4"
+  local output status
+  cases=$((cases + 1))
+  cat >"${tmpdir}/git" <<FAKE
+#!/usr/bin/env bash
+case "\$1" in
+  -c) shift 2 ;;
+esac
+root_arg=""
+case "\$1" in
+  -C) root_arg="\$2"; shift 2 ;;
+esac
+case "\$1" in
+  rev-parse)
+    case "${mode}" in
+      not-a-repository) exit 128 ;;
+      subdirectory) printf '%s\\n' "\${root_arg}/.."; exit 0 ;;
+      *) printf '%s\\n' "\${root_arg}"; exit 0 ;;
+    esac
+    ;;
+  ls-files)
+    case "${mode}" in
+      clean|not-ignored|not-a-repository|subdirectory) exit 1 ;;
+      refuses) exit 128 ;;
+      tracked) exit 0 ;;
+    esac
+    ;;
+  check-ignore)
+    case "${mode}" in
+      clean|not-a-repository|subdirectory) exit 0 ;;
+      not-ignored) exit 1 ;;
+      refuses) exit 128 ;;
+      tracked) exit 0 ;;
+    esac
+    ;;
+  *)
+    echo "fake git: unexpected command \$*" >&2
+    exit 1
+    ;;
+esac
+FAKE
+  chmod +x "${tmpdir}/git"
+  set +e
+  output="$(GIT_BIN="${tmpdir}/git" bash "${subject}" --root "${repo_root}" 2>&1)"
+  status=$?
+  set -e
+  [[ ${status} -eq ${expected} ]] || {
+    printf '%s\n' "${output}" >&2
+    fail "${label}: expected exit ${expected}, got ${status}"
+  }
+  grep -Fq -- "${needle}" <<<"${output}" || {
+    printf '%s\n' "${output}" >&2
+    fail "${label}: missing ${needle}"
+  }
+  echo "test-verify-materialization-hygiene: PASS ${label}"
+}
+
 expect clean 0 "untracked and gitignored surfaces pass"
 expect not-ignored 1 "a surface outside .gitignore fails"
 expect tracked 1 "a tracked materialization fails"
 expect refuses 2 "a git that refuses the repository is BLOCKED, not FAIL"
+
+# ADV-680-R1-7: a root that is not a repository has no verdict to report, and a
+# subdirectory of another repository would report that repository's verdict. Both
+# are BLOCKED, so neither a stray directory nor an inherited answer can pass.
+expect_with_needle not-a-repository 2 "is not a git work tree" \
+  "a root that is not a repository is BLOCKED"
+expect_with_needle subdirectory 2 "would be inherited from the enclosing repository" \
+  "a root inside another repository is BLOCKED, not inherited"
 
 # The refusal must say what it is, or a reader repeats the root failure by
 # editing a correct .gitignore rule.

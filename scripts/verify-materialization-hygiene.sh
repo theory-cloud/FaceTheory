@@ -56,6 +56,24 @@ if ! command -v "${git_bin}" >/dev/null 2>&1; then
   exit 2
 fi
 
+# The root has to be the work tree it claims to be. A directory that is not a
+# repository has no tracked/ignored state to report, and a *sub*directory of some
+# other repository would report that repository's answer as if it were this root's:
+# a verdict inherited from a tree nobody asked about (ADV-680-R1-7). Both are
+# BLOCKED - the environment failing to answer - never PASS and never FAIL.
+toplevel_status=0
+toplevel="$("${git_bin}" -c safe.directory="${root}" -C "${root}" rev-parse --show-toplevel 2>/dev/null)" ||
+  toplevel_status=$?
+if (( toplevel_status != 0 )) || [[ -z "${toplevel}" ]]; then
+  echo "materialization-hygiene: BLOCKED (${root} is not a git work tree, so no tracked/ignored state can be read there; no rule verdict was reached)" >&2
+  exit 2
+fi
+toplevel="$(cd "${toplevel}" && pwd)"
+if [[ "${toplevel}" != "${root}" ]]; then
+  echo "materialization-hygiene: BLOCKED (${root} is not the work tree root of ${toplevel}; a verdict read there would be inherited from the enclosing repository, not reached about ${root})" >&2
+  exit 2
+fi
+
 # Every git call goes through this wrapper: `safe.directory` makes a root run over
 # a checkout owned by another uid answerable instead of a hard error.
 git_repo() {
