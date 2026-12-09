@@ -495,6 +495,56 @@ def main() -> int:
             passed=not isolation.network_inspect_errors(internal_network),
             detail="; ".join(isolation.network_inspect_errors(internal_network)),
         )
+        # ADV-680-R1-3. A real `docker network create --internal` network still
+        # carries an IPAM Gateway address inside its own subnet. Refusing the
+        # gateway refused the real thing, so the containment property judged here
+        # is `Internal` plus the absence of every option that puts NAT or a host
+        # binding back: the ordinary daemon shape has to pass.
+        real_internal = json.loads(json.dumps(internal_network))
+        real_internal["IPAM"]["Config"][0].update({"Gateway": "172.31.240.1"})
+        real_internal["Containers"] = {
+            "a1b2c3": {"Name": "facetheory-plan-container", "IPv4Address": "172.31.240.2/24"}
+        }
+        suite.expect(
+            "an internal network carrying the gateway Docker assigns to it is accepted",
+            passed=not isolation.network_inspect_errors(
+                real_internal, owner="facetheory-plan-container"
+            ),
+            detail="; ".join(
+                isolation.network_inspect_errors(real_internal, owner="facetheory-plan-container")
+            ),
+        )
+        suite.expect(
+            "a declared peer is admitted and an undeclared one is refused by name",
+            passed=(
+                not isolation.network_inspect_errors(
+                    {
+                        **real_internal,
+                        "Containers": {
+                            "a1b2c3": {"Name": "facetheory-plan-container"},
+                            "d4e5f6": {"Name": "declared-peer"},
+                        },
+                    },
+                    owner="facetheory-plan-container",
+                    allowed_peers=("declared-peer",),
+                )
+                and any(
+                    "outside allowedPeers" in error
+                    for error in isolation.network_inspect_errors(
+                        {
+                            **real_internal,
+                            "Containers": {
+                                "a1b2c3": {"Name": "facetheory-plan-container"},
+                                "d4e5f6": {"Name": "undeclared-peer"},
+                            },
+                        },
+                        owner="facetheory-plan-container",
+                        allowed_peers=("declared-peer",),
+                    )
+                )
+            ),
+            detail="declared peer admitted, undeclared peer refused",
+        )
         for label, mutate_network, needle in (
             (
                 "not internal",
@@ -516,9 +566,24 @@ def main() -> int:
                 "untrusted option",
             ),
             (
-                "publishing a gateway",
-                lambda network: network["IPAM"]["Config"][0].update({"Gateway": "172.31.240.1"}),
-                "publishes a gateway",
+                "reporting no Internal field at all",
+                lambda network: network.pop("Internal"),
+                "does not report Internal",
+            ),
+            (
+                "reporting IPAM.Config as something other than a list",
+                lambda network: network.__setitem__("IPAM", {"Config": {"Subnet": "172.31.240.0/24"}}),
+                "not a list",
+            ),
+            (
+                "reporting an IPAM entry that is not an object",
+                lambda network: network.__setitem__("IPAM", {"Config": ["172.31.240.0/24"]}),
+                "not an object",
+            ),
+            (
+                "reporting Containers as something other than a mapping",
+                lambda network: network.__setitem__("Containers", ["a"]),
+                "not a mapping",
             ),
             (
                 "on a host driver",
@@ -531,9 +596,9 @@ def main() -> int:
                 "sets Attachable",
             ),
             (
-                "carrying a second container",
+                "carrying an undeclared peer",
                 lambda network: network["Containers"].update({"b": "other", "c": "another"}),
-                "exactly one peer",
+                "outside allowedPeers",
             ),
             (
                 "with no subnet",

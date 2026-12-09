@@ -639,7 +639,7 @@ def load_containment_profile(path: Path | None = None) -> ContainmentProfile:
         require(
             network["internal"] is True,
             "containment-profile-invalid",
-            "network.internal must be true: an internal network is what removes the gateway",
+            "network.internal must be true: an internal network is what removes the path off it",
         )
         network_internal = True
         network_allowed_peers = _string_tuple(network["allowedPeers"], "network.allowedPeers")
@@ -808,29 +808,56 @@ def observed_egress(observed: dict[str, Any]) -> str:
     return "reachable"
 
 
-def network_inspect_errors(network: dict[str, Any]) -> list[str]:
+def network_inspect_errors(
+    network: dict[str, Any],
+    *,
+    owner: str = "",
+    allowed_peers: tuple[str, ...] | None = None,
+) -> list[str]:
     """Every property `restricted` needs, read from `docker network inspect`.
 
     The name is not the property. A network called `bridge` is the daemon's
     default bridge and carries NAT off the host; a network the producer created
-    with `--internal` has no gateway. Both are one dictionary here, so the check
+    with `--internal` has no path out. Both are one dictionary here, so the check
     is over what the daemon says the network *is*.
+
+    An internal network still carries an IPAM gateway *address*: Docker assigns
+    one inside the subnet and it is not a route off the host. Refusing it refused
+    the real thing (`ADV-680-R1-3`), so the property judged here is `Internal`
+    plus the absence of every option that puts NAT or a host binding back, and the
+    gateway is recorded as a fact. Only the plan's own container and the peers the
+    profile declares may be attached: an undeclared peer is a second member of a
+    containment that claims to hold one execution.
     """
     errors: list[str] = []
     if not isinstance(network, dict):
         return ["the network description is not an object"]
-    name = str(network.get("Name") or "")
-    if network.get("Internal") is not True:
+    name = network.get("Name")
+    if not isinstance(name, str) or not name:
+        errors.append(
+            "the network description carries no Name, so it cannot be the declared network"
+        )
+        name = ""
+    if "Internal" not in network:
+        errors.append(
+            f"the network {name!r} does not report Internal, so it cannot prove it is internal"
+        )
+    elif network.get("Internal") is not True:
         errors.append(
             f"the network {name!r} is not internal, so it carries a gateway off the host"
         )
-    driver = str(network.get("Driver") or "")
-    if driver != "bridge" or driver in UNTRUSTED_NETWORK_DRIVERS:
+    driver = network.get("Driver")
+    if not isinstance(driver, str) or not driver:
+        errors.append(f"the network {name!r} does not report a Driver")
+    elif driver != "bridge" or driver in UNTRUSTED_NETWORK_DRIVERS:
         errors.append(f"the network {name!r} uses driver {driver!r}, not 'bridge'")
     for flag in ("EnableIPv6", "Attachable", "Ingress"):
-        if network.get(flag) is True:
-            errors.append(f"the network {name!r} sets {flag}")
-    options = network.get("Options") or {}
+        value = network.get(flag)
+        if value is not None and value is not False:
+            errors.append(f"the network {name!r} sets {flag}={value!r}")
+    options = network.get("Options")
+    if options is None:
+        options = {}
     if not isinstance(options, dict):
         errors.append(f"the network {name!r} carries options that are not an object")
         options = {}
@@ -840,26 +867,61 @@ def network_inspect_errors(network: dict[str, Any]) -> list[str]:
             errors.append(
                 f"the network {name!r} sets the untrusted option {key}={value!r}"
             )
-    ipam = network.get("IPAM") or {}
-    configs = ipam.get("Config") if isinstance(ipam, dict) else None
-    subnets = []
-    for entry in configs or []:
+    ipam = network.get("IPAM")
+    if not isinstance(ipam, dict):
+        errors.append(f"the network {name!r} does not report IPAM, so it declares no subnet")
+        ipam = {}
+    configs = ipam.get("Config")
+    if not isinstance(configs, list):
+        errors.append(
+            f"the network {name!r} reports IPAM.Config as {type(configs).__name__}, not a list"
+        )
+        configs = []
+    subnets: list[str] = []
+    for entry in configs:
         if not isinstance(entry, dict):
+            errors.append(
+                f"the network {name!r} reports an IPAM entry that is not an object: {entry!r}"
+            )
             continue
         if entry.get("Subnet"):
             subnets.append(str(entry["Subnet"]))
-        if entry.get("Gateway"):
-            errors.append(
-                f"the network {name!r} publishes a gateway ({entry['Gateway']}); an internal "
-                "network has none, so this is not the containment it claims to be"
-            )
     if not subnets:
         errors.append(f"the network {name!r} declares no subnet, so it has no topology to prove")
-    containers = network.get("Containers") or {}
-    if isinstance(containers, dict) and len(containers) > 1:
+    containers = network.get("Containers")
+    if containers is None:
+        containers = {}
+    if not isinstance(containers, dict):
         errors.append(
-            f"the network {name!r} carries {len(containers)} containers; a restricted "
-            "containment is exactly one peer"
+            f"the network {name!r} reports Containers as {type(containers).__name__}, not a mapping"
+        )
+        containers = {}
+    owner_name = str(owner or network.get("owner") or "")
+    allowed = (
+        tuple(str(peer) for peer in network.get("allowedPeers") or ())
+        if allowed_peers is None
+        else tuple(str(peer) for peer in allowed_peers)
+    )
+    peers: list[str] = []
+    for key, value in sorted(containers.items()):
+        if isinstance(value, dict):
+            peers.append(str(value.get("Name") or key))
+        else:
+            peers.append(str(value or key))
+    unexpected = [
+        peer
+        for peer in peers
+        if peer != owner_name
+        and peer not in allowed
+        # A document that does not record which member is the plan's own can only
+        # be judged when there is exactly one: two unnamed members is a peer.
+        and not (not owner_name and len(peers) == 1)
+    ]
+    if unexpected:
+        errors.append(
+            f"the network {name!r} carries containers outside allowedPeers "
+            f"{sorted(allowed)}: {unexpected}; a restricted containment admits only the "
+            "declared peers"
         )
     return errors
 
@@ -1473,14 +1535,17 @@ def _restricted_network(
         raise IsolationError(
             "containment-start-failed", f"unreadable network inspect: {exc}"
         ) from exc
-    errors = network_inspect_errors(document)
+    errors = network_inspect_errors(
+        document, owner=name, allowed_peers=profile.network_allowed_peers
+    )
     require(
         not errors,
         "network-egress-mismatch",
         f"the network {network_name!r} is not the internal containment the profile "
         f"declares ({adopted}): " + "; ".join(errors),
     )
-    container_ids = sorted((document.get("Containers") or {}))
+    containers = document.get("Containers") or {}
+    container_ids = sorted((value or {}).get("Name") or key for key, value in containers.items())
     if container_ids:
         require(
             container_ids == [name],
@@ -1488,10 +1553,18 @@ def _restricted_network(
             f"the network {network_name!r} already carries other containers: {container_ids}",
         )
     ipam = (document.get("IPAM") or {}).get("Config") or [{}]
+    # The gateway address Docker assigns inside an internal subnet is recorded,
+    # not refused: it is not a route off the host, and the containment property is
+    # `Internal` plus the absence of every masquerade and host-binding option.
     return {
         **document,
         "adopted": adopted == "adopted",
+        "owner": name,
+        "allowedPeers": list(profile.network_allowed_peers),
         "Subnet": [str(entry.get("Subnet") or "") for entry in ipam if entry.get("Subnet")],
+        "Gateway": [
+            str(entry.get("Gateway")) for entry in ipam if isinstance(entry, dict) and entry.get("Gateway")
+        ],
     }
 
 
