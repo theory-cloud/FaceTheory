@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Purpose: prove the materialization-hygiene item distinguishes a rule violation
+# from a git that could not answer.
+#
+# The rubric used to collapse both into FAIL: `git check-ignore` exits 1 when a
+# path is not ignored and 128 when git refuses the repository outright (euid 0
+# over a host-owned checkout says "dubious ownership"), and the inline check read
+# every non-zero status as "must be covered by .gitignore". Running the rubric as
+# root therefore failed on an environment condition and pointed the reader at a
+# .gitignore rule that was already correct.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+subject="${repo_root}/scripts/verify-materialization-hygiene.sh"
+
+fail() {
+  echo "test-verify-materialization-hygiene: FAIL ($*)" >&2
+  exit 1
+}
+
+[[ -f "${subject}" ]] || fail "missing ${subject}"
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+
+cases=0
+
+# expect MODE EXPECTED_EXIT LABEL: run the subject with a fake git whose
+# behaviour is MODE, and require the subject's exit status to be EXPECTED_EXIT.
+expect() {
+  local mode="$1"
+  local expected="$2"
+  local label="$3"
+  local output status
+  cases=$((cases + 1))
+  cat >"${tmpdir}/git" <<FAKE
+#!/usr/bin/env bash
+# A fake git: the materialization checks only need ls-files and check-ignore.
+case "\$1" in
+  -c) shift 2 ;;
+esac
+case "\$1" in
+  -C) shift 2 ;;
+esac
+case "\$1" in
+  ls-files)
+    case "${mode}" in
+      clean|not-ignored) exit 1 ;;
+      refuses) exit 128 ;;
+      tracked) exit 0 ;;
+      *) echo "fake git: unexpected ls-files in mode ${mode}" >&2; exit 1 ;;
+    esac
+    ;;
+  check-ignore)
+    case "${mode}" in
+      clean) exit 0 ;;
+      not-ignored) exit 1 ;;
+      refuses) exit 128 ;;
+      tracked) exit 0 ;;
+      *) echo "fake git: unexpected check-ignore in mode ${mode}" >&2; exit 1 ;;
+    esac
+    ;;
+  *)
+    echo "fake git: unexpected command \$*" >&2
+    exit 1
+    ;;
+esac
+FAKE
+  chmod +x "${tmpdir}/git"
+  set +e
+  output="$(GIT_BIN="${tmpdir}/git" bash "${subject}" --root "${repo_root}" 2>&1)"
+  status=$?
+  set -e
+  [[ ${status} -eq ${expected} ]] || {
+    printf '%s\n' "${output}" >&2
+    fail "${label}: expected exit ${expected}, got ${status}"
+  }
+  echo "test-verify-materialization-hygiene: PASS ${label}"
+}
+
+expect clean 0 "untracked and gitignored surfaces pass"
+expect not-ignored 1 "a surface outside .gitignore fails"
+expect tracked 1 "a tracked materialization fails"
+expect refuses 2 "a git that refuses the repository is BLOCKED, not FAIL"
+
+# The refusal must say what it is, or a reader repeats the root failure by
+# editing a correct .gitignore rule.
+cat >"${tmpdir}/git-refuses" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  -c) shift 2 ;;
+esac
+case "$1" in
+  -C) shift 2 ;;
+esac
+exit 128
+FAKE
+chmod +x "${tmpdir}/git-refuses"
+refusal_output="$(GIT_BIN="${tmpdir}/git-refuses" bash "${subject}" --root "${repo_root}" 2>&1 || true)"
+cases=$((cases + 1))
+grep -Fq 'BLOCKED' <<<"${refusal_output}" ||
+  fail "a git refusal did not report BLOCKED"
+
+# And the real repository must pass, which is the ordinary non-root success path.
+cases=$((cases + 1))
+real_output="$(bash "${subject}" --root "${repo_root}" 2>&1)" || {
+  printf '%s\n' "${real_output}" >&2
+  fail "the shipped repository does not satisfy its own materialization rule"
+}
+grep -Fq 'PASS' <<<"${real_output}" || fail "the real repository did not report PASS"
+
+echo "test-verify-materialization-hygiene: PASS (${cases} cases)"

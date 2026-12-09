@@ -77,7 +77,9 @@ require_intended_git_worktree_or_blocked() {
   require_cmd_or_blocked git || return $?
 
   local git_toplevel
-  git_toplevel="$(git -C "${REPO_ROOT}" rev-parse --show-toplevel 2>/dev/null || true)"
+  # `safe.directory` so a root run over a checkout it does not own gets an answer
+  # instead of git's "dubious ownership" refusal.
+  git_toplevel="$(git -c safe.directory="${REPO_ROOT}" -C "${REPO_ROOT}" rev-parse --show-toplevel 2>/dev/null || true)"
   if [[ -z "${git_toplevel}" || "${git_toplevel}" != "${REPO_ROOT}" ]]; then
     echo "BLOCKED: repository root is not the intended Git worktree root" >&2
     return 2
@@ -408,8 +410,6 @@ gov_check_quality() {
 }
 
 gov_check_consistency() {
-  local failures=0
-  local materialized_surface
   require_intended_git_worktree_or_blocked || return $?
   require_cmd_or_blocked python3 || return $?
   # Version alignment is not re-checked here: it is the fast `Version alignment`
@@ -417,21 +417,16 @@ gov_check_consistency() {
   # redundant execution to the same change.
   run_with_pinned_go_toolchain scripts/verify-go-version-pin.sh
 
-  for materialized_surface in \
-    ".codex/steward.md" \
-    ".codex/theorymcp/" \
-    ".theorymcp/"; do
-    if git -C "${REPO_ROOT}" ls-files --error-unmatch -- "${materialized_surface}" >/dev/null 2>&1; then
-      echo "FAIL: TheoryCloud materialization must not be tracked: ${materialized_surface}"
-      failures=$((failures + 1))
-    fi
-    if ! git -C "${REPO_ROOT}" check-ignore -q -- "${materialized_surface}"; then
-      echo "FAIL: TheoryCloud materialization must be covered by .gitignore: ${materialized_surface}"
-      failures=$((failures + 1))
-    fi
-  done
-
-  [[ ${failures} -eq 0 ]]
+  # The materialization rule is its own callable item: it distinguishes a real
+  # violation (exit 1, FAIL) from git refusing to answer (exit 2, BLOCKED). The
+  # inline version read every non-zero `git check-ignore` status as "not ignored",
+  # so euid 0 over a host-owned checkout -- where git answers "dubious ownership"
+  # with 128 -- failed the rubric as root for a reason that had nothing to do with
+  # .gitignore, and told the reader to fix a rule that was already correct.
+  #
+  # Run through bash: governance scripts are not marked executable (gov-infra
+  # AGENTS.md), so a plain invocation exits 126 -- BLOCKED rather than a verdict.
+  bash scripts/verify-materialization-hygiene.sh --root "${REPO_ROOT}" || return $?
 }
 
 gov_check_completeness() {
@@ -491,6 +486,11 @@ gov_check_compliance() {
   # certifies nothing, a same-named check from another app, a truncated listing or
   # an unreadable listing is red instead of green.
   bash scripts/test-sync-release-pr-checks.sh
+  # One rubric item, callable on its own, that decides whether the TheoryCloud
+  # materialized surfaces stay untracked and gitignored -- and that says BLOCKED
+  # when git cannot answer instead of blaming .gitignore.
+  bash scripts/verify-materialization-hygiene.sh --root "$(pwd)"
+  bash scripts/test-verify-materialization-hygiene.sh
   # The isolated-execution / protected-attestation lane's own controls: the
   # contract, the fail-closed consumer, the execution isolation and the
   # split-root verifier. Recorded here so the trust tests that judge evidence
