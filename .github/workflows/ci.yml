@@ -161,4 +161,15 @@ jobs:
           path: .trusted-verifier
           persist-credentials: false
       - name: Verify the recorded evidence for every gate and proof profile
-        run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root .
+        run: |
+          set -euo pipefail
+          verifier=.trusted-verifier/scripts/evidence/verify-all.sh
+          # A verifier that does not understand `--root` would ignore it and
+          # verify the protected lane's own records -- green for a tree nobody
+          # asked about. Refuse that explicitly: this job judges a candidate only
+          # when the protected verifier can be pointed at one.
+          if ! grep -q -- '--root' "${verifier}"; then
+            echo "rubric: FAIL (the protected staging verifier predates split-root verification, so it can only verify its own records; land the split-root verifier on staging before this job can judge a candidate)" >&2
+            exit 1
+          fi
+          bash "${verifier}" --root .

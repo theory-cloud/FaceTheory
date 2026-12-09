@@ -252,7 +252,7 @@ path.write_text(
     "    name: rubric\n"
     "    runs-on: ubuntu-latest\n"
     "    steps:\n"
-    "      - run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root .\n",
+    "      - run: bash scripts/evidence/verify-all.sh\n",
     encoding="utf-8",
 )
 PY
@@ -261,7 +261,7 @@ expect_fail "an unlisted push-triggered workflow appeared in the workflow direct
 # --- MAI-4: no gate executes in CI ----------------------------------------
 reset
 replace_line .github/workflows/ci.yml \
-  "run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root ." \
+  'bash "${verifier}" --root .' \
   "run: bash gov-infra/verifiers/gov-verify-rubric.sh"
 expect_fail "the rubric executed again in CI"
 
@@ -280,7 +280,7 @@ expect_rubric_fail "ci-rubric: an unreviewed release-notes path entered the clas
 
 reset
 replace_line .github/workflows/ci.yml \
-  "run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root ." \
+  'bash "${verifier}" --root .' \
   "run: bash scripts/verify-ts-pack.sh"
 expect_fail "the pack gate executed in CI"
 
@@ -498,13 +498,13 @@ expect_fail "the rubric gate lost its catch-all scope"
 # --- the ci-rubric guard --------------------------------------------------
 reset
 replace_line .github/workflows/ci.yml \
-  "run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root ." \
+  'bash "${verifier}" --root .' \
   "run: bash gov-infra/verifiers/gov-verify-rubric.sh"
 expect_rubric_fail "ci-rubric: the rubric executed again in CI"
 
 reset
 replace_line .github/workflows/ci.yml \
-  "run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root ." \
+  'bash "${verifier}" --root .' \
   "run: scripts/verify-deterministic-builds.sh"
 expect_rubric_fail "ci-rubric: deterministic builds executed in CI"
 

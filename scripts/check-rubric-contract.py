@@ -52,7 +52,8 @@ EXPECTED_RUBRIC_CONDITION = "github.event.pull_request.base.ref == 'staging'"
 
 # The evidence verifier and the gate registry are policy; the records are proof.
 # Policy comes from the protected lane, proof from the candidate.
-EXPECTED_RUBRIC_RUN = "run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root ."
+EXPECTED_RUBRIC_RUN = 'bash "${verifier}" --root .'
+EXPECTED_RUBRIC_ROOT_GUARD = "grep -q -- '--root' \"${verifier}\""
 EXPECTED_TRUSTED_CHECKOUT_REF = "ref: refs/heads/staging"
 EXPECTED_TRUSTED_CHECKOUT_PATH = "path: .trusted-verifier"
 
@@ -236,6 +237,11 @@ def check_ci(ci_path: Path) -> list[str]:
             f"{ci_path}: the rubric job must run {EXPECTED_RUBRIC_RUN!r} so the verifier and registry "
             "come from the protected lane and only the records come from the candidate"
         )
+    if EXPECTED_RUBRIC_ROOT_GUARD not in text:
+        problems.append(
+            f"{ci_path}: the rubric job must prove the protected verifier understands --root "
+            "before trusting it, or an older verifier silently verifies its own tree"
+        )
     if EXPECTED_TRUSTED_CHECKOUT_REF not in text or EXPECTED_TRUSTED_CHECKOUT_PATH not in text:
         problems.append(
             f"{ci_path}: the rubric job must check out {EXPECTED_TRUSTED_CHECKOUT_REF!r} into "
@@ -325,7 +331,11 @@ def self_test() -> int:
         "        with:\n"
         f"          {EXPECTED_TRUSTED_CHECKOUT_REF}\n"
         f"          {EXPECTED_TRUSTED_CHECKOUT_PATH}\n"
-        "      - run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root .\n"
+        "      - run: |\n"
+        "          set -euo pipefail\n"
+        "          verifier=.trusted-verifier/scripts/evidence/verify-all.sh\n"
+        + f"          {EXPECTED_RUBRIC_ROOT_GUARD}\n"
+        + "          " + EXPECTED_RUBRIC_RUN + "\n"
     )
     canonical_verifier = (
         "#!/usr/bin/env bash\n"
