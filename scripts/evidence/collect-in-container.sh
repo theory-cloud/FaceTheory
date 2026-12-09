@@ -28,6 +28,7 @@ cd "${repo_root}"
 gate=""
 profile=""
 force=false
+print_command=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --gate)
@@ -42,9 +43,13 @@ while [[ $# -gt 0 ]]; do
       force=true
       shift
       ;;
+    --print-command)
+      print_command=true
+      shift
+      ;;
     --help|-h)
       cat <<'USAGE'
-usage: scripts/evidence/collect-in-container.sh --gate <gate-id> --profile <profile-id> [--force]
+usage: scripts/evidence/collect-in-container.sh --gate <gate-id> --profile <profile-id> [--force] [--print-command]
 
 Produces the named gate's record for a container-bound proof profile. The image
 digest, platform and profile declarations come from
@@ -70,7 +75,7 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 2
 fi
 
-read -r image container_platform evidence_directory local_log_directory <<EOF
+read -r image container_platform evidence_directory local_log_directory network_egress network_name <<EOF
 $(python3 - "${gate}" "${profile}" <<'PY'
 import json
 import sys
@@ -90,7 +95,37 @@ if not image.startswith("sha256:") and "@sha256:" not in image:
     raise SystemExit(f"collect-in-container: FAIL (profile {profile!r} has no digest-pinned image)")
 if not platform:
     raise SystemExit(f"collect-in-container: FAIL (profile {profile!r} has no containerPlatform)")
-print(image, platform, registry["evidenceDirectory"].strip("/"), registry["localLogDirectory"].strip("/"))
+
+# The egress policy is encoded, not implied: a profile must say whether its
+# commands run with no network at all or on a named, restricted network. An
+# absent declaration is refused rather than defaulted, because a silent default
+# is how a container ends up with whatever egress the host happened to have.
+isolation = declaration.get("isolation") or {}
+egress = str(isolation.get("networkEgress") or "")
+if egress not in ("none", "restricted"):
+    raise SystemExit(
+        f"collect-in-container: FAIL (profile {profile!r} must declare isolation.networkEgress "
+        "as 'none' or 'restricted'; no default is assumed)"
+    )
+network = str(isolation.get("networkName") or "")
+if egress == "restricted" and not network:
+    raise SystemExit(
+        f"collect-in-container: FAIL (profile {profile!r} declares restricted egress without "
+        "isolation.networkName, so the network it runs on is not encoded"
+    )
+if egress == "none" and network:
+    raise SystemExit(
+        f"collect-in-container: FAIL (profile {profile!r} declares networkEgress 'none' with a "
+        "networkName; the two declarations contradict each other)"
+    )
+print(
+    image,
+    platform,
+    registry["evidenceDirectory"].strip("/"),
+    registry["localLogDirectory"].strip("/"),
+    egress,
+    network or "-",
+)
 PY
 )
 EOF
@@ -99,9 +134,11 @@ if [[ -z "${image}" || -z "${container_platform}" || -z "${evidence_directory}" 
   echo "collect-in-container: FAIL (could not resolve the profile's image from the registry)" >&2
   exit 1
 fi
+[[ -n "${network_egress}" ]] || {
+  echo "collect-in-container: FAIL (could not resolve the profile's encoded egress policy)" >&2
+  exit 1
+}
 
-npm_cache="${FACETHEORY_CONTAINER_NPM_CACHE:-${HOME}/.cache/facetheory-evidence/npm}"
-mkdir -p "${npm_cache}"
 mkdir -p "${repo_root}/${evidence_directory}" "${repo_root}/${local_log_directory}"
 
 # The container runs as root. Hand the finished records back with the checkout's
@@ -109,25 +146,122 @@ mkdir -p "${repo_root}/${evidence_directory}" "${repo_root}/${local_log_director
 host_uid="$(id -u)"
 host_gid="$(id -g)"
 
-echo "collect-in-container: gate=${gate} profile=${profile} image=${image} platform=${container_platform}" >&2
+echo "collect-in-container: gate=${gate} profile=${profile} image=${image} platform=${container_platform} egress=${network_egress}${network_name:+ network=${network_name}}" >&2
 
-docker run --rm \
-  --platform "${container_platform}" \
-  -e CI=1 \
-  -e "EVIDENCE_FORCE=${force}" \
-  -e "EVIDENCE_GATE=${gate}" \
-  -e "EVIDENCE_PROFILE=${profile}" \
-  -e "EVIDENCE_DIRECTORY=${evidence_directory}" \
-  -e "EVIDENCE_LOCAL_LOGS=${local_log_directory}" \
-  -e "HOST_UID=${host_uid}" \
-  -e "HOST_GID=${host_gid}" \
-  -v "${repo_root}:/src:ro" \
-  -v "${repo_root}/${evidence_directory}:/out" \
-  -v "${repo_root}/${local_log_directory}:/out-local" \
-  -v "${npm_cache}:/root/.npm" \
-  "${image}" \
+# Isolation, spelled out rather than assumed:
+#
+#   --network none|NAME   the encoded egress policy; nothing is inherited
+#   --cap-drop ALL        no capabilities to spend
+#   --security-opt no-new-privileges
+#                         setuid binaries inside the image cannot gain any
+#   --pids-limit          a fork bomb cannot exhaust the host
+#   no host home          the npm cache is a container tmpfs, and no host
+#                         directory other than the checkout and the two output
+#                         directories is mounted
+#   credential scrub      ambient cloud/CI credentials are passed as empty
+#                         values, never inherited, and the run refuses to start
+#                         if any of them is set on the host
+#   sentinels             the container proves absence of a host home, an ssh
+#                         directory, cloud credential files and a container
+#                         socket before a single gate command runs
+#
+# The trade-off is deliberate: the collector executes repository content, so the
+# authority it can reach is the authority a reviewer has to trust.
+credential_sentinels=(
+  AWS_ACCESS_KEY_ID
+  AWS_SECRET_ACCESS_KEY
+  AWS_SESSION_TOKEN
+  AWS_SECURITY_TOKEN
+  AWS_PROFILE
+  AWS_CONFIG_FILE
+  AWS_SHARED_CREDENTIALS_FILE
+  AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
+  AWS_CONTAINER_CREDENTIALS_FULL_URI
+  AWS_WEB_IDENTITY_TOKEN_FILE
+  AWS_ROLE_ARN
+  GITHUB_TOKEN
+  GH_TOKEN
+  NPM_TOKEN
+  GOOGLE_APPLICATION_CREDENTIALS
+  AZURE_CLIENT_SECRET
+)
+
+leaked=()
+for name in "${credential_sentinels[@]}"; do
+  if [[ -n "${!name:-}" ]]; then
+    leaked+=("${name}")
+  fi
+done
+if (( ${#leaked[@]} > 0 )); then
+  echo "collect-in-container: FAIL (refusing to run untrusted gate commands with ambient credentials set: ${leaked[*]}; unset them, or use a lease once a governed bounded lease is declared)" >&2
+  exit 1
+fi
+
+container_env_args=()
+for name in "${credential_sentinels[@]}"; do
+  container_env_args+=(-e "${name}=")
+done
+
+network_args=(--network none)
+if [[ "${network_egress}" == "restricted" ]]; then
+  network_args=(--network "${network_name}")
+fi
+
+docker_args=(
+  run --rm
+  --platform "${container_platform}"
+  "${network_args[@]}"
+  --cap-drop ALL
+  --security-opt no-new-privileges
+  --pids-limit 2048
+  -e CI=1
+  -e "EVIDENCE_FORCE=${force}"
+  -e "EVIDENCE_GATE=${gate}"
+  -e "EVIDENCE_PROFILE=${profile}"
+  -e "EVIDENCE_DIRECTORY=${evidence_directory}"
+  -e "EVIDENCE_LOCAL_LOGS=${local_log_directory}"
+  -e "HOST_UID=${host_uid}"
+  -e "HOST_GID=${host_gid}"
+  "${container_env_args[@]}"
+  --tmpfs /tmp:rw,size=1g
+  --tmpfs /root/.npm:rw,size=4g
+  -v "${repo_root}:/src:ro"
+  -v "${repo_root}/${evidence_directory}:/out"
+  -v "${repo_root}/${local_log_directory}:/out-local"
+)
+
+if [[ "${print_command}" == "true" ]]; then
+  printf 'docker'
+  for argument in "${docker_args[@]}" "${image}"; do
+    printf ' %q' "${argument}"
+  done
+  printf ' bash -lc <isolation script>\n'
+  exit 0
+fi
+
+docker "${docker_args[@]}" "${image}" \
   bash -lc '
     set -euo pipefail
+
+    # Sentinels: prove the isolation the record will claim. Any hit is a hard
+    # failure, because a gate that ran with host authority did not run isolated.
+    violations=()
+    if [[ -n "${HOME:-}" && -d "${HOME}" ]]; then
+      for probe in .ssh .aws .config/gcloud .config/gh .docker; do
+        [[ -e "${HOME}/${probe}" ]] && violations+=("host home contains ${probe}")
+      done
+    fi
+    for probe in /var/run/docker.sock /run/docker.sock /src/.git; do
+      [[ -e "${probe}" ]] && violations+=("${probe} is visible")
+    done
+    for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN GITHUB_TOKEN GH_TOKEN NPM_TOKEN GOOGLE_APPLICATION_CREDENTIALS; do
+      [[ -n "${!name:-}" ]] && violations+=("${name} is set")
+    done
+    if (( ${#violations[@]} > 0 )); then
+      printf "collect-in-container: FAIL (isolation violated: %s)\n" "${violations[*]}" >&2
+      exit 1
+    fi
+    echo "collect-in-container: isolation verified (no host home, no socket, no ambient credentials)"
 
     work=/work
     rm -rf "${work}"
@@ -174,7 +308,7 @@ docker run --rm \
       cp -a "${work}/${EVIDENCE_LOCAL_LOGS}/." /out-local/
     fi
 
-    chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /out
+    chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /out /out-local
   '
 
 echo "collect-in-container: wrote ${evidence_directory}/${gate}/${profile}.json" >&2

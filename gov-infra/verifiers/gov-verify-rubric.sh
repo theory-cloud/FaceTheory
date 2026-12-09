@@ -472,6 +472,8 @@ gov_check_compliance() {
   scripts/verify-release-publish-binding.sh
   scripts/test-verify-release-publish-binding.sh
   scripts/test-verify-materialization-hygiene.sh
+  # The container collector's isolation is encoded and refused, not assumed.
+  scripts/test-collect-in-container-isolation.sh
   # The check-run reader that decides a generated release pull request is green.
   # Its controls drive the shipped script against a fake gh, so a conclusion that
   # certifies nothing, a same-named check from another app, a truncated listing
