@@ -243,6 +243,14 @@ def main() -> int:
             lambda: isolation.prepare_workspace(home, home, repo=repo, head_sha=head),
             "workspace-in-host-home",
         )
+        (home / "runner-temp").mkdir()
+        suite.expect_refused(
+            "a workspace inside the host home is refused, not merely discouraged",
+            lambda: isolation.prepare_workspace(
+                home / "runner-temp", home, repo=repo, head_sha=head
+            ),
+            "workspace-in-host-home",
+        )
         suite.expect_refused(
             "a tree export without a full commit id is refused",
             lambda: isolation.export_tree(repo, "HEAD", work / "short"),

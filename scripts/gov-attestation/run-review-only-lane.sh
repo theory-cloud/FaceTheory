@@ -22,8 +22,13 @@ set -euo pipefail
 
 script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
-bundle="${FACETHEORY_ATTESTATION_BUNDLE:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/facetheory-attestation/bundle}"
-work_root="${FACETHEORY_ATTESTATION_WORKSPACE_ROOT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/facetheory-attestation/work}"
+# TMPDIR, not RUNNER_TEMP: GitHub's runner temp directory lives under the runner
+# home, and a workspace inside the host home cannot prove it kept the host home
+# away from the executed command. TMPDIR is outside it on both macOS and Linux
+# runners, and the producer refuses an inside-home root if someone points it back.
+attestation_root="${FACETHEORY_ATTESTATION_ROOT:-${TMPDIR:-/tmp}/facetheory-attestation}"
+bundle="${FACETHEORY_ATTESTATION_BUNDLE:-${attestation_root}/bundle}"
+work_root="${FACETHEORY_ATTESTATION_WORKSPACE_ROOT:-${attestation_root}/work}"
 plan="${FACETHEORY_ATTESTATION_PLAN:-scripts/gov-attestation/plan/review-only.json}"
 repo="${FACETHEORY_ATTESTATION_REPO:-${script_root}}"
 protected_ref="${FACETHEORY_ATTESTATION_PROTECTED_REF:-refs/heads/staging}"

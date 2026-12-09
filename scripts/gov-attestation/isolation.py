@@ -297,10 +297,22 @@ def ambient_env_names(env: dict[str, str]) -> list[str]:
 def prepare_workspace(root: Path, host_home: Path, *, repo: Path, head_sha: str) -> tuple[Path, Path, Path]:
     """Create a fresh workspace, private home and log directory under root."""
     candidate = Path(root).resolve()
+    resolved_home = Path(host_home).resolve()
     require(
-        candidate != Path(host_home).resolve(),
+        candidate != resolved_home,
         "workspace-in-host-home",
         "the workspace root must not be the host home itself",
+    )
+    # A workspace inside the host home is refused rather than merely discouraged:
+    # every value handed to the child would then contain the host-home path, so
+    # "the host home is not reachable" would be an accident of string overlap
+    # instead of a property of the run. CI sets RUNNER_TEMP under the runner home,
+    # which is exactly how this refusal earns its keep.
+    require(
+        resolved_home not in candidate.parents,
+        "workspace-in-host-home",
+        f"the workspace root {candidate} is inside the host home {resolved_home}; "
+        "choose a root outside it",
     )
     require(
         candidate != Path(repo).resolve(),
