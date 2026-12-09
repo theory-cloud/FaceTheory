@@ -45,9 +45,11 @@ supplies the records. The script refuses, by name:
 | --- | --- |
 | `split-root-self` | The same tree on both sides: a verifier cannot judge itself. |
 | `split-root-same-head` | Two paths, one commit: the "verifier" is the candidate's own bytes. |
-| `split-root-verifier-stale` | The policy verifier predates `--root`, so it would verify its own records while reporting green. |
+| `split-root-verifier-stale` | The policy verifier predates `--root`, so it would verify its own records while reporting green. The capability is proved against *content*: the probe root carries a pass-shaped record with no evidence behind it, and a verifier that reports PASS there never read the root. |
 | `split-root-verifier-not-ancestor` | The verifier checkout is not reachable from the named protected ref. |
 | `protected-ref-invalid` | The reference is not a protected branch. |
+| `split-root-policy-inside-candidate` | The policy tree lives inside the candidate tree, so the "policy" is candidate content. |
+| `split-root-candidate-inside-policy` | The candidate lives inside the policy tree, so the policy's own enumeration would cover the tree it judges. |
 
 `scripts/evidence/verify-all.sh` and `scripts/evidence/verify-gate.sh` take
 `--root` and `--registry` for exactly this reason, and default to their own
@@ -123,11 +125,36 @@ driver, `internal: true` and its peer allowlist, and a daemon default name
 network with `--internal` — or adopts an existing one only after inspecting it —
 attaches the container to it and asks the daemon again, and the derived mode is
 `restricted` only when `docker network inspect` says: internal, a bridge driver,
-no `EnableIPv6`/`Attachable`/`Ingress`, no NAT or gateway option, no published
-gateway, a declared subnet and exactly one peer. A network that is merely *named*
-`bridge` is the daemon default and carries NAT, so it derives `reachable`. The
-review-only lane still runs in `none`; `restricted` exists so that a profile
-asking for it has something to prove against, instead of a label.
+no `EnableIPv6`/`Attachable`/`Ingress`, no masquerade or host-binding option, a
+declared subnet, and only the plan's own container plus the peers the profile
+declares. A network that is merely *named* `bridge` is the daemon default and
+carries NAT, so it derives `reachable`.
+
+The gateway address is *not* refused. Docker assigns an IPAM gateway inside an
+internal network's own subnet, and it is an address on that subnet rather than a
+route off the host; refusing it refused every real `--internal` network and left
+the check unable to accept the ordinary daemon shape. It is recorded as a fact
+instead, next to the option checks that do describe a way out. The review-only
+lane still runs in `none`; `restricted` exists so that a profile asking for it has
+something to prove against, instead of a label.
+
+The collector that produces the gate records reads the same properties back:
+`scripts/evidence/collect-in-container.sh` hands its container inspect, its
+egress network inspect and the credential names it scrubbed to
+`scripts/evidence/container_readback.py`, which imports `isolation.py` rather than
+restating it. Two readbacks that disagree is how the collector came to accept a
+non-internal NAT bridge carrying the encoded name, a `--device`, an `--add-host`
+entry and shared host pid/ipc while this lane refused all four.
+
+The protected trust class is not a job name. `run_readback.derive` grants
+`fresh_ci_container` only when the run's workflow path and job id are the encoded
+producer **and** the run's event is `pull_request_target` — the one candidate-
+binding event whose workflow definition comes from the base ref — **and** the
+run's own head is the head of the protected ref, read back from the API. A
+candidate can add a job called `evidence-attestation-protected` to its own diff
+and call the producer against it; on a `pull_request` run that job is candidate
+content, so the facts record `protected_spec_match: true` beside
+`protected_event: false` and the kind stays `isolated_local_container`.
 
 `.github/workflows/ci.yml` is not affected by either: the lane's own profile
 declares `none`, and both modes are read back from the runtime.
@@ -206,8 +233,8 @@ in the two places it runs. Measured on this tree:
 
 | Environment | Execution-isolation controls | Why |
 | --- | --- | --- |
-| Runtime-reachable host (a container runtime is present) | 102 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
-| Inside the containment (`--network none`, no runtime reachable) | 99 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
+| Runtime-reachable host (a container runtime is present) | 107 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
+| Inside the containment (`--network none`, no runtime reachable) | 104 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
 
 The lane does not assert either figure. It reads the count each record's own log
 reports for the gate that produced it and prints "controls executed in this
