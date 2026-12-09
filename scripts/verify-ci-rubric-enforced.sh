@@ -130,16 +130,12 @@ ci=".github/workflows/ci.yml"
 
 require_contains "${ci}" "  rubric:" "CI must define the rubric verify job"
 require_contains "${ci}" "    name: rubric" "the rubric verify job must keep the required context name"
-require_contains "${ci}" 'scripts/evidence/verify-all.sh' \
-  "the rubric job must verify the recorded evidence"
-require_contains "${ci}" 'bash "${verifier}" --root .' \
-  "the rubric job must point the protected verifier at the candidate tree"
-require_contains "${ci}" 'ref: refs/heads/staging' \
-  "the rubric job must take its verifier and gate registry from the protected staging lane"
-require_not_contains "${ci}" "run: bash scripts/evidence/verify-all.sh" \
-  "the rubric job must not run the candidate's own copy of the verifier"
-require_not_contains "${ci}" "run: bash gov-infra/verifiers/gov-verify-rubric.sh" \
-  "the rubric must not execute in CI"
+# The rubric job's *plan* - which steps exist, which commands they execute, where
+# the verifier comes from, that the policy is an ancestor, that the verifier can be
+# pointed at a candidate root, and that no spelling of the candidate's own verifier
+# runs - is parsed and compared by scripts/check-rubric-contract.py below. It used
+# to be asserted here with `grep -Fq` needles, and `ADV-680-R0-1` showed what that
+# is worth: keeping every needle inside a `#` comment passed all of them.
 require_not_contains "${ci}" "run: scripts/verify-ts-pack.sh" "the pack gate must not execute in CI"
 require_not_contains "${ci}" "run: scripts/verify-deterministic-builds.sh" \
   "deterministic builds must not execute in CI"

@@ -192,10 +192,16 @@ jobs:
           fi
           # A verifier that does not understand `--root` would ignore it and
           # verify the protected lane's own records -- green for a tree nobody
-          # asked about. Refuse that explicitly: this job judges a candidate only
-          # when the protected verifier can be pointed at one.
-          if ! grep -q -- '--root' "${verifier}"; then
-            echo "rubric: FAIL (the protected staging verifier predates split-root verification, so it can only verify its own records; land the split-root verifier on staging before this job can judge a candidate)" >&2
+          # asked about. Mentioning the flag is not honouring it, so the
+          # capability is executed rather than read: point the protected verifier
+          # at a candidate root that holds nothing, and require it to fail. A
+          # verifier that ignores `--root` re-verifies its own valid records,
+          # passes here, and is refused.
+          probe="${RUNNER_TEMP}/root-capability-probe"
+          rm -rf "${probe}"
+          mkdir -p "${probe}"
+          if bash "${verifier}" --root "${probe}" >/dev/null 2>&1; then
+            echo "rubric: FAIL (the protected staging verifier reported PASS for an empty candidate root at ${probe}, so it ignores --root and verifies its own records; land the split-root verifier on staging before this job can judge a candidate)" >&2
             exit 1
           fi
           bash "${verifier}" --root .
