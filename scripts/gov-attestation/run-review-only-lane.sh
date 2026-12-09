@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Purpose: run the FaceTheory review-only evidence lane end to end.
+#
+# The lane is deliberately explicit about what it can and cannot authorize:
+#
+#   * it executes the digest-bound control plan against the *committed* candidate
+#     tree in a fresh isolated workspace, with an allowlisted environment;
+#   * it emits a `theorycloud_execution_attestation.v0.1` document in the
+#     `isolated_local` class, which the contract says is never merge-eligible;
+#   * it then verifies that document with the fail-closed consumer in
+#     `--require review-only` mode, so the lane is green only while it reports
+#     `merge_eligible: false` truthfully.
+#
+# What it does not do: it does not attest a run it cannot read back, it does not
+# claim the protected class, and it does not make anything merge-eligible. A
+# merge-eligible attestation needs a protected-ref producer that reads the run,
+# attempt, head, tree and artifact manifest back from the run API, and that
+# producer is not enabled in this tree.
+#
+# Exit codes: 0 PASS (review-only), 1 FAIL, 2 BLOCKED (a required tool is absent).
+set -euo pipefail
+
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+
+bundle="${FACETHEORY_ATTESTATION_BUNDLE:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/facetheory-attestation/bundle}"
+work_root="${FACETHEORY_ATTESTATION_WORKSPACE_ROOT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/facetheory-attestation/work}"
+plan="${FACETHEORY_ATTESTATION_PLAN:-scripts/gov-attestation/plan/review-only.json}"
+repo="${FACETHEORY_ATTESTATION_REPO:-${script_root}}"
+protected_ref="${FACETHEORY_ATTESTATION_PROTECTED_REF:-refs/heads/staging}"
+runner_kind="${FACETHEORY_ATTESTATION_RUNNER_KIND:-isolated_local_container}"
+source_ref="${FACETHEORY_ATTESTATION_REF:-}"
+source_event="${FACETHEORY_ATTESTATION_EVENT:-}"
+run_id="${GITHUB_RUN_ID:-}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --plan) plan="$2"; shift 2 ;;
+    --bundle) bundle="$2"; shift 2 ;;
+    --workspace-root) work_root="$2"; shift 2 ;;
+    --repo) repo="$2"; shift 2 ;;
+    --protected-ref) protected_ref="$2"; shift 2 ;;
+    --runner-kind) runner_kind="$2"; shift 2 ;;
+    --ref) source_ref="$2"; shift 2 ;;
+    --event) source_event="$2"; shift 2 ;;
+    --run-id) run_id="$2"; shift 2 ;;
+    *) echo "lane: FAIL (unknown argument $1)" >&2; exit 1 ;;
+  esac
+done
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "lane: BLOCKED (python3 is required for the review-only evidence lane)" >&2
+  exit 2
+fi
+
+fail() {
+  echo "lane: FAIL ($1)" >&2
+  exit 1
+}
+
+repo="$(cd "${repo}" && pwd -P)"
+head_sha="$(git -C "${repo}" rev-parse HEAD)"
+tree_sha="$(git -C "${repo}" rev-parse 'HEAD^{tree}')"
+
+# The source this execution names. A pull request names its own head ref; a
+# local run names the branch it is on and is classified `local`, which the
+# contract refuses for merge eligibility no matter what a producer claims.
+if [[ -z "${source_ref}" ]]; then
+  if [[ -n "${GITHUB_EVENT_PATH:-}" && -f "${GITHUB_EVENT_PATH}" ]]; then
+    source_ref="$(python3 - "${GITHUB_EVENT_PATH}" <<'PY'
+import json
+import sys
+
+event = json.load(open(sys.argv[1], encoding="utf-8"))
+number = (event.get("pull_request") or {}).get("number")
+print(f"refs/pull/{number}/head" if number else "")
+PY
+)"
+  fi
+fi
+if [[ -z "${source_ref}" ]]; then
+  source_ref="$(git -C "${repo}" rev-parse --symbolic-full-name HEAD)"
+fi
+[[ -n "${source_ref}" ]] || fail "source-ref-unknown: pass --ref, or run from a pull request"
+
+if [[ -z "${source_event}" ]]; then
+  case "${source_ref}" in
+    refs/pull/*) source_event="pull_request" ;;
+    refs/heads/*) source_event="local" ;;
+    *) source_event="local" ;;
+  esac
+fi
+
+# The protected commit the verifier descends from. It is read from git through
+# the same resolver the consumer uses, never assumed, and the producer refuses
+# when the ancestry cannot be proved.
+protected_head="$(python3 - "${script_root}/scripts/gov-attestation" "${repo}" "${protected_ref}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import verifier  # noqa: E402
+
+try:
+    print(verifier.resolve_commit(Path(sys.argv[2]), sys.argv[3]))
+except verifier.VerifierError as exc:
+    print(f"{exc.code}: {exc.message}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+)" || fail "protected-ref-unresolvable: ${protected_ref} is not observable in this checkout; fetch it before running the lane"
+
+mkdir -p "${bundle}" "${work_root}"
+rm -rf "${bundle:?}/attestation.json" "${bundle:?}/manifest.json" "${bundle:?}/execution.json"
+
+producer_args=(
+  --plan "${plan}"
+  --out "${bundle}"
+  --workspace-root "${work_root}"
+  --repo "${repo}"
+  --ref "${source_ref}"
+  --event "${source_event}"
+  --protected-ref "${protected_ref}"
+  --verifier-checkout "${protected_head}"
+  --runner-kind "${runner_kind}"
+)
+if [[ -n "${run_id}" ]]; then
+  producer_args+=(--run-id "${run_id}")
+fi
+
+python3 "${script_root}/scripts/gov-attestation/producer.py" "${producer_args[@]}" \
+  || fail "execution-plan-failed: see the producer output above"
+
+manifest_sha256="$(python3 - "${bundle}/manifest.json" <<'PY'
+import json
+import sys
+
+print(json.load(open(sys.argv[1], encoding="utf-8"))["manifest_sha256"])
+PY
+)"
+
+# Review-only verification: the consumer must agree that this document is not a
+# merge authority. A document that somehow claimed eligibility fails here.
+python3 "${script_root}/scripts/gov-attestation/consumer.py" \
+  --attestation "${bundle}/attestation.json" \
+  --expect-head "${head_sha}" \
+  --expect-tree "${tree_sha}" \
+  --expect-run "$(python3 - "${bundle}/attestation.json" <<'PY'
+import json
+import sys
+
+print(json.load(open(sys.argv[1], encoding="utf-8"))["producer"]["run_id"])
+PY
+)" \
+  --expect-attempt 1 \
+  --expect-manifest "${manifest_sha256}" \
+  --expect-verifier "${protected_head}" \
+  --expect-protected-ref "${protected_ref}" \
+  --policy-root "${repo}" \
+  --repo "${repo}" \
+  --require review-only \
+  || fail "attestation-not-accepted: the review-only attestation was refused"
+
+python3 - "${bundle}/attestation.json" "${bundle}/execution.json" "${GITHUB_STEP_SUMMARY:-}" <<'PY'
+import json
+import sys
+
+attestation = json.load(open(sys.argv[1], encoding="utf-8"))
+execution = json.load(open(sys.argv[2], encoding="utf-8"))
+summary_path = sys.argv[3]
+records = ", ".join(f"{item['gate']}/{item['profile']}={item['status']}" for item in attestation["records"])
+lines = [
+    "### Review-only execution attestation (`theorycloud_execution_attestation.v0.1`)",
+    "",
+    f"- trust class: `{attestation['producer']['trust_class']}` (never merge-eligible)",
+    f"- merge eligible: `{str(attestation['acceptance']['merge_eligible']).lower()}`",
+    f"- source: `{attestation['source']['sha']}` tree `{attestation['source']['tree']}` ref `{attestation['source']['ref']}`",
+    f"- run: `{attestation['producer']['run_id']}` attempt `{attestation['producer']['run_attempt']}`",
+    f"- verifier checkout: `{attestation['attestation']['verification']['verifier_checkout_sha']}` "
+    f"({attestation['attestation']['verification']['protected_ref']})",
+    f"- verifier ancestry observed: `{str(attestation['attestation']['verification']['protected_ref_readback']['verifier_checkout_ancestor']).lower()}`",
+    f"- artifact manifest: `{attestation['inputs']['manifest_sha256']}`",
+    f"- records: {records}",
+    f"- isolation observed: host home mounted "
+    f"`{str(execution['execution']['isolation']['hostHomeMounted']).lower()}`, host socket mounted "
+    f"`{str(execution['execution']['isolation']['hostSocketMounted']).lower()}`, credential variables "
+    f"`{execution['execution']['isolation']['credentialEnvNames']}`, egress `{execution['execution']['isolation']['networkEgress']}`",
+    "- this lane authorizes no merge; a merge-eligible attestation requires a protected producer "
+    "that reads the run back, and that producer is not enabled in this tree",
+]
+print("\n".join(lines))
+if summary_path:
+    with open(summary_path, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+PY
+
+echo "lane: PASS (review-only attestation verified for ${head_sha}; merge_eligible=false)"

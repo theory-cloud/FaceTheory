@@ -22,6 +22,16 @@ holds no credential, and runs nothing on a push.
   so the commands on this page run as written; `bash <script>` is equivalent and
   never required.
 
+## Execution attestation
+
+A record answers "does this record describe this tree?". It does not answer which
+verifier judged the tree, or whether that verifier came from the tree it judged.
+[Execution attestation](/development/execution-attestation/) is the lane that does:
+policy (verifier and gate registry) can come from a protected checkout while
+proof (records) comes from the candidate, and the resulting evidence is a
+`theorycloud_execution_attestation.v0.1` document that is review-only until a
+protected producer exists to read a run back.
+
 ## Proof profiles
 
 A profile is a tracked environment declaration. The collector probes the real

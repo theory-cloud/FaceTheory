@@ -140,3 +140,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify the recorded evidence for every gate and proof profile
         run: bash scripts/evidence/verify-all.sh
+
+  evidence-attestation-review-only:
+    # The isolated-execution trust lane, in its review-only phase.
+    #
+    # This job runs the lane's own controls for real and then produces and
+    # verifies a `theorycloud_execution_attestation.v0.1` document. The document
+    # it produces is `isolated_local`, and the contract says that class is never
+    # merge-eligible, so the job is green only while it reports
+    # `merge_eligible: false` truthfully. It is not a merge authority: enabling
+    # that needs a protected-ref producer that reads the run, attempt, head, tree
+    # and artifact manifest back from the run API, which this tree does not have
+    # yet, and the consumer refuses that trust class for exactly that reason.
+    #
+    # It executes no gate: the controls are the lane's own trust tests, not a
+    # gate command, so no recorded gate is re-run or duplicated here.
+    name: Evidence attestation (review-only)
+    if: github.event.pull_request.base.ref == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the candidate head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The candidate head, not the pull-request merge commit: the attestation
+          # binds the exact head and tree this PR proposes.
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          persist-credentials: false
+      - name: Fetch the protected lane this evidence descends from
+        run: git fetch --no-tags origin "+refs/heads/staging:refs/remotes/origin/staging"
+      - name: Run the execution-attestation controls
+        run: bash scripts/verify-attestation.sh
+      - name: Produce and verify the review-only attestation
+        run: bash scripts/gov-attestation/run-review-only-lane.sh --runner-kind fresh_ci_container
