@@ -5,16 +5,16 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 220.274,
+      "durationSeconds": 98.376,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T12:15:01Z",
+      "finishedAt": "2026-12-09T12:37:43Z",
       "id": "rubric",
       "inputsDigest": "sha256:b4f0ed7fcba256104e7ca20cff5a318bb8c51314974ebdcd3760a90e8d854161",
-      "logDigest": "sha256:ca29229561419ccd1a0c003157bf4b5700010324c8e6440ad644394b82bfba02",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261209T121121Z-36074.log",
+      "logDigest": "sha256:d2084ee11f0aaf8fe831b75b494958aa6d0fc7a49531680e8de46b9b82995520",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261209T123605Z-70578.log",
       "reused": false,
-      "startedAt": "2026-12-09T12:11:21Z"
+      "startedAt": "2026-12-09T12:36:05Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-09T12:15:01Z",
+  "recordedAt": "2026-12-09T12:37:43Z",
   "releaseOnly": {
     "digest": "sha256:3900491ddb1f5844677a2921e6669345881a38d02cc13e4f4d1a444d888c5a6f",
     "fileCount": 16,
