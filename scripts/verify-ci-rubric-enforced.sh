@@ -130,8 +130,8 @@ ci=".github/workflows/ci.yml"
 
 require_contains "${ci}" "  rubric:" "CI must define the rubric verify job"
 require_contains "${ci}" "    name: rubric" "the rubric verify job must keep the required context name"
-require_contains "${ci}" "run: bash scripts/evidence/verify-all.sh" \
-  "the rubric job must verify the recorded evidence"
+require_contains "${ci}" "run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root ." \
+  "the rubric job must verify the recorded evidence with the protected-lane verifier against the candidate tree"
 require_not_contains "${ci}" "run: bash gov-infra/verifiers/gov-verify-rubric.sh" \
   "the rubric must not execute in CI"
 require_not_contains "${ci}" "run: scripts/verify-ts-pack.sh" "the pack gate must not execute in CI"

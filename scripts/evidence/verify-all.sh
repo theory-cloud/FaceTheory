@@ -13,17 +13,45 @@
 # container-bound profile, `scripts/evidence/collect.sh` for a host profile -
 # each with `--force`.
 #
-# Usage: scripts/evidence/verify-all.sh
+# The gate registry and this verifier are *policy*. The records they verify are
+# *proof*. A pull request can change both, so CI runs this verifier from a
+# protected ref and points it at the candidate tree with `--root`: the candidate
+# then cannot relax the approved command sets, the tracked profiles or the
+# required scope that judge it. Locally the two are the same tree, which is the
+# default below.
+#
+# Usage: scripts/evidence/verify-all.sh [--root DIR] [--registry FILE]
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "${repo_root}"
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="${script_root}"
+registry="${script_root}/scripts/evidence/validation-gates.json"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --root)
+      [[ $# -ge 2 ]] || { echo "verify-all: FAIL (--root requires a value)" >&2; exit 1; }
+      root="$(cd "$2" && pwd)"
+      shift 2
+      ;;
+    --registry)
+      [[ $# -ge 2 ]] || { echo "verify-all: FAIL (--registry requires a value)" >&2; exit 1; }
+      registry="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+      shift 2
+      ;;
+    *)
+      echo "verify-all: FAIL (unknown argument: $1)" >&2
+      exit 1
+      ;;
+  esac
+done
+cd "${root}"
 
-pairs="$(python3 - <<'PY'
+pairs="$(REGISTRY="${registry}" python3 - <<'PY'
 import json
+import os
 from pathlib import Path
 
-registry = json.loads(Path("scripts/evidence/validation-gates.json").read_text(encoding="utf-8"))
+registry = json.loads(Path(os.environ["REGISTRY"]).read_text(encoding="utf-8"))
 for gate_id, gate in registry["gates"].items():
     for profile in gate.get("profiles") or ["default"]:
         print(f"{gate_id}\t{profile}")
@@ -33,7 +61,11 @@ PY
 failures=0
 while IFS=$'\t' read -r gate profile; do
   [[ -n "${gate}" ]] || continue
-  if bash scripts/evidence/verify-gate.sh --gate "${gate}" --profile "${profile}"; then
+  if bash "${script_root}/scripts/evidence/verify-gate.sh" \
+    --root "${root}" \
+    --registry "${registry}" \
+    --gate "${gate}" \
+    --profile "${profile}"; then
     continue
   fi
   failures=$((failures + 1))

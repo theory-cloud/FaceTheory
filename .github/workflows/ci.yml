@@ -63,9 +63,14 @@ jobs:
               ;;
           esac
 
+          # A missing verifier is not a pass. This job's only source of truth is
+          # the protected staging checkout above, so "absent" would mean the
+          # protected ref lost its verifier -- which is a blocker, not a
+          # bootstrap allowance. Reporting green here is how a required context
+          # can be satisfied while nothing was checked.
           if [[ ! -x scripts/verify-release-train-promotion.sh ]]; then
-            echo "release-train-promotion: SKIP (trusted staging verifier is not present yet; bootstrap PR only)"
-            exit 0
+            echo "release-train-promotion: FAIL (the protected staging checkout has no scripts/verify-release-train-promotion.sh; refusing to report green for a gate that did not run)" >&2
+            exit 1
           fi
 
           scripts/verify-release-train-promotion.sh \
@@ -137,6 +142,23 @@ jobs:
     if: github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Two checkouts, because policy and proof are different things. The
+      # verifier, its gate registry and the approved command sets come from the
+      # protected staging lane; the records come from the candidate. A pull
+      # request can edit both, so running the candidate's own verifier against
+      # the candidate's own registry would let a change judge itself.
+      # Candidate first: a checkout cleans the workspace it owns, so the trusted
+      # tree must be fetched after it or it would be removed as untracked state.
+      - name: Checkout candidate evidence records
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout trusted evidence policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Verifier and registry from the protected staging lane, never from PR-head content.
+          ref: refs/heads/staging
+          path: .trusted-verifier
+          persist-credentials: false
       - name: Verify the recorded evidence for every gate and proof profile
-        run: bash scripts/evidence/verify-all.sh
+        run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root .

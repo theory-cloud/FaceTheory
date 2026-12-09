@@ -50,6 +50,12 @@ EXPECTED_RECIPE = "bash gov-infra/verifiers/gov-verify-rubric.sh"
 # disjunct, a negation or a `${{ }}` wrapper are all different conditions.
 EXPECTED_RUBRIC_CONDITION = "github.event.pull_request.base.ref == 'staging'"
 
+# The evidence verifier and the gate registry are policy; the records are proof.
+# Policy comes from the protected lane, proof from the candidate.
+EXPECTED_RUBRIC_RUN = "run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root ."
+EXPECTED_TRUSTED_CHECKOUT_REF = "ref: refs/heads/staging"
+EXPECTED_TRUSTED_CHECKOUT_PATH = "path: .trusted-verifier"
+
 # Shell and make constructs that would reach the verifier without being the
 # verifier invocation itself.
 INDIRECTION_TOKENS = ("echo", "printf", "$(info", "$(warning", "$(error)", "|| true", "|| :", ": #")
@@ -225,8 +231,27 @@ def check_ci(ci_path: Path) -> list[str]:
         problems.append(
             f"{ci_path}: the rubric job condition must be exactly {EXPECTED_RUBRIC_CONDITION!r}, got {condition!r}"
         )
-    if "run: bash scripts/evidence/verify-all.sh" not in text:
-        problems.append(f"{ci_path}: the rubric job must verify the recorded evidence")
+    if EXPECTED_RUBRIC_RUN not in text:
+        problems.append(
+            f"{ci_path}: the rubric job must run {EXPECTED_RUBRIC_RUN!r} so the verifier and registry "
+            "come from the protected lane and only the records come from the candidate"
+        )
+    if EXPECTED_TRUSTED_CHECKOUT_REF not in text or EXPECTED_TRUSTED_CHECKOUT_PATH not in text:
+        problems.append(
+            f"{ci_path}: the rubric job must check out {EXPECTED_TRUSTED_CHECKOUT_REF!r} into "
+            f"{EXPECTED_TRUSTED_CHECKOUT_PATH!r} before running it"
+        )
+    # A required context that reports green when its own verifier is absent can be
+    # satisfied while nothing ran.
+    for line in text.splitlines():
+        if "bootstrap PR only" in line or ("SKIP" in line and "exit 0" in line):
+            problems.append(
+                f"{ci_path}: a step reports green for a gate it skipped: {line.strip()!r}"
+            )
+    if re.search(r"verify-release-train-promotion\.sh; then\n(?:.*\n){0,3}?\s*exit 0", text):
+        problems.append(
+            f"{ci_path}: the release-train job exits 0 when its verifier is absent"
+        )
     return problems
 
 
@@ -293,7 +318,14 @@ def self_test() -> int:
         f"    if: {EXPECTED_RUBRIC_CONDITION}\n"
         "    runs-on: ubuntu-latest\n"
         "    steps:\n"
-        "      - run: bash scripts/evidence/verify-all.sh\n"
+        "      - uses: actions/checkout@0\n"
+        "        with:\n"
+        "          persist-credentials: false\n"
+        "      - uses: actions/checkout@0\n"
+        "        with:\n"
+        f"          {EXPECTED_TRUSTED_CHECKOUT_REF}\n"
+        f"          {EXPECTED_TRUSTED_CHECKOUT_PATH}\n"
+        "      - run: bash .trusted-verifier/scripts/evidence/verify-all.sh --root .\n"
     )
     canonical_verifier = (
         "#!/usr/bin/env bash\n"
@@ -414,6 +446,47 @@ def self_test() -> int:
             )
 
         expect("canonical ci", check_ci(write(directory, "ci.yml", canonical_ci)), refused=False)
+        expect(
+            "ci candidate-controlled verifier",
+            check_ci(
+                write(
+                    directory,
+                    "ci-candidate-verifier.yml",
+                    canonical_ci.replace(
+                        EXPECTED_RUBRIC_RUN, "run: bash scripts/evidence/verify-all.sh"
+                    ),
+                )
+            ),
+            refused=True,
+        )
+        expect(
+            "ci without the trusted policy checkout",
+            check_ci(
+                write(
+                    directory,
+                    "ci-no-trusted.yml",
+                    canonical_ci.replace(f"          {EXPECTED_TRUSTED_CHECKOUT_REF}\n", "")
+                    .replace(f"          {EXPECTED_TRUSTED_CHECKOUT_PATH}\n", ""),
+                )
+            ),
+            refused=True,
+        )
+        expect(
+            "ci green-on-skip",
+            check_ci(
+                write(
+                    directory,
+                    "ci-skip.yml",
+                    canonical_ci
+                    + "      - run: |\n"
+                    + "          if [[ ! -x gate.sh ]]; then\n"
+                    + "            echo \"gate: SKIP (bootstrap PR only)\"\n"
+                    + "            exit 0\n"
+                    + "          fi\n",
+                )
+            ),
+            refused=True,
+        )
         for label, condition in (
             ("false conjunct", EXPECTED_RUBRIC_CONDITION + " && github.repository == 'x/none'"),
             ("extra disjunct", EXPECTED_RUBRIC_CONDITION + " || github.event_name == 'push'"),
@@ -437,7 +510,7 @@ def self_test() -> int:
                 write(
                     directory,
                     "ci-noverify.yml",
-                    canonical_ci.replace("      - run: bash scripts/evidence/verify-all.sh\n", ""),
+                    canonical_ci.replace(EXPECTED_RUBRIC_RUN + "\n", ""),
                 )
             ),
             refused=True,
