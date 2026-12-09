@@ -5,23 +5,23 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 117.007,
+      "durationSeconds": 97.092,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T00:01:01Z",
+      "finishedAt": "2026-12-09T01:05:51Z",
       "id": "rubric",
-      "inputsDigest": "sha256:b21d7173fb88f1774f2c58c9a50ae2f221eb09678243c58b6d7d1690cad84bdf",
-      "logDigest": "sha256:c2ac7e9c815d34e344371bade632832c2bc6da2d18b2d0be5253f555779e8b36",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261208T235904Z-15244.log",
+      "inputsDigest": "sha256:c0faa3c3504e5ffcd3cc2f14538db33b99381285727b1ef7a6db94f00375e070",
+      "logDigest": "sha256:324e51ac027ea718d37cd35ce55d605bd128050bd9b0e5d454009f26aa8d964b",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261209T010414Z-20331.log",
       "reused": false,
-      "startedAt": "2026-12-08T23:59:04Z"
+      "startedAt": "2026-12-09T01:04:14Z"
     }
   ],
   "consumed": [],
   "description": "The one local rubric entry point: consistency, completeness, security, compliance, maintainability and docs items plus the infra synth snapshots. Its input scope is every tracked file, so any tooling, workflow, docs or guard edit stales it and requires a fresh record",
   "environment": {
     "go": "go1.27.4",
-    "node": "v24.13.1",
+    "node": "v24.21.0",
     "platform": {
       "arch": "arm64",
       "os": "darwin"
@@ -36,26 +36,26 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-09T00:01:01Z",
+  "recordedAt": "2026-12-09T01:05:51Z",
   "releaseOnly": {
-    "digest": "sha256:c61d0c7f8eb8d2e1e21d1242ea439b2d35ffa46dfe66eb51dea862ad73555f4d",
+    "digest": "sha256:edb775a379b513c20fda003e6a7bc85b5585ca0ac894cd9eda13abcba031f1c6",
     "fileCount": 16,
-    "normalizedDigest": "sha256:2f55ba1a7ec252225294a5e85823a6ea39c0120e0929e2fcf636a818a57b16ea",
+    "normalizedDigest": "sha256:f2c66f40aaf0a088d90a8ad1fe4d7cd9e3c610fcfce99ea498b6262a0298dcbc",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:b309539bdced48f5a40737a7b91637a6c51fb1b683cc7773ceda27038ae4c906",
-    "fileCount": 929,
+    "digest": "sha256:b20d69dae1336488befe614a22e4509566f6ea5b1bb852f9c8c0310710ef4741",
+    "fileCount": 931,
     "paths": [
       "**"
     ],
     "version": 1
   },
   "source": {
-    "digest": "sha256:490abfdc439b1166f88aa1268d0613fe615f53232cb78824f8883d7a8847fcb2",
-    "fileCount": 913
+    "digest": "sha256:6e6b70d1e659f1199cb074bc0f2d091aeb795760100fe52443f88b1c0c7e4fa6",
+    "fileCount": 915
   },
   "verdict": "PASS"
 }
