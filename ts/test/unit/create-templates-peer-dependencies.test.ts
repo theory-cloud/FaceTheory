@@ -30,6 +30,18 @@ interface Manifest {
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+// `facetheory create` passes the package manifest's own `devDependencies` through
+// as `dependencyVersions`, so *that* manifest is the one a generated starter
+// inherits. Reading it here means the resolved path is exercised with the real
+// versions rather than with a second copy of the toolchain written into a test.
+function packageManifestDependencyVersions(): Record<string, string> {
+  const manifest = JSON.parse(
+    readFileSync(path.join(repoRoot, 'package.json'), 'utf8'),
+  ) as Manifest;
+  assert.ok(manifest.devDependencies, 'the package manifest declares no devDependencies');
+  return manifest.devDependencies ?? {};
+}
+
 function appTheoryCdkManifest(): { version: string; peers: Record<string, string> } {
   // The installed copy is the pinned tarball, so its declared peers are the
   // contract the starter must satisfy.
@@ -124,16 +136,48 @@ for (const adapter of ['react', 'vue', 'svelte'] as const) {
     assertPeersSatisfied(adapter, {});
   });
 
-  test(`generated ${adapter} starter satisfies the apptheory-cdk peer floor with resolved versions`, () => {
-    // The CLI passes the manifest's `devDependencies` through as
-    // `dependencyVersions`; the resolved path must satisfy the same peers as the
-    // fallback path, or the two disagree about the toolchain.
-    assertPeersSatisfied(adapter, {
-      'aws-cdk-lib': '2.278.0',
-      constructs: '10.8.1',
-    });
+  test(`generated ${adapter} starter satisfies the apptheory-cdk peer floor with the manifest's versions`, () => {
+    // The real manifest, not a copy of its two CDK entries: if the toolchain is
+    // bumped below the peer floor the starter would inherit the drift, and this
+    // is the control that fails when it does.
+    const declared = packageManifestDependencyVersions();
+    assert.ok(declared['aws-cdk-lib'], 'the package manifest declares no aws-cdk-lib');
+    assert.ok(declared.constructs, 'the package manifest declares no constructs');
+    assertPeersSatisfied(adapter, declared);
   });
 }
+
+test('the generator refuses a manifest dependency below the apptheory-cdk peer floor', () => {
+  // The other half of the same contract. The starter tests above hold the shipped
+  // versions to the floor; this one holds the generator to refusing a version
+  // that is not, which is the only place a below-floor manifest can be stopped.
+  const { peers } = appTheoryCdkManifest();
+  const floor = peers['aws-cdk-lib'];
+  assert.ok(floor, 'apptheory-cdk declares no aws-cdk-lib peer');
+  // One patch below the floor, at the level the peer constrains.
+  const [major, minor, patch] = floor
+    .replace(/^[~^]/, '')
+    .split('.')
+    .map((part) => Number.parseInt(part, 10));
+  const below =
+    (patch ?? 0) > 0
+      ? `${major}.${minor}.${(patch ?? 0) - 1}`
+      : `${major}.${Math.max((minor ?? 0) - 1, 0)}.0`;
+  assert.ok(!satisfies(below, floor), `the control's ${below} is not actually below ${floor}`);
+
+  for (const adapter of ['react', 'vue', 'svelte'] as const) {
+    assert.throws(
+      () => starterManifest(adapter, { 'aws-cdk-lib': below }),
+      /below the @theory-cloud\/apptheory-cdk peer floor/,
+      `${adapter} starter accepted aws-cdk-lib@${below}, below the peer floor ${floor}`,
+    );
+  }
+  assert.throws(
+    () => starterManifest('react', { constructs: '9.0.0' }),
+    /below the @theory-cloud\/apptheory-cdk peer floor/,
+    'the starter accepted constructs@9.0.0, below the peer floor',
+  );
+});
 
 test('generated starter pins one aws-cdk-lib through the apptheory-cdk override', () => {
   const { peers } = appTheoryCdkManifest();

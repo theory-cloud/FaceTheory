@@ -33,12 +33,52 @@ function renderJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+// The peers `@theory-cloud/apptheory-cdk` declares, and the floor a generated
+// starter has to meet. The generator is the only party that can refuse a version
+// below it: `facetheory create` passes the package manifest's own devDependencies
+// through as `dependencyVersions`, so a manifest that drifted below the floor
+// would render a starter that advertises a CDK deploy path `npm install` refuses
+// with `ERESOLVE` - the same defect one layer up, with no gate between them.
+export const APP_THEORY_CDK_PEER_FLOORS: Readonly<Record<string, string>> = {
+  'aws-cdk-lib': '2.278.0',
+  constructs: '10.8.1',
+};
+
+function parseRange(declared: string): [number, number, number] {
+  const [major = 0, minor = 0, patch = 0] = declared
+    .trim()
+    .replace(/^[\^~>=<\s]*/, '')
+    .split('.')
+    .map((part) => Number.parseInt(part, 10));
+  return [
+    Number.isFinite(major) ? major : 0,
+    Number.isFinite(minor) ? minor : 0,
+    Number.isFinite(patch) ? patch : 0,
+  ];
+}
+
+function belowFloor(declared: string, floor: string): boolean {
+  const [declaredMajor, declaredMinor, declaredPatch] = parseRange(declared);
+  const [floorMajor, floorMinor, floorPatch] = parseRange(floor);
+  if (declaredMajor !== floorMajor) return declaredMajor < floorMajor;
+  if (declaredMinor !== floorMinor) return declaredMinor < floorMinor;
+  return declaredPatch < floorPatch;
+}
+
 function dependencyVersion(
   ctx: CreateTemplateContext,
   name: string,
   fallback: string,
 ): string {
-  return ctx.dependencyVersions[name] ?? fallback;
+  const declared = ctx.dependencyVersions[name] ?? fallback;
+  const floor = APP_THEORY_CDK_PEER_FLOORS[name];
+  if (floor !== undefined && belowFloor(declared, floor)) {
+    throw new Error(
+      `starter dependency ${name}@${declared} is below the @theory-cloud/apptheory-cdk peer floor ${floor}; ` +
+        'a starter that misses it renders a CDK deploy path npm refuses with ERESOLVE',
+    );
+  }
+  return declared;
 }
 
 function renderPackageJson(ctx: CreateTemplateContext): string {
