@@ -117,6 +117,172 @@ EXPECTED_RUN = 'bash "${verifier}" --root .'
 CANDIDATE_VERIFIER_PATH = "scripts/evidence/verify-all.sh"
 HOSTILE_RUBRIC_PATHS = ("gov-infra/verifiers/gov-verify-rubric.sh",)
 
+# The trusted policy tree is the one directory the candidate may not write into.
+# Relocating it there is the plan; copying candidate bytes over it afterwards is
+# how a pointer bound to the protected file ends up executing candidate content.
+TRUSTED_VERIFIER_HOME_ROOT = "${RUNNER_TEMP}/trusted-verifier"
+
+# Commands whose operands are where the command puts its bytes. The *class* is
+# "writes into a path", not one spelling of it, so the trusted-verifier-home and
+# probe-root refusals both read this list rather than grepping a command name.
+PATH_WRITE_HEADS = frozenset(
+    {
+        "cp",
+        "mv",
+        "install",
+        "rsync",
+        "ln",
+        "tee",
+        "dd",
+        "truncate",
+        "touch",
+        "mkdir",
+        "rm",
+        "rmdir",
+        "unlink",
+        "shred",
+        "sed",
+        "chmod",
+        "chown",
+        "patch",
+        "tar",
+        "unzip",
+        "git",
+    }
+)
+# Destructive or replacing, as opposed to merely creating: between the probe seed
+# and the probe, only these can take the seeded content back out.
+PROBE_DESTRUCTIVE_HEADS = frozenset(
+    {
+        "rm",
+        "rmdir",
+        "truncate",
+        "mv",
+        "cp",
+        "install",
+        "rsync",
+        "ln",
+        "dd",
+        "sed",
+        "shred",
+        "unlink",
+    }
+)
+# `git` in the trusted home is a write unless it is one of the reads the plan
+# itself performs, so the subcommand decides rather than the command name.
+GIT_READ_ONLY_SUBCOMMANDS = frozenset(
+    {
+        "rev-parse",
+        "merge-base",
+        "log",
+        "show",
+        "status",
+        "cat-file",
+        "ls-tree",
+        "ls-files",
+        "describe",
+        "rev-list",
+        "diff",
+        "grep",
+        "show-ref",
+        "symbolic-ref",
+        "for-each-ref",
+        "--version",
+    }
+)
+GIT_GLOBAL_VALUE_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+
+# `docker run ... alpine sh -c "scripts/evidence/verify-all.sh"` runs candidate
+# bytes without the per-job ban ever seeing the path, because the container's own
+# argv is an argument to `docker`, not a command this shell executes. The argv is
+# resolved through the container command, or the execution is refused unmodelled.
+DOCKER_HEADS = frozenset({"docker", "podman"})
+DOCKER_EXEC_SUBCOMMANDS = frozenset({"run", "create", "exec"})
+# Subcommands that execute no candidate bytes in the judged job.
+DOCKER_INERT_SUBCOMMANDS = frozenset(
+    {
+        "ps",
+        "images",
+        "inspect",
+        "logs",
+        "version",
+        "info",
+        "pull",
+        "push",
+        "tag",
+        "search",
+        "history",
+        "diff",
+        "stats",
+        "top",
+        "port",
+        "wait",
+        "rm",
+        "rmi",
+        "kill",
+        "pause",
+        "unpause",
+        "stop",
+        "restart",
+        "network",
+        "volume",
+        "system",
+        "image",
+        "context",
+        "login",
+        "logout",
+        "cp",
+    }
+)
+# Flags that consume the following word, so the image/command position is found
+# rather than guessed.
+DOCKER_VALUE_FLAGS = frozenset(
+    {
+        "-v",
+        "--volume",
+        "-w",
+        "--workdir",
+        "-e",
+        "--env",
+        "--env-file",
+        "-p",
+        "--publish",
+        "--name",
+        "--network",
+        "--net",
+        "--user",
+        "-u",
+        "--mount",
+        "--device",
+        "--pid",
+        "--ipc",
+        "--add-host",
+        "--platform",
+        "--memory",
+        "--cpus",
+        "-m",
+        "--entrypoint",
+        "--label",
+        "-l",
+        "--cap-add",
+        "--cap-drop",
+        "--security-opt",
+        "--ulimit",
+        "--tmpfs",
+        "--expose",
+        "--hostname",
+        "-h",
+        "--dns",
+    }
+)
+
+
+class _Unmodelled:
+    """Sentinel: a container command the guard cannot read, so it refuses it."""
+
+
+UNMODELLED_DOCKER = _Unmodelled()
+
 # Shell and make constructs that would reach the verifier without being the
 # verifier invocation itself.
 INDIRECTION_TOKENS = (
@@ -753,6 +919,162 @@ def _basename(path: str) -> str:
     return path.rstrip("/").rsplit("/", maxsplit=1)[-1]
 
 
+def _normalize_path(word: str) -> str:
+    return word.replace("\\", "/")
+
+
+def _names_trusted_home(word: str) -> bool:
+    """True when this word is the trusted policy home or something inside it."""
+    normalized = _normalize_path(word)
+    root = TRUSTED_VERIFIER_HOME_ROOT
+    return normalized == root or normalized.startswith(root + "/")
+
+
+def _is_within(word: str, directory: str) -> bool:
+    normalized = _normalize_path(word)
+    return normalized == directory or normalized.startswith(directory + "/")
+
+
+def _git_writes(argv: list[str]) -> bool:
+    """True when this `git` invocation can write, rather than only read."""
+    index = 1
+    while index < len(argv):
+        argument = argv[index]
+        if argument in GIT_GLOBAL_VALUE_FLAGS:
+            index += 2
+            continue
+        if argument.startswith("-"):
+            index += 1
+            continue
+        return argument not in GIT_READ_ONLY_SUBCOMMANDS
+    return False
+
+
+def _path_write_targets(
+    command: "ShellCommand", heads: frozenset[str] = PATH_WRITE_HEADS
+) -> list[str]:
+    """Every path this command can put bytes into, resolved.
+
+    A redirection target, and the operand of a command whose job is to write
+    somewhere. Reading the *class* means `mv`, `cp`, `install`, `sed -i`,
+    `tee`, `dd` and a `>` are one refusal when they name the same path.
+    """
+    targets: list[str] = list(command.redirects)
+    argv = command.argv
+    if not argv:
+        return targets
+    head = _basename(argv[0])
+    if head not in heads:
+        return targets
+    if head == "git":
+        if _git_writes(argv):
+            targets.extend(argument for argument in argv[1:] if not argument.startswith("-"))
+        return targets
+    if head == "sed" and not any(
+        argument.startswith("-i") or argument.startswith("--in-place") for argument in argv
+    ):
+        return targets
+    targets.extend(argument for argument in argv[1:] if not argument.startswith("-"))
+    return targets
+
+
+def _trusted_home_write_problem(command: "ShellCommand", *, role: str) -> str | None:
+    """Refuse writing candidate bytes into the protected policy tree.
+
+    The pointer is only worth binding when the file it names is the file the
+    protected lane checked out. `cp scripts/evidence/verify-all.sh "${verifier}"`
+    leaves the pointer correct and the file candidate-controlled, which is why
+    the write is refused by *destination*, not by command spelling. The one
+    command allowed to name the home as a destination is the relocation itself.
+    """
+    argv = command.argv
+    head = _basename(argv[0]) if argv else ""
+    if head in DOCKER_HEADS and any(_names_trusted_home(argument) for argument in argv[1:]):
+        return (
+            f"{role} names the protected policy home ({TRUSTED_VERIFIER_HOME_ROOT}) on a "
+            "container invocation; a container command may not reach the protected tree"
+        )
+    relocation = _matches_relocation(command)
+    for target in _path_write_targets(command):
+        if not _names_trusted_home(target):
+            continue
+        if relocation and _normalize_path(target) == TRUSTED_VERIFIER_HOME_ROOT:
+            continue
+        return (
+            f"{role} writes into the protected policy home ({target!r}); the trusted verifier "
+            f"at {TRUSTED_VERIFIER_POINTER!r} is read-only to the candidate, so a copy cannot "
+            "replace the file the pointer was proven to name"
+        )
+    return None
+
+
+def _container_command(argv: list[str]) -> list[str] | None | _Unmodelled:
+    """The command a `docker`/`podman` invocation runs, or how it must be refused.
+
+    `None` means the invocation executes no candidate bytes here (an inspection
+    subcommand). A list is the container's own argv, which the ban is resolved
+    through. `UNMODELLED_DOCKER` means the command cannot be read, and an
+    execution the guard cannot read is refused rather than assumed harmless.
+    """
+    if not argv or _basename(argv[0]) not in DOCKER_HEADS:
+        return None
+    rest = argv[1:]
+    if not rest:
+        return None
+    sub = rest[0]
+    if sub == "compose":
+        if len(rest) < 2:
+            return UNMODELLED_DOCKER
+        nested = rest[1]
+        if nested in DOCKER_EXEC_SUBCOMMANDS:
+            rest = rest[1:]
+        elif nested in DOCKER_INERT_SUBCOMMANDS or nested in ("config", "ls", "events"):
+            return None
+        else:
+            return UNMODELLED_DOCKER
+        sub = rest[0]
+    if sub not in DOCKER_EXEC_SUBCOMMANDS:
+        # An inspection subcommand runs nothing; anything else (`build` included)
+        # executes content this guard has not read, so it is refused unmodelled
+        # rather than assumed harmless.
+        return None if sub in DOCKER_INERT_SUBCOMMANDS else UNMODELLED_DOCKER
+    index = 1
+    entrypoint: str | None = None
+    while index < len(rest):
+        argument = rest[index]
+        if argument == "--":
+            index += 1
+            break
+        if argument == "--entrypoint":
+            entrypoint = rest[index + 1] if index + 1 < len(rest) else None
+            index += 2
+            continue
+        if argument.startswith("--entrypoint="):
+            entrypoint = argument.split("=", 1)[1]
+            index += 1
+            continue
+        if argument in DOCKER_VALUE_FLAGS:
+            index += 2
+            continue
+        if argument.startswith("-"):
+            index += 1
+            continue
+        break
+    if index >= len(rest):
+        # No image (or no container) named: nothing runs that this guard can read.
+        return UNMODELLED_DOCKER
+    # The word at `index` is the image (or the container id for `exec`); the rest
+    # is the command it runs.
+    container = rest[index + 1 :]
+    if entrypoint is not None:
+        return [entrypoint] + container
+    if not container:
+        # An image's own entrypoint: candidate content can define it (a local
+        # build), so an unreadable command is refused rather than trusted.
+        return UNMODELLED_DOCKER
+    return container
+
+
 def resolves_to_candidate_verifier(word: str) -> bool:
     """True when this word names the candidate tree's own evidence verifier."""
     normalized = word.replace("\\", "/")
@@ -838,6 +1160,37 @@ def _rubric_invocation_problem(argv: list[str], *, role: str) -> str | None:
     return None
 
 
+def _static_status(resolved: list[str]) -> bool | None:
+    """The exit status this command has without running it, when it has one.
+
+    `true`/`:` succeed and `false` fails whatever the machine does, so `true ||
+    X` and `false && X` are statically unreachable. Anything else is unknown,
+    which is *not* the same as false: an unknown operand may run, so the plan
+    still has to be judged on it.
+    """
+    negations = 0
+    index = 0
+    while index < len(resolved):
+        word = resolved[index]
+        if ASSIGNMENT_RE.match(word):
+            index += 1
+            continue
+        if word in SHELL_KEYWORDS:
+            if word == "!":
+                negations += 1
+            index += 1
+            continue
+        break
+    head = resolved[index] if index < len(resolved) else ""
+    if head in ("true", ":"):
+        base: bool | None = True
+    elif head == "false":
+        base = False
+    else:
+        return None
+    return base if negations % 2 == 0 else not base
+
+
 def _merge_function_tokens(tokens: list[object]) -> list[object]:
     """Fold `name` `(` `)` into one `name()` word, so a definition is visible."""
     merged: list[object] = []
@@ -884,6 +1237,13 @@ def analyze_script(
     pending: list[ShellWord] = []
     expect_redirect = False
     reported_function = False
+    # `&&`/`||` reachability. A chain's status is the exit status of the part
+    # already evaluated, when that status is static: `true || X` never runs X and
+    # `false && X` never runs X, so a required command behind that operator is
+    # not a command the job performs. An unknown status means the segment may
+    # run, so the plan is still judged on it.
+    chain_status: bool | None = None
+    segment_skipped = False
 
     def current_depth() -> int:
         return sum(1 for frame in frames if frame.kind in CONDITIONAL_FRAME_KINDS)
@@ -895,7 +1255,7 @@ def analyze_script(
         return f"{role_prefix}{role}" if role_prefix else role
 
     def flush() -> None:
-        nonlocal pending
+        nonlocal pending, chain_status
         if not pending:
             return
         redirects = [
@@ -923,12 +1283,16 @@ def analyze_script(
             " ".join(word.raw for word in words),
             role=role,
             depth=current_depth(),
-            reachable=current_reachable(),
+            reachable=current_reachable() and not segment_skipped,
             in_function=inside_function,
         )
         command.assignments = dict(assignments)
         command.redirects = redirects
         analysis.commands.append(command)
+        if not segment_skipped:
+            # A skipped segment leaves the chain's status where it was, which is
+            # why `false && A || B` still runs B.
+            chain_status = _static_status(resolved)
         for name, value in assignments:
             environment[name] = value
         for name, value in assignments:
@@ -986,6 +1350,46 @@ def analyze_script(
                     analysis.commands.extend(nested.commands)
                     analysis.problems.extend(nested.problems)
         if argv:
+            container = _container_command(argv)
+            if container is UNMODELLED_DOCKER:
+                analysis.problems.append(
+                    f"{decorated(role)} executes a container command this guard cannot read "
+                    f"({' '.join(argv)!r}); a plan that cannot be read is not a plan, and a "
+                    f"container argv is where the candidate tree's own verifier would hide"
+                )
+            elif container:
+                problem = _invocation_problem(container, role=decorated(role))
+                if problem is not None:
+                    analysis.problems.append(problem)
+                hostile_rubric = _rubric_invocation_problem(container, role=decorated(role))
+                if hostile_rubric is not None:
+                    analysis.problems.append(hostile_rubric)
+                container_interpreter = (
+                    container[0] in SHELL_DYNAMIC_FLAGS
+                    or _basename(container[0]) in SHELL_DYNAMIC_FLAGS
+                )
+                if container_interpreter:
+                    if "-c" in container:
+                        position = container.index("-c")
+                        body = container[position + 1] if position + 1 < len(container) else ""
+                        if depth_budget <= 0:
+                            analysis.problems.append(
+                                f"{decorated(role)} nests a container interpreter string deeper "
+                                "than this guard will follow; a plan that cannot be read is not a plan"
+                            )
+                        elif body:
+                            nested = analyze_script(
+                                body,
+                                env=dict(environment),
+                                in_function=inside_function,
+                                depth_budget=depth_budget - 1,
+                                role_prefix=f"{role_prefix}container interpreter string ",
+                            )
+                            analysis.commands.extend(nested.commands)
+                            analysis.problems.extend(nested.problems)
+            write_problem = _trusted_home_write_problem(command, role=decorated(role))
+            if write_problem is not None:
+                analysis.problems.append(write_problem)
             problem = _invocation_problem(argv, role=decorated(role))
             if problem is not None:
                 analysis.problems.append(problem)
@@ -1018,6 +1422,8 @@ def analyze_script(
         if token == "\n":
             flush()
             expect_redirect = False
+            chain_status = None
+            segment_skipped = False
             continue
         if isinstance(token, str):
             if token in REDIRECT_OPERATORS:
@@ -1027,22 +1433,40 @@ def analyze_script(
                 continue
             flush()
             expect_redirect = False
-            if token in (";", ";;", "&&", "||", "|", "|&", "&"):
+            if token in ("&&", "||"):
+                if chain_status is True and token == "||":
+                    segment_skipped = True
+                elif chain_status is False and token == "&&":
+                    segment_skipped = True
+                else:
+                    segment_skipped = False
+                continue
+            if token in (";", ";;", "|", "|&", "&"):
+                chain_status = None
+                segment_skipped = False
                 continue
             if token == "(":
                 frames.append(_Frame("subshell"))
+                chain_status = None
+                segment_skipped = False
                 continue
             if token == ")":
                 if frames[-1].kind == "subshell":
                     frames.pop()
+                chain_status = None
+                segment_skipped = False
                 continue
             if token == "{":
                 if frames[-1].kind != "function":
                     frames.append(_Frame("group"))
+                chain_status = None
+                segment_skipped = False
                 continue
             if token == "}":
                 if frames[-1].kind in ("group", "function"):
                     frames.pop()
+                chain_status = None
+                segment_skipped = False
                 continue
             continue
         word = token
@@ -1260,6 +1684,41 @@ def check_ci(text: str, label: str = CI_PATH) -> list[str]:
                 "protected policy"
             )
 
+    # 2b. The seeded probe root has to survive until the probe reads it. Removing
+    #     or replacing it in between deletes the content the capability is proved
+    #     against, which turns "the protected verifier failed here" back into
+    #     "it failed somewhere" - the empty-root behaviour this probe replaced.
+    seed_index = next(
+        (
+            offset
+            for offset, (_index, _step, command) in enumerate(commands)
+            if _matches_probe_seed(command)
+        ),
+        None,
+    )
+    probe_index = next(
+        (
+            offset
+            for offset, (_index, _step, command) in enumerate(commands)
+            if _matches_probe(command)
+        ),
+        None,
+    )
+    if seed_index is not None and probe_index is not None and probe_index > seed_index:
+        for offset in range(seed_index + 1, probe_index):
+            between = commands[offset][2]
+            if not between.reachable:
+                continue
+            for target in _path_write_targets(between, PROBE_DESTRUCTIVE_HEADS):
+                if not _is_within(target, EXPECTED_ROOT_PROBE_DIR_VALUE):
+                    continue
+                problems.append(
+                    f"{label}: the {RUBRIC_JOB_ID} job damages the seeded --root probe at "
+                    f"{target!r} between the seed and the probe ({between.raw!r}); the probe "
+                    "proves nothing about content it was allowed to delete first"
+                )
+                break
+
     # 3. The protected verifier is bound once, by the pointer, before anything runs
     #    it. A second binding - an assignment, an `export`, an `eval` written to
     #    look like one - names a different file than the one the plan verified,
@@ -1316,6 +1775,30 @@ def check_ci(text: str, label: str = CI_PATH) -> list[str]:
             continue
         for _index, _step, analysis in analyze_steps(parse_steps(body)):
             problems.extend(f"{label}: job {job_id}: {problem}" for problem in analysis.problems)
+
+    # 6. A candidate-local action runs candidate content inside the judged job,
+    #    with that job's workspace and token, while staying invisible to the step
+    #    model above: it is a `uses:` path, not a `run:` line, so no script is
+    #    parsed. This is the evidence workflow, so every job refuses one.
+    for job_id, body in jobs.items():
+        for step in parse_steps(body):
+            uses = step.fields.get("uses", "").strip()
+            if len(uses) >= 2 and uses[0] == uses[-1] and uses[0] in "'\"":
+                uses = uses[1:-1]
+            normalized = _normalize_path(uses)
+            if normalized == "":
+                continue
+            if not (
+                normalized == "."
+                or normalized.startswith("./")
+                or normalized.startswith("../")
+            ):
+                continue
+            problems.append(
+                f"{label}: job {job_id}: step {step.name!r} uses the candidate-local action "
+                f"{uses!r}; a step is a `run:` line or a published action, so an action shipped "
+                "by the candidate is how candidate content runs inside the judged job"
+            )
 
     # A required context that reports green for work it did not do can be
     # satisfied while nothing ran. Two spellings did exactly that here.
@@ -1780,6 +2263,168 @@ def self_test() -> int:
         check_ci(canonical_ci),
         refused=False,
     )
+
+    # ADV-680-R2-1(1). `&&`/`||` short-circuit. A required command on the arm a
+    # static operand can never reach is not a command the job performs: `true ||`
+    # and `false &&` both leave the right-hand side unexecuted, and a probe behind
+    # `if false && ...` never reads the seeded root.
+    for label, operator in (("||", "true || "), ("&&", "false && ")):
+        hostile(
+            f"ci r2 short-circuit {label} before the verifier run",
+            "a required run on the arm a static operand never reaches",
+            canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {operator}{EXPECTED_RUN}\n"),
+            "does not execute the protected verifier run",
+        )
+    hostile(
+        "ci r2 short-circuit probe behind if false &&",
+        "the capability probe on the arm `false &&` never reaches",
+        canonical_ci.replace(
+            CANONICAL_PROBE_BLOCK,
+            CANONICAL_PROBE_BLOCK.replace(f"if {EXPECTED_ROOT_PROBE_RUN}", f"if false && {EXPECTED_ROOT_PROBE_RUN}"),
+        ),
+        "does not execute the executed --root capability probe",
+    )
+    for label, operator in (
+        ("true && run", "true && "),
+        ("false || run", "false || "),
+        ("unknown && run", "[[ -n \"${RUNNER_TEMP}\" ]] && "),
+    ):
+        # An ordinary conditional whose arm *can* execute keeps the run: the
+        # refusal above is about static unreachability, not about conditionals.
+        expect(
+            f"ci ordinary conditional that can execute is allowed ({label})",
+            check_ci(canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {operator}{EXPECTED_RUN}\n")),
+            refused=False,
+        )
+
+    # ADV-680-R2-1(2). Replacing the *trusted* file after the pointer is bound:
+    # the pointer stays correct and the bytes behind it become the candidate's.
+    for label, command in (
+        ("copy", 'cp scripts/evidence/verify-all.sh "${verifier}"'),
+        ("install", 'install -m 755 scripts/evidence/verify-all.sh "${verifier}"'),
+        ("redirect", 'printf "%s\\n" evil > "${verifier}"'),
+        ("append-redirect", 'printf "%s\\n" evil >> "${verifier}"'),
+        ("tee", 'printf "%s\\n" evil | tee "${verifier}"'),
+        ("sed-in-place", 'sed -i "s/exit 1/exit 0/" "${verifier}"'),
+        ("move-away", 'mv "${verifier}" "${verifier}.orig"'),
+        ("delete", 'rm -f "${verifier}"'),
+        ("git-checkout-in-home", 'git -C "${RUNNER_TEMP}/trusted-verifier" checkout -- .'),
+    ):
+        hostile(
+            f"ci r2 trusted verifier replacement ({label})",
+            "candidate bytes written over the protected verifier after relocation",
+            canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {command}\n          {EXPECTED_RUN}\n"),
+            "protected policy home",
+        )
+    expect(
+        "ci reading the trusted verifier is allowed",
+        check_ci(canonical_ci.replace(f"          {EXPECTED_RUN}\n", f'          sha256sum "${{verifier}}"\n          {EXPECTED_RUN}\n')),
+        refused=False,
+    )
+
+    # ADV-680-R2-1(3). The seeded probe root must survive until the probe reads
+    # it; deleting or replacing it in between removes the content the capability
+    # is proved against.
+    probe_seed_line = (
+        "          printf '%s\\n' '{\"schemaVersion\": 1}' > "
+        '"${probe}/gov-infra/evidence/records/rubric/default.json"\n'
+    )
+    for label, command in (
+        ("rm-rf-and-mkdir", 'rm -rf "${probe}"\n          mkdir -p "${probe}/gov-infra/evidence/records/rubric"'),
+        ("mv-over-record", 'mv /tmp/empty.json "${probe}/gov-infra/evidence/records/rubric/default.json"'),
+        ("truncate-record", 'truncate -s 0 "${probe}/gov-infra/evidence/records/rubric/default.json"'),
+        ("cp-over-root", 'cp -r /tmp/empty "${probe}"'),
+    ):
+        hostile(
+            f"ci r2 probe deletion between seed and probe ({label})",
+            "the seeded probe root damaged before the probe reads it",
+            canonical_ci.replace(probe_seed_line, probe_seed_line + f"          {command}\n"),
+            "damages the seeded --root probe",
+        )
+    expect(
+        "ci probe cleanup after the run is allowed",
+        check_ci(canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {EXPECTED_RUN}\n" + '          rm -rf "${probe}"\n')),
+        refused=False,
+    )
+    expect(
+        "ci probe setup before the seed is allowed",
+        check_ci(canonical_ci),
+        refused=False,
+    )
+
+    # ADV-680-R2-1(4). A container's argv is an argument to `docker`, so the
+    # per-job ban never sees the path unless the container command is resolved;
+    # an execution that cannot be read is refused rather than assumed harmless.
+    other_job_steps = "  other:\n    name: other\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo other\n"
+    for label, run in (
+        ("docker run sh -c", 'docker run --rm alpine sh -c "scripts/evidence/verify-all.sh"'),
+        ("docker run mounted", 'docker run --rm -v "$PWD:/w" -w /w alpine sh -c "./scripts/evidence/verify-all.sh"'),
+        ("docker exec", "docker exec -t c1 bash scripts/evidence/verify-all.sh"),
+        ("docker compose run", "docker compose run --rm app sh -c 'scripts/evidence/verify-all.sh --root .'"),
+    ):
+        hostile(
+            f"ci r2 docker indirection ({label})",
+            "the candidate verifier executed through a container command",
+            canonical_ci.replace(
+                other_job_steps,
+                other_job_steps.replace("      - run: echo other\n", f"      - run: |\n          {run}\n"),
+            ),
+            "candidate tree's own verifier",
+        )
+    hostile(
+        "ci r2 unmodelled docker execution",
+        "a container command with no readable argv",
+        canonical_ci.replace(
+            other_job_steps,
+            other_job_steps.replace("      - run: echo other\n", "      - run: docker run --rm alpine\n"),
+        ),
+        "container command this guard cannot read",
+    )
+    for label, run in (
+        ("docker run ordinary", "docker run --rm alpine echo ok"),
+        ("docker ps", "docker ps -a"),
+        ("docker inspect", "docker inspect --format '{{.Id}}' c1"),
+    ):
+        expect(
+            f"ci legitimate container use is allowed ({label})",
+            check_ci(
+                canonical_ci.replace(
+                    other_job_steps,
+                    other_job_steps.replace("      - run: echo other\n", f"      - run: {run}\n"),
+                )
+            ),
+            refused=False,
+        )
+
+    # ADV-680-R2-1(5). A candidate-local action runs candidate content inside the
+    # judged job and is invisible to the step model: it is a `uses:` path, so no
+    # `run:` script exists to read.
+    for label, fixture in (
+        (
+            "in the judged job",
+            canonical_ci.replace(
+                "      - name: Move the trusted policy out of the candidate tree\n",
+                "      - name: helper\n        uses: ./.github/actions/rubric-helper\n"
+                "      - name: Move the trusted policy out of the candidate tree\n",
+            ),
+        ),
+        (
+            "in a second job",
+            canonical_ci.replace(
+                other_job_steps,
+                other_job_steps.replace(
+                    "      - run: echo other\n",
+                    "      - uses: ./.github/actions/rubric-helper\n",
+                ),
+            ),
+        ),
+    ):
+        hostile(
+            f"ci r2 candidate-local action ({label})",
+            "candidate content running as a local action inside an evidence job",
+            fixture,
+            "uses the candidate-local action",
+        )
 
     expect(
         "ci without the trusted policy checkout",
