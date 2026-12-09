@@ -486,6 +486,11 @@ gov_check_compliance() {
   # policy is refused, and the daemon's own view of the container it built is
   # read back before any gate command runs.
   bash scripts/test-collect-in-container-isolation.sh
+  # The check-run reader that decides a generated release pull request is green.
+  # Its controls drive the shipped script against a fake gh, so a conclusion that
+  # certifies nothing, a same-named check from another app, a truncated listing or
+  # an unreadable listing is red instead of green.
+  bash scripts/test-sync-release-pr-checks.sh
   # The isolated-execution / protected-attestation lane's own controls: the
   # contract, the fail-closed consumer, the execution isolation and the
   # split-root verifier. Recorded here so the trust tests that judge evidence

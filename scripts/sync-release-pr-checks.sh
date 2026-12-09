@@ -52,6 +52,8 @@ Environment:
   RELEASE_PR_CHECK_TIMEOUT_SECONDS   Overall wait budget (default 2700).
   RELEASE_PR_CHECK_INTERVAL_SECONDS  Poll interval (default 20).
   RELEASE_PR_DISPATCH_ATTEMPTS       Maximum dispatches per head (default 2).
+  RELEASE_PR_DISPATCH_SKEW_SECONDS   Clock skew allowed when comparing a check's
+                                     start time with this lane's dispatch (default 60).
   GH_BIN                             gh binary to use (default gh); a test seam.
 USAGE
 }
@@ -64,6 +66,7 @@ gh_bin="${GH_BIN:-gh}"
 timeout_seconds="${RELEASE_PR_CHECK_TIMEOUT_SECONDS:-2700}"
 interval_seconds="${RELEASE_PR_CHECK_INTERVAL_SECONDS:-20}"
 max_dispatch_attempts="${RELEASE_PR_DISPATCH_ATTEMPTS:-2}"
+dispatch_skew_seconds="${RELEASE_PR_DISPATCH_SKEW_SECONDS:-60}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -224,35 +227,151 @@ ensure_draft() {
   fi
 }
 
-# Report pass|fail|pending|none for every required context at one head. A
-# context with no check run and no in-flight run of its workflow is "none": the
-# dispatch is genuinely missing, not red and not queued.
-classify_at_head() {
-  local head_sha="$1"
-  local checks_json runs_json
-  checks_json="$("${gh_bin}" api "repos/${repo}/commits/${head_sha}/check-runs?filter=latest&per_page=100")" || {
-    echo "unknown"
-    return 1
-  }
-  runs_json="$("${gh_bin}" api "repos/${repo}/actions/runs?head_sha=${head_sha}&per_page=100" 2>/dev/null)" || runs_json='{"workflow_runs":[]}'
+# Report pass|fail|pending|none for every required context at one head, bound to
+# the run that reported it. A context counts only when all of these hold:
+#
+#   - the check run's `name` is the required context, its `app.slug` is
+#     `github-actions`, and its `details_url` resolves to a run id present in the
+#     run listing *at this head*, so a same-named check from another app, another
+#     workflow or another attempt cannot certify it;
+#   - that run's `path` is the workflow the lane declaration requires, and its
+#     `head_sha` is this head;
+#   - the conclusion is `success`. `neutral` and `skipped` are not green: a job
+#     skipped by an `if:` still creates a check run that certifies nothing;
+#   - on a head this lane dispatched, the check started no earlier than the
+#     dispatch, so an older attempt cannot answer for this one.
+#
+# Listings are read page by page and their totals are asserted. An API or parse
+# failure is `unknown`, which the caller fails on, never "no run in flight":
+# reading an unreadable listing as absence is how a queued run becomes a
+# re-dispatch, and how a re-dispatch becomes a green lane.
+fetch_pages() {
+  # $1: API path; $2: directory for the page payloads.
+  local path="$1"
+  local out_dir="$2"
+  local page=1
+  while :; do
+    local payload count
+    payload="$("${gh_bin}" api "${path}&per_page=100&page=${page}")" || return 1
+    printf '%s' "${payload}" >"${out_dir}/page-${page}.json"
+    count="$(PAGE_FILE="${out_dir}/page-${page}.json" python3 - <<'PY'
+from __future__ import annotations
 
-  CHECKS_JSON="${checks_json}" RUNS_JSON="${runs_json}" python3 - "${context_rows[@]}" <<'PY'
 import json
 import os
+
+with open(os.environ["PAGE_FILE"], encoding="utf-8") as handle:
+    data = json.load(handle)
+if not isinstance(data, dict):
+    raise SystemExit(1)
+entries = data.get("check_runs")
+if entries is None:
+    entries = data.get("workflow_runs")
+print(len(entries or []))
+PY
+)" || return 1
+    if [[ "${count}" == "0" ]]; then
+      break
+    fi
+    page=$((page + 1))
+    if (( page > 20 )); then
+      echo "sync-release-pr-checks: FAIL (listing ${path} did not terminate after 20 pages)" >&2
+      return 1
+    fi
+  done
+}
+
+classify_at_head() {
+  local head_sha="$1"
+  local dispatched_at="${2:-}"
+  local listings
+  listings="$(mktemp -d)"
+  mkdir -p "${listings}/checks" "${listings}/runs"
+  local status=0
+  fetch_pages "repos/${repo}/commits/${head_sha}/check-runs?filter=latest" "${listings}/checks" || status=1
+  fetch_pages "repos/${repo}/actions/runs?head_sha=${head_sha}" "${listings}/runs" || status=1
+
+  CHECKS_DIR="${listings}/checks" \
+    RUNS_DIR="${listings}/runs" \
+    READ_FAILED="${status}" \
+    HEAD_SHA="${head_sha}" \
+    DISPATCHED_AT="${dispatched_at}" \
+    DISPATCH_SKEW_SECONDS="${dispatch_skew_seconds}" \
+    python3 - "${context_rows[@]}" <<'PY'
+from __future__ import annotations
+
+import datetime
+import glob
+import json
+import os
+import re
 import sys
 
-checks = json.loads(os.environ["CHECKS_JSON"]).get("check_runs") or []
-runs = json.loads(os.environ["RUNS_JSON"]).get("workflow_runs") or []
-PASS = {"success", "neutral", "skipped"}
-FAIL = {"failure", "cancelled", "timed_out", "action_required", "stale", "startup_failure"}
+head_sha = os.environ["HEAD_SHA"]
+dispatched_at = os.environ.get("DISPATCHED_AT") or ""
+skew = int(os.environ.get("DISPATCH_SKEW_SECONDS") or 0)
 
-by_name: dict[str, list[dict]] = {}
-for check in checks:
+
+def load_pages(directory: str, key: str) -> tuple[list, int | None]:
+    merged: list = []
+    total = None
+    for path in sorted(glob.glob(os.path.join(directory, "page-*.json"))):
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if total is None and isinstance(payload.get("total_count"), int):
+            total = payload["total_count"]
+        merged.extend(payload.get(key) or [])
+    return merged, total
+
+
+def unknown(reason: str) -> None:
+    print("unknown")
+    print(f"details: {reason}")
+    raise SystemExit(0)
+
+
+if os.environ.get("READ_FAILED") == "1":
+    unknown(f"cannot read the check-run or workflow-run listing at {head_sha}")
+
+try:
+    check_runs, check_total = load_pages(os.environ["CHECKS_DIR"], "check_runs")
+    workflow_runs, run_total = load_pages(os.environ["RUNS_DIR"], "workflow_runs")
+except (OSError, json.JSONDecodeError) as exc:
+    unknown(f"unreadable listing at {head_sha} ({exc})")
+
+for label, total, entries in (
+    ("check runs", check_total, check_runs),
+    ("workflow runs", run_total, workflow_runs),
+):
+    if isinstance(total, int) and total > len(entries):
+        unknown(f"{label} listing is truncated ({len(entries)} of {total})")
+
+PASS = {"success"}
+FAIL = {"failure", "cancelled", "timed_out", "action_required", "stale", "startup_failure"}
+RUN_URL_RE = re.compile(r"/actions/runs/([0-9]+)")
+
+runs_by_id = {str(run.get("id") or ""): run for run in workflow_runs}
+by_name: dict[str, list] = {}
+for check in check_runs:
     by_name.setdefault(str(check.get("name") or ""), []).append(check)
 
-by_path: dict[str, list[dict]] = {}
-for run in runs:
-    by_path.setdefault(str(run.get("path") or ""), []).append(run)
+dispatch_epoch = None
+if dispatched_at:
+    try:
+        dispatch_epoch = (
+            datetime.datetime.fromisoformat(dispatched_at.replace("Z", "+00:00")).timestamp() - skew
+        )
+    except ValueError:
+        unknown(f"unreadable dispatch time {dispatched_at!r}")
+
+
+def started_epoch(check: dict) -> float | None:
+    raw = str(check.get("started_at") or "")
+    try:
+        return datetime.datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
 
 failed: list[str] = []
 pending: list[str] = []
@@ -260,30 +379,73 @@ missing: list[str] = []
 
 for row in sys.argv[1:]:
     _, context, workflow, _job = row.split("\t")
-    records = by_name.get(context) or []
+    wanted_path = f".github/workflows/{workflow}"
     in_flight = [
         run
-        for run in by_path.get(f".github/workflows/{workflow}", [])
-        if str(run.get("status") or "") != "completed"
+        for run in workflow_runs
+        if str(run.get("path") or "") == wanted_path
+        and str(run.get("head_sha") or "") == head_sha
+        and str(run.get("status") or "") != "completed"
     ]
 
-    if records:
-        conclusions = {str(record.get("conclusion") or "") for record in records}
-        statuses = {str(record.get("status") or "") for record in records}
-        bad = {value for value in conclusions if value in FAIL}
-        if bad:
-            failed.append(f"{context}={'+'.join(sorted(bad))}")
+    matched: list[dict] = []
+    rejected: list[str] = []
+    for check in by_name.get(context) or []:
+        slug = str((check.get("app") or {}).get("slug") or "")
+        if slug != "github-actions":
+            rejected.append(f"app={slug or '<none>'}")
             continue
-        if not statuses <= {"completed"} or conclusions - PASS:
+        run_match = RUN_URL_RE.search(str(check.get("details_url") or ""))
+        if run_match is None:
+            rejected.append("details_url carries no run id")
+            continue
+        run = runs_by_id.get(run_match.group(1))
+        if run is None:
+            rejected.append(f"run {run_match.group(1)} is not a run at this head")
+            continue
+        if str(run.get("path") or "") != wanted_path:
+            rejected.append(f"run {run_match.group(1)} is {run.get('path')}")
+            continue
+        if str(run.get("head_sha") or "") != head_sha:
+            rejected.append(f"run {run_match.group(1)} is at {str(run.get('head_sha') or '')[:12]}")
+            continue
+        matched.append(check)
+
+    if not matched:
+        if in_flight:
             pending.append(context)
-            continue
+        elif rejected:
+            missing.append(
+                f"{context} (no {wanted_path} run at this head reported it; saw "
+                f"{', '.join(sorted(set(rejected)))})"
+            )
+        else:
+            missing.append(context)
         continue
 
-    if in_flight:
+    conclusions = {str(check.get("conclusion") or "") for check in matched}
+    statuses = {str(check.get("status") or "") for check in matched}
+    bad = {value for value in conclusions if value in FAIL}
+    if bad:
+        failed.append(f"{context}={'+'.join(sorted(bad))}")
+        continue
+    if statuses - {"completed"}:
         pending.append(context)
         continue
-
-    missing.append(context)
+    if conclusions - PASS:
+        failed.append(
+            f"{context}={','.join(sorted(conclusions))} (this conclusion certifies no run)"
+        )
+        continue
+    if dispatch_epoch is not None:
+        starts = [value for value in (started_epoch(check) for check in matched) if value is not None]
+        if not starts:
+            pending.append(f"{context} (no readable start time)")
+            continue
+        if max(starts) < dispatch_epoch:
+            pending.append(f"{context} (only a pre-dispatch attempt is green)")
+            continue
+    continue
 
 if failed:
     print("fail")
@@ -297,6 +459,7 @@ elif pending:
 else:
     print("pass")
 PY
+  rm -rf "${listings}"
 }
 
 dispatch_contexts() {
@@ -325,15 +488,27 @@ data = json.loads(os.environ["ROLLUP_JSON"]).get("statusCheckRollup")
 if data is None:
     print("absent")
     raise SystemExit(0)
-names = {str(item.get("name") or item.get("context") or "") for item in data}
+entries = {}
+for item in data:
+    name = str(item.get("name") or item.get("context") or "")
+    entries.setdefault(name, []).append(item)
 wanted = [row.split("\t")[1] for row in sys.argv[1:]]
-print("present" if all(name in names for name in wanted) else "absent")
+green = all(
+    any(
+        str(item.get("conclusion") or "") == "success"
+        or str(item.get("state") or "") == "SUCCESS"
+        for item in entries.get(name) or []
+    )
+    for name in wanted
+)
+print("present" if green else "absent")
 PY
 }
 
 deadline=$((SECONDS + timeout_seconds))
 dispatch_attempts=0
 dispatched_head=""
+dispatched_at=""
 ensure_draft
 
 while :; do
@@ -353,7 +528,11 @@ while :; do
   [[ "${head_sha}" =~ ^[0-9a-f]{40}$ ]] || fail "PR #${pr_number} head is not a commit SHA"
 
   status_file="$(mktemp)"
-  classify_at_head "${head_sha}" >"${status_file}" || true
+  same_head_dispatch_at=""
+  if [[ "${head_sha}" == "${dispatched_head}" ]]; then
+    same_head_dispatch_at="${dispatched_at}"
+  fi
+  classify_at_head "${head_sha}" "${same_head_dispatch_at}" >"${status_file}" || true
   status="$(head -n 1 "${status_file}")"
   details="$(tail -n +2 "${status_file}")"
   rm -f "${status_file}"
@@ -361,6 +540,7 @@ while :; do
   if [[ "${head_sha}" != "${dispatched_head}" ]]; then
     dispatch_attempts=0
     dispatched_head="${head_sha}"
+    dispatched_at=""
   fi
 
   case "${status}" in
@@ -387,6 +567,7 @@ while :; do
         exit 1
       fi
       dispatch_attempts=$((dispatch_attempts + 1))
+      dispatched_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       dispatch_contexts
       sleep "${interval_seconds}"
       ;;
@@ -400,6 +581,7 @@ while :; do
       sleep "${interval_seconds}"
       ;;
     *)
+      echo "${details}" >&2 || true
       fail "could not read required check status at ${head_sha}"
       ;;
   esac
