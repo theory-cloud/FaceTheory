@@ -308,14 +308,15 @@ if registry is not None:
                 # left to whatever the host happens to provide.
                 isolation = declaration.get("isolation") or {}
                 egress = isolation.get("networkEgress")
-                if egress not in ("none", "restricted"):
+                if egress not in ("none", "restricted", "nat"):
                     fail(
                         f"{REGISTRY_PATH}: Linux proof profile {profile!r} must declare "
-                        "isolation.networkEgress as 'none' or 'restricted'; no default is assumed"
+                        "isolation.networkEgress as 'none', 'restricted' or 'nat'; no default is "
+                        "assumed"
                     )
-                if egress == "restricted" and not isolation.get("networkName"):
+                if egress in ("restricted", "nat") and not isolation.get("networkName"):
                     fail(
-                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares restricted "
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares {egress} "
                         "egress without isolation.networkName, so its network is not encoded"
                     )
                 if egress == "none" and isolation.get("networkName"):
