@@ -12,6 +12,14 @@ this verifier is that refusal path. It accepts an attestation only when
   this source event, and the protected verifier workflow that class names
   actually exists in the policy root.
 
+The candidate may be named two ways, and neither is a shortcut. `--repo` points
+at a second work tree; `--candidate-rev` names the candidate as a commit id that
+the protected checkout already carries as an object. A protected lane uses the
+second, because it has exactly one work tree and no reason to check candidate
+content out beside a token it holds. Both spellings refuse the same things: the
+candidate cannot be the verifier's own head, and the pinned-surface comparison
+is read from git either way.
+
 Exit codes: 0 PASS, 1 FAIL, 2 BLOCKED. BLOCKED is returned for exactly one
 state: a caller asked for merge eligibility while the protected ref genuinely
 does not carry the trust policy yet, which is contract invariant 6 - a candidate
@@ -132,21 +140,42 @@ def evaluate(args: argparse.Namespace) -> tuple[int, str]:
                 "protected lane's own checkout; no --protected-root was named"
             )
         protected_root = Path(args.protected_root).resolve()
+        candidate_rev = getattr(args, "candidate_rev", None)
+        if candidate_rev and args.repo:
+            return EXIT_FAIL, (
+                "candidate-name-ambiguous: name the candidate by --candidate-rev (an object id "
+                "read from the protected checkout) or by --repo (a separate work tree), not both"
+            )
         candidate_root = Path(args.repo).resolve() if args.repo else Path.cwd()
-        if protected_root == candidate_root.resolve():
+        if not candidate_rev and protected_root == candidate_root.resolve():
             return EXIT_FAIL, (
                 "protected-root-is-candidate: the policy root and the candidate root are the "
                 "same tree, so the candidate would answer whether it may certify itself"
             )
+        # The workflow the claim names has to exist in the protected tree, in both
+        # candidate spellings: a document may not claim a trust class that this
+        # repository cannot produce from the ref it says produced it.
         absent = protected_workflow_errors(policy.protected_verifier_workflow, protected_root)
         if absent:
             return EXIT_FAIL, "; ".join(absent)
         try:
-            observed = verifier.identity(
-                protected_root,
-                candidate_root,
-                protected_ref=expected.protected_ref,
-            )
+            if candidate_rev:
+                # The protected lane has one checkout and names its candidate by
+                # object id. That removes the reason the candidate had to be
+                # materialised at all: `identity_at` digests the candidate's pinned
+                # surface straight out of git in the protected tree, so candidate
+                # bytes are never written to disk in a job that holds a token.
+                observed = verifier.identity_at(
+                    protected_root,
+                    candidate_rev,
+                    protected_ref=expected.protected_ref,
+                )
+            else:
+                observed = verifier.identity(
+                    protected_root,
+                    candidate_root,
+                    protected_ref=expected.protected_ref,
+                )
         except verifier.VerifierError as exc:
             return EXIT_FAIL, f"{exc.code}: {exc.message}"
         lineage = verifier.readback_errors(document, observed)
@@ -161,7 +190,11 @@ def evaluate(args: argparse.Namespace) -> tuple[int, str]:
                 args.protected_path_present == "yes"
                 if args.protected_path_present in {"yes", "no"}
                 else protected_path_present(
-                    Path(args.repo).resolve() if args.repo else Path.cwd(),
+                    Path(args.repo).resolve()
+                    if args.repo
+                    else Path(args.protected_root).resolve()
+                    if args.protected_root
+                    else Path.cwd(),
                     args.bootstrap_ref,
                     policy.bootstrap_requires_missing_path,
                 )
@@ -219,6 +252,15 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--repo", default=None)
+    parser.add_argument(
+        "--candidate-rev",
+        default=None,
+        help=(
+            "the candidate as a 40-character commit id read from the protected checkout; a "
+            "protected lane with exactly one work tree names its candidate this way and never "
+            "materialises a second checkout"
+        ),
+    )
     parser.add_argument(
         "--bootstrap-ref",
         default=None,

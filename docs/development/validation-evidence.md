@@ -29,8 +29,11 @@ verifier judged the tree, or whether that verifier came from the tree it judged.
 [Execution attestation](/development/execution-attestation/) is the lane that does:
 policy (verifier and gate registry) can come from a protected checkout while
 proof (records) comes from the candidate, and the resulting evidence is a
-`theorycloud_execution_attestation.v0.1` document that is review-only until a
-protected producer exists to read a run back.
+`theorycloud_execution_attestation.v0.1` document. A document produced by the
+protected producer can be merge-eligible for a candidate that moves no pinned
+path; the same document is review-only for the pull request that changes the
+producer, the policy, the plan or the workflow itself. No ruleset names that job
+yet, so it produces evidence rather than enforcing a merge.
 
 ## Proof profiles
 

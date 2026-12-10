@@ -66,6 +66,51 @@ PROTECTED_WORKFLOW_EVENTS = ("pull_request_target",)
 # The ref a protected producer must be produced from, and read back to prove it.
 DEFAULT_PROTECTED_REF = "refs/heads/staging"
 
+# A run's `event` is the trigger; a document's `source.event_name` is what the
+# evidence is *about*. For a protected producer those are deliberately different
+# words for one relationship: the run is triggered by `pull_request_target`
+# (because that is the only candidate-binding event whose workflow definition
+# comes from the protected ref) while the candidate it attests is a
+# `pull_request`. Comparing the two as one string - which is what a plain
+# equality check did - makes the protected producer unrunnable, and "fixing" it
+# by letting the document call itself `pull_request_target` would put a value in
+# the contract that the schema does not admit. The pairing is encoded here
+# instead, so a `pull_request` run still cannot bind a `push` source and a
+# protected run still cannot claim to be about itself.
+SOURCE_EVENT_FOR_RUN_EVENT = {
+    "pull_request": ("pull_request",),
+    "pull_request_target": ("pull_request",),
+}
+
+
+def source_event_errors(run_event: str, source_event: str) -> list[str]:
+    """Refuse a run event and a source event that do not describe one candidate."""
+    allowed = SOURCE_EVENT_FOR_RUN_EVENT.get(run_event)
+    if allowed is None:
+        return [
+            f"run-event-unsupported: the run's event is {run_event or '<absent>'!r}; only "
+            f"{', '.join(CANDIDATE_EVENTS)} can carry candidate evidence"
+        ]
+    if source_event not in allowed:
+        return [
+            f"source-event-mismatch: a {run_event} run binds a {allowed[0]!r} candidate source, "
+            f"while the evidence names {source_event or '<absent>'!r}"
+        ]
+    return []
+
+
+def candidate_ref_for(facts: dict[str, Any] | None) -> str | None:
+    """The ref the reviewed pull request occupies, or None when it is not knowable.
+
+    One pull request per candidate run is the shape a merge decision needs; a run
+    that names none, or several, does not identify the source ref this evidence is
+    about, and the caller is told so by getting None rather than a guess.
+    """
+    numbers = (facts or {}).get("pull_request_numbers") or []
+    if len(numbers) != 1:
+        return None
+    return f"refs/pull/{int(numbers[0])}/head"
+
 
 class ReadbackError(Exception):
     """A named refusal, with the reason a reviewer needs."""
@@ -175,6 +220,18 @@ def derive(
         for item in run.get("pull_requests") or []
         if isinstance(item, dict)
     ]
+    # The pull request *number* is what turns a head sha into the ref the review
+    # looked at: `refs/pull/<n>/head`. Recording it here is what lets a producer
+    # bind the document's source ref to the pull request whose run it is, instead
+    # of to a ref string the caller supplied.
+    pull_request_numbers = [
+        int(item["number"])
+        for item in run.get("pull_requests") or []
+        if isinstance(item, dict)
+        and isinstance(item.get("number"), int)
+        and not isinstance(item.get("number"), bool)
+        and item["number"] > 0
+    ]
     if head_sha != observed_head and head_sha not in pull_request_heads:
         raise ReadbackError(
             "run-head-mismatch",
@@ -271,6 +328,9 @@ def derive(
         "head_sha": head_sha,
         "run_head_sha": observed_head,
         "pull_request_head_shas": pull_request_heads,
+        # The pull requests this run belongs to, so the source ref can be bound
+        # to the reviewed one instead of to a caller-supplied string.
+        "pull_request_numbers": pull_request_numbers,
         "workflow_path": observed_path,
         "workflow_name": job_workflow,
         "job_id": job_id,
@@ -305,6 +365,7 @@ REVALIDATED_FIELDS = (
     "head_sha",
     "run_head_sha",
     "pull_request_head_shas",
+    "pull_request_numbers",
     "workflow_path",
     "job_id",
     "job_name",
