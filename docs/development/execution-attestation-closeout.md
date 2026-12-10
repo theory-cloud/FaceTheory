@@ -87,6 +87,13 @@ is a refusal with its own name when it does not:
 - the run proved an enforced `network_egress`, with no host home and no host
   socket mounted and no ambient credential.
 
+One prerequisite is outside the tree. GitHub restricts `pull_request_target` on
+public repositories by default, so a repository or organization Actions policy has
+to allow the event before the protected job can start at all. Until it does, the
+event produces a `startup_failure` run with zero jobs and no logs — an unstartable
+run, which is reported as such and never mistaken for a pass or for review-only
+evidence.
+
 The pending-policy bootstrap is closed on this ref: `attestation-policy.json` is
 present, so `--bootstrap-ref` fails rather than returning `BLOCKED`, and `BLOCKED`
 was never a pass in any case.
