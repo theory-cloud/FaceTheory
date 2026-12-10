@@ -55,6 +55,12 @@ VERIFY_GATE = "scripts/evidence/verify-gate.sh"
 STAGING = "staging"
 RELEASE_BRANCH = "premain"
 MAIN_BRANCH = "main"
+# `pull_request_target` exists for exactly one job: the protected producer,
+# because it is the one candidate-binding event whose workflow definition comes
+# from the base ref. Every other job in ci.yml must stay on `pull_request`.
+PULL_REQUEST_EVENT = "github.event_name == 'pull_request'"
+PROTECTED_TARGET_EVENT = "github.event_name == 'pull_request_target'"
+PROTECTED_JOB = "evidence-attestation-protected"
 RELEASE_PLEASE_PREMAIN = "release-please--branches--premain"
 RELEASE_PLEASE_MAIN = "release-please--branches--main"
 
@@ -189,6 +195,19 @@ def job_field(body, field):
     if match is None:
         return None
     value = match.group(1).strip()
+    # A folded or literal block scalar (`if: >-` followed by indented lines) is
+    # how a multi-conjunct condition is written. Reading only the marker would
+    # compare `'>-'` and so report every such condition as absent; the scalar is
+    # unfolded here the way YAML folds it, lines joined by a single space.
+    if value in (">", ">-", ">+", "|", "|-", "|+"):
+        collected = []
+        for line in body[match.end() + 1 :].splitlines():
+            if line.strip() == "":
+                continue
+            if len(line) - len(line.lstrip(" ")) <= 4:
+                break
+            collected.append(line.strip())
+        value = " ".join(collected)
     if value.startswith("${{") and value.endswith("}}"):
         value = value[3:-2].strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
@@ -368,7 +387,9 @@ else:
         # scripts/check-rubric-contract.py owns the exact comparison for this
         # guard and for the rubric verifier alike.
         condition = (job_field(rubric_body, "if") or "")
-        expected_condition = f"github.event.pull_request.base.ref == '{STAGING}'"
+        expected_condition = (
+            f"{PULL_REQUEST_EVENT} && github.event.pull_request.base.ref == '{STAGING}'"
+        )
         if condition != expected_condition:
             fail(
                 f"{CI_PATH}: the 'rubric' job condition must be exactly "
@@ -421,11 +442,14 @@ else:
     else:
         if "scripts/verify-version-alignment.sh" not in alignment:
             fail(f"{CI_PATH}: 'Version alignment' must run scripts/verify-version-alignment.sh")
-        condition = job_field(alignment, "if")
-        if condition:
+        # Exactly the event gate, so the job still reports on every pull request
+        # and does not also run on `pull_request_target`. A branch scope here
+        # would narrow it; any other conjunct would disable it.
+        condition = job_field(alignment, "if") or ""
+        if condition != PULL_REQUEST_EVENT:
             fail(
-                f"{CI_PATH}: 'Version alignment' must report on every pull request; it currently carries "
-                f"if: {condition!r}"
+                f"{CI_PATH}: 'Version alignment' must report on every pull request and carry "
+                f"exactly if: {PULL_REQUEST_EVENT!r}; it currently carries if: {condition!r}"
             )
 
     train = ci["jobs"].get("release-train-promotion")
@@ -449,6 +473,71 @@ else:
                 f"{CI_PATH}: release-hygiene job {required_job!r} must keep its branch scope; "
                 f"got if: {condition!r}"
             )
+        # The branch scope is necessary and not sufficient: without the event
+        # conjunct the job also runs on `pull_request_target`, where the default
+        # checkout is the base ref, so its context would report green having
+        # reviewed the protected tree instead of the candidate.
+        if PULL_REQUEST_EVENT not in condition:
+            fail(
+                f"{CI_PATH}: release-hygiene job {required_job!r} must stay on the "
+                f"`pull_request` event; got if: {condition!r}"
+            )
+
+    # --- the target event belongs to exactly one job ----------------------
+    #
+    # `pull_request_target` is in the trigger list for one job: the protected
+    # producer, which needs the event whose workflow definition comes from the
+    # base ref. It is safe only while that stays true. On this event
+    # `actions/checkout` defaults to the *base* ref, so any other job that also
+    # ran there would verify the protected tree and still report its own context
+    # name green for the candidate - a required check satisfied by evidence about
+    # a different tree. Every job that is not the protected producer must
+    # therefore name the `pull_request` event in its condition, and the protected
+    # job must name the target event and not the plain one.
+    target_branches = ci["event_branches"].get("pull_request_target") or []
+    if "pull_request_target" not in ci["events"]:
+        fail(
+            f"{CI_PATH}: the protected producer {PROTECTED_JOB!r} needs the "
+            "`pull_request_target` trigger; without it the job the encoded policy names "
+            "can never run, which is the gap this migration exists to close"
+        )
+    if sorted(target_branches) != [STAGING]:
+        fail(
+            f"{CI_PATH}: `pull_request_target` must be branch-scoped to {STAGING!r} alone, "
+            f"because the protected producer attests pull requests into it; got {target_branches}"
+        )
+    protecting = []
+    for job_id, body in ci["jobs"].items():
+        condition = job_field(body, "if") or ""
+        if job_id == PROTECTED_JOB:
+            if PROTECTED_TARGET_EVENT not in condition:
+                fail(
+                    f"{CI_PATH}: the protected producer {PROTECTED_JOB!r} must run on "
+                    f"`pull_request_target`; got if: {condition!r}"
+                )
+            if PULL_REQUEST_EVENT in condition:
+                fail(
+                    f"{CI_PATH}: the protected producer {PROTECTED_JOB!r} must not also run on "
+                    f"`pull_request`, where the candidate's own copy of the job would be the code "
+                    f"that judges the candidate; got if: {condition!r}"
+                )
+            protecting.append(job_id)
+            continue
+        if PROTECTED_TARGET_EVENT in condition:
+            fail(
+                f"{CI_PATH}: job {job_id!r} runs on `pull_request_target`, which belongs to the "
+                f"protected producer alone; on that event it would verify the base ref and still "
+                f"report its context for the candidate"
+            )
+        if PULL_REQUEST_EVENT not in condition:
+            fail(
+                f"{CI_PATH}: job {job_id!r} does not name the `pull_request` event, so it would "
+                f"also run on `pull_request_target`; got if: {condition!r}"
+            )
+    if protecting != [PROTECTED_JOB]:
+        fail(
+            f"{CI_PATH}: exactly one job may run on `pull_request_target`; got {protecting}"
+        )
 
 # --- REL-1: promotion hygiene ---------------------------------------------
 hygiene = workflows.get(HYGIENE_PATH)

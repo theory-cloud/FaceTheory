@@ -98,7 +98,17 @@ EXPECTED_RECIPE = "bash gov-infra/verifiers/gov-verify-rubric.sh"
 
 # The only condition the evidence-verifying job may carry. A conjunct, a
 # disjunct, a negation or a `${{ }}` wrapper are all different conditions.
-EXPECTED_CONDITION = "github.event.pull_request.base.ref == 'staging'"
+#
+# It carries two conjuncts because `ci.yml` also triggers on
+# `pull_request_target`, which exists for exactly one job (the protected
+# producer): that is the one candidate-binding event whose workflow definition
+# comes from the base ref. Every other job must stay on `pull_request`, because
+# on the target event the default checkout is the *base* ref - a gate would then
+# verify the protected tree and still report its context green for the
+# candidate. Both conjuncts are part of the pinned shape; dropping either, or
+# adding a third, is a different plan.
+EXPECTED_EVENT = "github.event_name == 'pull_request'"
+EXPECTED_CONDITION = EXPECTED_EVENT + " && github.event.pull_request.base.ref == 'staging'"
 
 # Policy is the verifier, its gate registry and the approved command sets; proof
 # is the records. A pull request can change both, so the job runs policy from the
