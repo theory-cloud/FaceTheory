@@ -637,6 +637,38 @@ test('runCommand runs an ordinary command with no shell and reports its stdout',
   assert.equal(stderr, '');
 });
 
+// The same question asked of the *command*, not of an argument. This is the shape
+// `js/shell-command-injection-from-environment` ("shell command built from
+// environment values", alert #41) and `js/indirect-command-line-injection`
+// ("indirect uncontrolled command line", alert #42) model: the program path
+// itself arrives from the environment - `process.execPath`, a resolved runner
+// binary, a cache directory under the host home - so a shell would parse the
+// metacharacters in the path. Nothing parses them, and this control shows the
+// difference instead of asserting it: with a shell, the `; touch <sentinel>;`
+// inside the program path would run and the file below would exist.
+test('a command path carrying shell metacharacters stays one literal path', async () => {
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), 'facetheory-command-path-'));
+  const sentinel = path.join(sandbox, 'sentinel');
+  const hostileProgram = path.join(sandbox, `runner; touch ${sentinel}; runner`);
+  try {
+    await assert.rejects(
+      runCommand({
+        command: hostileProgram,
+        args: ['--version'],
+        label: 'metacharacter command path',
+      }),
+      (error) => {
+        assert.ok(error instanceof RunError);
+        assert.match(error.message, /could not start/);
+        return true;
+      },
+    );
+    assert.equal(existsSync(sentinel), false, 'no shell split the command path');
+  } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
 test('runCommand passes shell syntax through as one argument, uninterpreted', async () => {
   const sandbox = await mkdtemp(path.join(os.tmpdir(), 'facetheory-non-shell-'));
   const sentinel = path.join(sandbox, 'sentinel');
