@@ -330,6 +330,17 @@ export function assertLocalAwsEndpoints(env) {
   }
 }
 
+/**
+ * Run a command to completion.
+ *
+ * The command and its arguments are separate values, and `shell: false` states
+ * that so the separation cannot be lost to a refactor: no shell parses an
+ * argument, so an argument carrying `;`, `$(...)`, backticks, quotes, globs or
+ * spaces reaches the child as the one literal argument the caller passed. The
+ * option is Node's documented default; writing it here makes the invariant a
+ * property of this call site instead of an assumption about the runtime, which
+ * is what `scripts/local/test-examples-local.mjs` then holds it to.
+ */
 export async function runCommand({ command, args = [], cwd, env, timeoutMs = DEFAULT_TIMEOUT_MS, label }) {
   return await new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -337,6 +348,7 @@ export async function runCommand({ command, args = [], cwd, env, timeoutMs = DEF
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
+      shell: false,
     });
     let stdout = '';
     let stderr = '';

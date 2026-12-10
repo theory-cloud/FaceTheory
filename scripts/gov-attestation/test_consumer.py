@@ -129,8 +129,10 @@ def main() -> int:
             needle="bootstrap-closed",
         )
 
-        # A forged protected claim: no protected producer exists in this tree, so
-        # the claim is refused on the tree rather than believed.
+        # A forged protected claim. The question "does the protected producer
+        # exist?" is answered by the *protected* tree, so the control points at a
+        # protected root that does not carry it: the claim is refused on the tree
+        # rather than believed.
         forged = valid_document(policy)
         forged["producer"]["trust_class"] = "protected_attestation_workflow"
         forged["producer"]["workflow"] = policy.protected_verifier_workflow
@@ -138,9 +140,47 @@ def main() -> int:
         forged["attestation"]["verification"]["verified"] = True
         forged["attestation"]["verification"]["verifier"] = "protected-evidence-attestor"
         forged["acceptance"]["reason"] = "forged protected claim"
+
+        # ADV-680-R0-4: with no protected root named there is no tree to judge the
+        # claim against, and the consumer refuses instead of defaulting to the
+        # caller's own directory - which used to be the candidate.
         suite.expect(
-            "a protected claim with no protected producer in the tree is refused",
+            "a protected claim with no protected root named is refused",
             invoke(forged, work, "--require", "review-only", name="forged.json"),
+            code=1,
+            needle="protected-root-missing",
+        )
+
+        # ...and naming the candidate as that root is refused by name, because a
+        # candidate that answers this question can add the producer to its diff.
+        suite.expect(
+            "a protected root that is the candidate is refused",
+            invoke(
+                forged,
+                work,
+                "--require",
+                "review-only",
+                "--protected-root",
+                str(HERE.parent.parent),
+                "--repo",
+                str(HERE.parent.parent),
+                name="forged-self.json",
+            ),
+            code=1,
+            needle="protected-root-is-candidate",
+        )
+
+        suite.expect(
+            "a protected claim with no protected producer in the protected tree is refused",
+            invoke(
+                forged,
+                work,
+                "--require",
+                "review-only",
+                "--protected-root",
+                str(work),
+                name="forged.json",
+            ),
             code=1,
             needle="protected-workflow-absent",
         )
@@ -297,6 +337,59 @@ def main() -> int:
         suite.checks += 1
         if not any("verifier-lineage-invalid" in item for item in verifier.readback_errors(claimed, unproven)):
             suite.failures.append("an unproven verifier ancestry is refused")
+
+        # ADV-680-R0-6: behavioural readback negatives. Each one moves a single
+        # field of the *observed* identity and requires the refusal to name that
+        # field, so a readback that agreed with everything would still fail.
+        for label, override, needle in (
+            (
+                "another protected ref",
+                {"protected_ref": "refs/heads/premain"},
+                "verifier-lineage-mismatch",
+            ),
+            (
+                "another observed protected head",
+                {"protected_ref_head_sha": "e" * 40},
+                "verifier-lineage-mismatch",
+            ),
+            (
+                "a readback that claims ancestry without proving it",
+                {"verifier_checkout_ancestor": False},
+                "verifier-lineage-invalid",
+            ),
+        ):
+            drifted = verifier.Identity(**{**observed.__dict__, **override})
+            problems = verifier.readback_errors(claimed, drifted)
+            suite.checks += 1
+            if not any(needle in item for item in problems):
+                suite.failures.append(
+                    f"a readback naming {label} is refused by name: {problems or '<accepted>'}"
+                )
+
+        # And the claim side: a document that reports ancestry it was never given
+        # is refused even when the lane proved it.
+        dishonest = json.loads(json.dumps(claimed))
+        dishonest["attestation"]["verification"]["protected_ref_readback"][
+            "verifier_checkout_ancestor"
+        ] = False
+        suite.checks += 1
+        if not any(
+            "verifier-lineage-invalid" in item
+            for item in verifier.readback_errors(dishonest, observed)
+        ):
+            suite.failures.append(
+                "a document that does not claim the proven ancestry is refused"
+            )
+
+        # A document with no readback at all is refused rather than defaulted.
+        bare = json.loads(json.dumps(claimed))
+        bare["attestation"]["verification"].pop("protected_ref_readback", None)
+        suite.checks += 1
+        if not any(
+            "verifier-lineage-missing" in item
+            for item in verifier.readback_errors(bare, observed)
+        ):
+            suite.failures.append("a document with no protected-ref readback is refused")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

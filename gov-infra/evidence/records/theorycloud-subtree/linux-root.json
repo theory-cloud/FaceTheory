@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-theorycloud-subtree-path.sh"
       ],
-      "durationSeconds": 1.378,
+      "durationSeconds": 1.345,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T15:16:02Z",
+      "finishedAt": "2026-12-10T01:24:11Z",
       "id": "theorycloud-subtree-path",
-      "inputsDigest": "sha256:b264b3ddefbc4778b0514fe5d7b38c63ed9d876b050483742d7a78316224ef4d",
-      "logDigest": "sha256:d16534fbf3d9d8bc0f8dcffdad1677a9fdff6e7c3bb754c6b375e8c25ddb6e3c",
-      "logRef": "gov-infra/evidence/local/theorycloud-subtree-theorycloud-subtree-path-20261209T151601Z-18.log",
+      "inputsDigest": "sha256:da4e0f9900d0f87bd6182293f0a340f598cbd24033749511b8956322f59515bd",
+      "logDigest": "sha256:47e4ffa162544f8de01be1b9422e393cfd31e3d6d0fffd557f820a3fe157b8c5",
+      "logRef": "gov-infra/evidence/local/theorycloud-subtree-theorycloud-subtree-path-20261210T012410Z-20.log",
       "reused": false,
-      "startedAt": "2026-12-09T15:16:01Z"
+      "startedAt": "2026-12-10T01:24:10Z"
     }
   ],
   "consumed": [],
@@ -36,18 +36,18 @@
   },
   "profile": "linux-root",
   "reason": "",
-  "recordedAt": "2026-12-09T15:16:02Z",
+  "recordedAt": "2026-12-10T01:24:11Z",
   "releaseOnly": {
-    "digest": "sha256:edb775a379b513c20fda003e6a7bc85b5585ca0ac894cd9eda13abcba031f1c6",
+    "digest": "sha256:3900491ddb1f5844677a2921e6669345881a38d02cc13e4f4d1a444d888c5a6f",
     "fileCount": 16,
-    "normalizedDigest": "sha256:f2c66f40aaf0a088d90a8ad1fe4d7cd9e3c610fcfce99ea498b6262a0298dcbc",
+    "normalizedDigest": "sha256:f6462aa4e4505ab2ea68e030d0ec6e361a5669b59a69646b2f66fd8484adbbef",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:24c4eedfd985172e4699ab4454d038307a58d3eaa33585e53314b8c469d1e0bb",
-    "fileCount": 243,
+    "digest": "sha256:60e1e3230ebae771eecbb28e024fce0c7721ede9446f9e9b3e843d9524d32015",
+    "fileCount": 251,
     "paths": [
       "docs/",
       "Makefile",
@@ -58,8 +58,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:fecdeaaa55cfb98005f513afabba036bb87f0c7aeb0535a5233282d0dc5c6b7c",
-    "fileCount": 931
+    "digest": "sha256:804362d3c6b8a8373396766e05fbaa40cc2f910167a98fc7050764389039e40c",
+    "fileCount": 940
   },
   "verdict": "PASS"
 }

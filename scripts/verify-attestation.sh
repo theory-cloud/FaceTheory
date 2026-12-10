@@ -25,6 +25,9 @@ suites=(
   "scripts/gov-attestation/test_consumer.py"
   "scripts/gov-attestation/test_isolation.py"
   "scripts/gov-attestation/test_split_root.py"
+  # The runner kind comes from the run API, and a claim that disagrees with it
+  # is refused. This suite is where the forged-label control lives.
+  "scripts/gov-attestation/test_runner_kind.py"
 )
 
 for suite in "${suites[@]}"; do
@@ -81,4 +84,4 @@ then
   exit 1
 fi
 
-echo "attestation: PASS (contract, consumer, isolation and split-root controls; review-only lane)"
+echo "attestation: PASS (contract, consumer, isolation, split-root and runner-kind controls; review-only lane)"

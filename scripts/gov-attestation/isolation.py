@@ -75,7 +75,33 @@ FORBIDDEN_ENV_EXACT = {
     "GOOGLE_APPLICATION_CREDENTIALS",
     "AZURE_CLIENT_SECRET",
     "NPM_TOKEN",
+    "NODE_AUTH_TOKEN",
+    "NPM_CONFIG__AUTH",
+    "YARN_NPM_AUTH_TOKEN",
     "PYPI_TOKEN",
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "PIP_CERT",
+    "PIP_CLIENT_CERT",
+    "TWINE_PASSWORD",
+    "POETRY_PYPI_TOKEN_PYPI",
+    "CODECOV_TOKEN",
+    "SONAR_TOKEN",
+    "VAULT_TOKEN",
+    "VAULT_ADDR",
+    "TF_TOKEN",
+    "GITLAB_TOKEN",
+    "BITBUCKET_TOKEN",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "NETRC",
+    "DOCKER_AUTH_CONFIG",
+    "GITHUB_APP_PRIVATE_KEY",
+    "SIGNING_KEY",
+    "CI_JOB_JWT",
+    "CI_JOB_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
 }
 FORBIDDEN_ENV_PREFIXES = (
     "AWS_",
@@ -87,10 +113,51 @@ FORBIDDEN_ENV_PREFIXES = (
     "AZURE_",
     "GOOGLE_",
     "NPM_",
+    "NODE_",
+    "YARN_",
     "PYPI_",
+    "POETRY_",
+    "TWINE_",
+    "GEM_",
+    "MAVEN_",
+    "GRADLE_",
+    "CODECOV_",
+    "SONAR_",
+    "VAULT_",
+    "TF_",
+    "GITLAB_",
+    "BITBUCKET_",
+    "NIX_",
+    "GPG_",
+    "SIGNING_",
     "CI_",
     "ACTIONS_",
     "RUNNER_",
+)
+# The name families that carry a credential whatever the tool is. The exact and
+# prefix lists above are the names this repository has seen; these catch the ones
+# nobody has listed yet, which is what "complete" has to mean for a sentinel list
+# that exists to prove absence rather than to enumerate a toolchain.
+FORBIDDEN_ENV_SUFFIXES = (
+    "_TOKEN",
+    "_SECRET",
+    "_SECRETS",
+    "_PASSWORD",
+    "_PASSWD",
+    "_KEY",
+    "_KEYS",
+    "_API_KEY",
+    "_ACCESS_KEY",
+    "_ACCESS_TOKEN",
+    "_PRIVATE_KEY",
+    "_CREDENTIALS",
+    "_CREDENTIAL",
+    "_AUTH",
+    "_AUTH_TOKEN",
+    "_PAT",
+    "_SIGNING_KEY",
+    "_JWT",
+    "_TICKET",
 )
 
 SOCKET_PATHS = ("/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock")
@@ -270,7 +337,7 @@ def env_violations(env: dict[str, str], host_home: Path) -> list[str]:
     for key, value in env.items():
         if key in FORBIDDEN_ENV_EXACT or key.startswith(FORBIDDEN_ENV_PREFIXES):
             violations.append(f"environment carries ambient authority: {key}")
-        if key.endswith(("_TOKEN", "_SECRET", "_PASSWORD", "_KEY")):
+        if key.endswith(FORBIDDEN_ENV_SUFFIXES):
             violations.append(f"environment carries credential-shaped name: {key}")
         if CREDENTIAL_SENTINEL_LABEL in value:
             violations.append(f"environment carries a credential sentinel: {key}")
@@ -304,7 +371,7 @@ def ambient_env_names(env: dict[str, str]) -> list[str]:
         for key in env
         if key in FORBIDDEN_ENV_EXACT
         or key.startswith(FORBIDDEN_ENV_PREFIXES)
-        or key.endswith(("_TOKEN", "_SECRET", "_PASSWORD", "_KEY"))
+        or key.endswith(FORBIDDEN_ENV_SUFFIXES)
     )
 
 
@@ -325,7 +392,11 @@ PROFILE_KEYS = {
     "image",
     "probe",
     "container",
+    # The encoded network properties a `restricted` mode has to prove. Absent
+    # for `none`, where there is no network to describe.
+    "network",
 }
+PROFILE_REQUIRED_KEYS = PROFILE_KEYS - {"network"}
 IMAGE_KEYS = {"reference", "digest"}
 PROBE_KEYS = {"dnsNames", "tcpTargets", "connectTimeoutSeconds"}
 CONTAINER_KEYS = {
@@ -336,10 +407,47 @@ CONTAINER_KEYS = {
     "lifetimeSeconds",
     "cleanupGraceSeconds",
 }
-# Only modes that are enforced end to end can be claimed. `restricted` remains an
-# encoded contract mode, but nothing here implements it, so a profile that asks
-# for it is refused rather than silently labelled.
-ENFORCED_EGRESS_MODES = ("none",)
+NETWORK_KEYS = {"name", "driver", "internal", "allowedPeers"}
+# Only modes that are enforced end to end can be claimed, and each of them is
+# enforced by a property the runtime also reports, so the claim is checkable
+# rather than assertable:
+#
+#   none        the container is created with `--network none`; there is no
+#               interface but the loopback, no route and no resolver.
+#   restricted  the container is attached to exactly one bridge network that the
+#               daemon reports as `Internal`, so it has an address on that subnet
+#               and no gateway off it, and every route inside it stays in the
+#               declared subnet or in the encoded peer allowlist. A network that
+#               is merely *named* something is not restricted: the properties are
+#               read back from `docker network inspect`, which is why a network
+#               called `bridge` cannot pass by name.
+ENFORCED_EGRESS_MODES = ("none", "restricted")
+NETWORK_MODE_NONE = "none"
+# Host-configuration surfaces that carry authority or a path out of the declared
+# containment even when the network mode looks right. Each was accepted silently
+# before ADV-680-R0-2: a container with no network can still reach the metadata
+# endpoint through `--add-host`, can hold a host device, and can share the host
+# pid or ipc namespace.
+FORBIDDEN_HOST_SURFACES = (
+    "devices",
+    "extraHosts",
+    "pidMode",
+    "ipcMode",
+    "utsMode",
+    "usernsMode",
+    "cgroupnsMode",
+)
+PRIVATE_NAMESPACE_MODES = frozenset({"", "private", "shareable", "host-private"})
+# Network options that put NAT, a gateway or a host binding back onto a network
+# the profile declared internal.
+UNTRUSTED_NETWORK_OPTION_PREFIXES = (
+    "com.docker.network.bridge.enable_ip_masquerade",
+    "com.docker.network.bridge.gateway_mode_ipv4",
+    "com.docker.network.bridge.gateway_mode_ipv6",
+    "com.docker.network.bridge.host_binding_ipv4",
+    "com.docker.network.bridge.default_bridge",
+)
+UNTRUSTED_NETWORK_DRIVERS = frozenset({"host", "macvlan", "ipvlan", "overlay", "null"})
 DIGEST_PATTERN = re.compile(r"^sha256:[a-f0-9]{64}$")
 LOOPBACK_INTERFACE = "lo"
 
@@ -454,6 +562,10 @@ class ContainmentProfile:
     lifetime_seconds: int
     cleanup_grace_seconds: int
     sha256: str
+    network_name: str = ""
+    network_driver: str = ""
+    network_internal: bool = False
+    network_allowed_peers: tuple[str, ...] = ()
 
 
 def load_containment_profile(path: Path | None = None) -> ContainmentProfile:
@@ -472,7 +584,7 @@ def load_containment_profile(path: Path | None = None) -> ContainmentProfile:
         "containment-profile-invalid",
         f"the profile carries undeclared keys {sorted(unknown)}",
     )
-    missing = PROFILE_KEYS - set(raw)
+    missing = PROFILE_REQUIRED_KEYS - set(raw)
     require(
         not missing,
         "containment-profile-invalid",
@@ -491,6 +603,52 @@ def load_containment_profile(path: Path | None = None) -> ContainmentProfile:
         f"networkEgress {mode!r} is not an enforced mode; this lane implements "
         f"{list(ENFORCED_EGRESS_MODES)} and refuses instead of labelling anything else",
     )
+    # The network properties are part of the encoded contract, not something the
+    # producer decides at run time: a `restricted` profile must say which network,
+    # which driver, that it is internal, and which peers it allows. A `none`
+    # profile must not carry a network at all, because there is nothing to attach.
+    network = raw.get("network")
+    network_name = ""
+    network_driver = ""
+    network_internal = False
+    network_allowed_peers: tuple[str, ...] = ()
+    if mode == "restricted":
+        require(
+            isinstance(network, dict),
+            "containment-profile-invalid",
+            "a restricted profile must declare the network it is restricted to",
+        )
+        require(
+            set(network) == NETWORK_KEYS,
+            "containment-profile-invalid",
+            f"network must carry exactly {sorted(NETWORK_KEYS)}",
+        )
+        network_name = str(network["name"])
+        require(
+            bool(network_name) and network_name not in (NETWORK_MODE_NONE, "bridge", "host"),
+            "containment-profile-invalid",
+            f"network.name {network_name!r} is a daemon default, not a declared containment",
+        )
+        network_driver = str(network["driver"])
+        require(
+            network_driver == "bridge" and network_driver not in UNTRUSTED_NETWORK_DRIVERS,
+            "containment-profile-invalid",
+            f"network.driver {network_driver!r} must be 'bridge': any other driver carries a "
+            "host or overlay path this lane cannot prove is closed",
+        )
+        require(
+            network["internal"] is True,
+            "containment-profile-invalid",
+            "network.internal must be true: an internal network is what removes the path off it",
+        )
+        network_internal = True
+        network_allowed_peers = _string_tuple(network["allowedPeers"], "network.allowedPeers")
+    else:
+        require(
+            network is None,
+            "containment-profile-invalid",
+            f"a {mode!r} profile carries no network block; there is nothing to attach to",
+        )
     require(
         raw["backend"] == "container",
         "containment-profile-invalid",
@@ -595,6 +753,10 @@ def load_containment_profile(path: Path | None = None) -> ContainmentProfile:
         lifetime_seconds=int(lifetime),
         cleanup_grace_seconds=int(grace),
         sha256=digest_bytes(Path(location).read_bytes()),
+        network_name=network_name,
+        network_driver=network_driver,
+        network_internal=network_internal if mode == "restricted" else False,
+        network_allowed_peers=network_allowed_peers,
     )
 
 
@@ -611,7 +773,14 @@ def _string_tuple(value: Any, label: str) -> tuple[str, ...]:
 
 
 def observed_egress(observed: dict[str, Any]) -> str:
-    """Derive the egress mode from facts; never from what a caller declared."""
+    """Derive the egress mode from facts; never from what a caller declared.
+
+    `none` needs the loopback interface alone, no route at all and no completed
+    name or connection attempt. `restricted` needs a container attached to one
+    internal network - read back from the daemon, not from its name - whose every
+    route stays inside the declared subnet, with no default route and no
+    completed external attempt. Anything else is `reachable`.
+    """
     interfaces = observed.get("interfaces")
     routes = observed.get("routes")
     dns = observed.get("dns")
@@ -620,29 +789,313 @@ def observed_egress(observed: dict[str, Any]) -> str:
         return "unknown"
     if not dns or not tcp:
         return "unknown"
-    reached = (
+    if observed.get("interfacesError") or observed.get("routesError"):
+        return "unknown"
+    attempted = (
         any(entry.get("result") != "failed" for entry in dns)
         or any(entry.get("result") != "failed" for entry in tcp)
-        or observed.get("defaultRoute") is not False
-        or bool(routes)
-        or any(name != LOOPBACK_INTERFACE for name in interfaces)
     )
-    return "reachable" if reached else "none"
+    if attempted or observed.get("defaultRoute") is not False:
+        return "reachable"
+    if not routes and all(name == LOOPBACK_INTERFACE for name in interfaces):
+        return NETWORK_MODE_NONE
+    # A restricted containment still has an address and a subnet route. What it
+    # may not have is a route off the declared network, and the properties that
+    # make that true have to come from the daemon's own description of it.
+    docker_network = observed.get("dockerNetwork")
+    if isinstance(docker_network, dict) and not network_inspect_errors(docker_network):
+        return "restricted"
+    return "reachable"
 
 
-def container_topology_errors(container: dict[str, Any]) -> list[str]:
-    """Every declared-versus-observed disagreement about the container."""
+def network_inspect_errors(
+    network: dict[str, Any],
+    *,
+    owner: str = "",
+    allowed_peers: tuple[str, ...] | None = None,
+) -> list[str]:
+    """Every property `restricted` needs, read from `docker network inspect`.
+
+    The name is not the property. A network called `bridge` is the daemon's
+    default bridge and carries NAT off the host; a network the producer created
+    with `--internal` has no path out. Both are one dictionary here, so the check
+    is over what the daemon says the network *is*.
+
+    An internal network still carries an IPAM gateway *address*: Docker assigns
+    one inside the subnet and it is not a route off the host. Refusing it refused
+    the real thing (`ADV-680-R1-3`), so the property judged here is `Internal`
+    plus the absence of every option that puts NAT or a host binding back, and the
+    gateway is recorded as a fact. Only the plan's own container and the peers the
+    profile declares may be attached: an undeclared peer is a second member of a
+    containment that claims to hold one execution.
+    """
     errors: list[str] = []
-    if str(container.get("networkMode")) != "none":
+    if not isinstance(network, dict):
+        return ["the network description is not an object"]
+    name = network.get("Name")
+    if not isinstance(name, str) or not name:
         errors.append(
-            f"the container network mode is {container.get('networkMode')!r}, not 'none'"
+            "the network description carries no Name, so it cannot be the declared network"
         )
+        name = ""
+    if "Internal" not in network:
+        errors.append(
+            f"the network {name!r} does not report Internal, so it cannot prove it is internal"
+        )
+    elif network.get("Internal") is not True:
+        errors.append(
+            f"the network {name!r} is not internal, so it carries a gateway off the host"
+        )
+    driver = network.get("Driver")
+    if not isinstance(driver, str) or not driver:
+        errors.append(f"the network {name!r} does not report a Driver")
+    elif driver != "bridge" or driver in UNTRUSTED_NETWORK_DRIVERS:
+        errors.append(f"the network {name!r} uses driver {driver!r}, not 'bridge'")
+    for flag in ("EnableIPv6", "Attachable", "Ingress"):
+        value = network.get(flag)
+        if value is not None and value is not False:
+            errors.append(f"the network {name!r} sets {flag}={value!r}")
+    options = network.get("Options")
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        errors.append(f"the network {name!r} carries options that are not an object")
+        options = {}
+    for key, value in sorted(options.items()):
+        lowered = str(key).lower()
+        if any(lowered.startswith(prefix) for prefix in UNTRUSTED_NETWORK_OPTION_PREFIXES):
+            errors.append(
+                f"the network {name!r} sets the untrusted option {key}={value!r}"
+            )
+    ipam = network.get("IPAM")
+    if not isinstance(ipam, dict):
+        errors.append(f"the network {name!r} does not report IPAM, so it declares no subnet")
+        ipam = {}
+    configs = ipam.get("Config")
+    if not isinstance(configs, list):
+        errors.append(
+            f"the network {name!r} reports IPAM.Config as {type(configs).__name__}, not a list"
+        )
+        configs = []
+    subnets: list[str] = []
+    for entry in configs:
+        if not isinstance(entry, dict):
+            errors.append(
+                f"the network {name!r} reports an IPAM entry that is not an object: {entry!r}"
+            )
+            continue
+        if entry.get("Subnet"):
+            subnets.append(str(entry["Subnet"]))
+    if not subnets:
+        errors.append(f"the network {name!r} declares no subnet, so it has no topology to prove")
+    containers = network.get("Containers")
+    if containers is None:
+        containers = {}
+    if not isinstance(containers, dict):
+        errors.append(
+            f"the network {name!r} reports Containers as {type(containers).__name__}, not a mapping"
+        )
+        containers = {}
+    owner_name = str(owner or network.get("owner") or "")
+    allowed = (
+        tuple(str(peer) for peer in network.get("allowedPeers") or ())
+        if allowed_peers is None
+        else tuple(str(peer) for peer in allowed_peers)
+    )
+    peers: list[str] = []
+    for key, value in sorted(containers.items()):
+        if isinstance(value, dict):
+            peers.append(str(value.get("Name") or key))
+        else:
+            peers.append(str(value or key))
+    unexpected = [
+        peer
+        for peer in peers
+        if peer != owner_name
+        and peer not in allowed
+        # A document that does not record which member is the plan's own can only
+        # be judged when there is exactly one: two unnamed members is a peer.
+        and not (not owner_name and len(peers) == 1)
+    ]
+    if unexpected:
+        errors.append(
+            f"the network {name!r} carries containers outside allowedPeers "
+            f"{sorted(allowed)}: {unexpected}; a restricted containment admits only the "
+            "declared peers"
+        )
+    return errors
+
+
+def network_nat_errors(
+    network: dict[str, Any],
+    *,
+    owner: str = "",
+    allowed_peers: tuple[str, ...] | None = None,
+) -> list[str]:
+    """Every property a declared *egress* network needs, read from the daemon.
+
+    The attestation containment claims `restricted`: an internal network with no
+    path off the subnet. The gate collector is a different claim. Its commands
+    install dependencies (`npm ci`) and fetch pinned toolchains, so no-egress is
+    not truthful for them; the profile declares `nat` instead, and this is the
+    property set that makes the declaration checkable rather than a name - a
+    dedicated user-defined bridge, not the daemon default `bridge`, with the flags
+    and options that would publish a host binding refused, masquerading not
+    disabled, one subnet, and no peer but the plan's own container.
+
+    These properties pin the shape the declaration names; they do not restrict
+    destinations. `nat` is destination-unrestricted - masquerading is on, so the
+    container reaches whatever the host routes, including the bridge gateway
+    address - which is why it is a non-attested local source-evidence mode and
+    never appears in `ENFORCED_EGRESS_MODES`. The authority containment for such
+    a profile is the credential scrub and the remaining topology controls, not
+    reachability.
+
+    `Internal` must be *false*. A network that is internal cannot be the declared
+    egress path, and refusing the disagreement in both directions is what keeps
+    the two modes from drifting into one another.
+    """
+    errors: list[str] = []
+    if not isinstance(network, dict):
+        return ["the network description is not an object"]
+    name = network.get("Name")
+    if not isinstance(name, str) or not name:
+        errors.append(
+            "the network description carries no Name, so it cannot be the declared network"
+        )
+        name = ""
+    elif name in (NETWORK_MODE_NONE, "bridge", "host"):
+        errors.append(
+            f"the network {name!r} is a daemon default, not a declared egress network"
+        )
+    if "Internal" not in network:
+        errors.append(
+            f"the network {name!r} does not report Internal, so it cannot prove it is not internal"
+        )
+    elif network.get("Internal") is not False:
+        errors.append(
+            f"the network {name!r} reports Internal={network.get('Internal')!r}, but a declared "
+            "egress network is not internal"
+        )
+    driver = network.get("Driver")
+    if not isinstance(driver, str) or not driver:
+        errors.append(f"the network {name!r} does not report a Driver")
+    elif driver != "bridge" or driver in UNTRUSTED_NETWORK_DRIVERS:
+        errors.append(f"the network {name!r} uses driver {driver!r}, not 'bridge'")
+    for flag in ("EnableIPv6", "Attachable", "Ingress"):
+        value = network.get(flag)
+        if value is not None and value is not False:
+            errors.append(f"the network {name!r} sets {flag}={value!r}")
+    options = network.get("Options")
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        errors.append(f"the network {name!r} carries options that are not an object")
+        options = {}
+    for key, value in sorted(options.items()):
+        lowered = str(key).lower()
+        if any(lowered.startswith(prefix) for prefix in UNTRUSTED_NETWORK_OPTION_PREFIXES):
+            errors.append(f"the network {name!r} sets the untrusted option {key}={value!r}")
+    masquerade = str(
+        options.get("com.docker.network.bridge.enable_ip_masquerade", "")
+    ).lower()
+    if masquerade in ("false", "0", "no"):
+        errors.append(
+            f"the network {name!r} disables masquerading, so it has no route off its own subnet "
+            "and is not the destination-unrestricted egress network the declaration names"
+        )
+    ipam = network.get("IPAM")
+    if not isinstance(ipam, dict):
+        errors.append(f"the network {name!r} does not report IPAM, so it declares no subnet")
+        ipam = {}
+    configs = ipam.get("Config")
+    if not isinstance(configs, list):
+        errors.append(
+            f"the network {name!r} reports IPAM.Config as {type(configs).__name__}, not a list"
+        )
+        configs = []
+    subnets = [
+        str(entry["Subnet"])
+        for entry in configs
+        if isinstance(entry, dict) and entry.get("Subnet")
+    ]
+    if not subnets:
+        errors.append(f"the network {name!r} declares no subnet, so it has no topology to prove")
+    containers = network.get("Containers")
+    if containers is None:
+        containers = {}
+    if not isinstance(containers, dict):
+        errors.append(
+            f"the network {name!r} reports Containers as {type(containers).__name__}, not a mapping"
+        )
+        containers = {}
+    owner_name = str(owner or network.get("owner") or "")
+    allowed = (
+        tuple(str(peer) for peer in network.get("allowedPeers") or ())
+        if allowed_peers is None
+        else tuple(str(peer) for peer in allowed_peers)
+    )
+    peers: list[str] = []
+    for key, value in sorted(containers.items()):
+        peers.append(str((value or {}).get("Name") or key) if isinstance(value, dict) else str(value))
+    unexpected = [
+        peer
+        for peer in peers
+        if peer != owner_name
+        and peer not in allowed
+        and not (not owner_name and len(peers) == 1)
+    ]
+    if unexpected:
+        errors.append(
+            f"the network {name!r} carries containers outside allowedPeers "
+            f"{sorted(allowed)}: {unexpected}; the declared egress network carries this "
+            "containment and nothing else"
+        )
+    return errors
+
+
+def container_network_errors(
+    container: dict[str, Any], *, network_mode: str, network_name: str = ""
+) -> list[str]:
+    """The container is on exactly the declared network and nothing else."""
+    errors: list[str] = []
+    if str(container.get("networkMode")) != network_mode:
+        errors.append(
+            f"the container network mode is {container.get('networkMode')!r}, not {network_mode!r}"
+        )
+    networks = container.get("networks")
+    if isinstance(networks, list):
+        if len(networks) != 1:
+            errors.append(f"the container is attached to {networks!r}, not exactly one network")
+        elif network_name and networks[0] != network_name:
+            errors.append(
+                f"the container is attached to {networks[0]!r}, not the declared {network_name!r}"
+            )
+    return errors
+
+
+def container_topology_errors(
+    container: dict[str, Any], *, network_mode: str = NETWORK_MODE_NONE, network_name: str = ""
+) -> list[str]:
+    """Every declared-versus-observed disagreement about the container."""
+    errors: list[str] = container_network_errors(
+        container, network_mode=network_mode, network_name=network_name
+    )
     for endpoint in container.get("networkEndpoints") or []:
-        errors.append(f"the container has a network endpoint: {endpoint}")
+        if network_mode == NETWORK_MODE_NONE:
+            errors.append(f"the container has a network endpoint: {endpoint}")
     for port in container.get("portBindings") or []:
         errors.append(f"the container publishes a port: {port}")
     for mount in container.get("mounts") or []:
         errors.append(f"the container mounts a host path: {mount}")
+    for surface in FORBIDDEN_HOST_SURFACES:
+        value = container.get(surface)
+        if surface in ("pidMode", "ipcMode", "utsMode", "usernsMode", "cgroupnsMode"):
+            if str(value or "") not in PRIVATE_NAMESPACE_MODES:
+                errors.append(f"the container shares the host {surface} namespace: {value}")
+            continue
+        if value:
+            errors.append(f"the container declares {surface}: {value}")
     if container.get("privileged"):
         errors.append("the container is privileged")
     if "ALL" not in (container.get("capDrop") or []):
@@ -652,7 +1105,12 @@ def container_topology_errors(container: dict[str, Any]) -> list[str]:
     return errors
 
 
-def require_proven_egress(declared: str, observed: dict[str, Any]) -> None:
+def require_proven_egress(
+    declared: str,
+    observed: dict[str, Any],
+    *,
+    profile: ContainmentProfile | None = None,
+) -> None:
     """Fail closed unless the observed facts prove the declared egress mode."""
     require(
         declared in ENFORCED_EGRESS_MODES,
@@ -701,23 +1159,70 @@ def require_proven_egress(declared: str, observed: dict[str, Any]) -> None:
         "the interface list was not observed",
     )
     require(
-        all(name == LOOPBACK_INTERFACE for name in observed["interfaces"]),
-        "egress-not-isolated",
-        f"the containment has a non-loopback interface: {observed['interfaces']}",
-    )
-    require(
         observed.get("defaultRoute") is False,
         "egress-not-isolated",
         "the containment has a default route",
     )
-    require(
-        not observed.get("routes"),
-        "egress-not-isolated",
-        f"the containment has routes: {observed.get('routes')}",
-    )
+    if declared == NETWORK_MODE_NONE:
+        require(
+            all(name == LOOPBACK_INTERFACE for name in observed["interfaces"]),
+            "egress-not-isolated",
+            f"the containment has a non-loopback interface: {observed['interfaces']}",
+        )
+        require(
+            not observed.get("routes"),
+            "egress-not-isolated",
+            f"the containment has routes: {observed.get('routes')}",
+        )
+    else:
+        # A restricted containment keeps only loopback plus the one interface the
+        # internal network gives it, and its routes may stay inside that subnet.
+        require(
+            isinstance(profile, ContainmentProfile) and bool(profile.network_name),
+            "network-egress-unsupported",
+            "a restricted claim needs the profile that declares its network",
+        )
+        extra = [name for name in observed["interfaces"] if name not in (LOOPBACK_INTERFACE, "eth0")]
+        require(
+            not extra,
+            "egress-not-isolated",
+            f"the containment has interfaces outside its one internal network: {extra}",
+        )
+        # Every route has to belong to the one interface the internal network
+        # gave the container. A route on any other interface is a path the
+        # profile did not declare, and the default route is already refused.
+        for route in observed.get("routes") or []:
+            entry = route if isinstance(route, dict) else {}
+            require(
+                str(entry.get("iface") or "") == "eth0",
+                "egress-not-isolated",
+                f"the containment has a route on an interface outside its internal "
+                f"network: {entry}",
+            )
+        network = observed.get("dockerNetwork")
+        require(
+            isinstance(network, dict),
+            "egress-unobserved",
+            "the executed context did not read the network back from the daemon, so a "
+            "restricted claim is unproven",
+        )
+        network_errors = network_inspect_errors(network)
+        require(not network_errors, "network-egress-mismatch", "; ".join(network_errors))
+        require(
+            str(network.get("Name") or "") == profile.network_name,
+            "network-egress-mismatch",
+            f"the daemon described the network {network.get('Name')!r}, not the declared "
+            f"{profile.network_name!r}",
+        )
     container = observed.get("container")
     if container is not None:
-        errors = container_topology_errors(container)
+        errors = container_topology_errors(
+            container,
+            network_mode=(
+                profile.network_name if declared == "restricted" and profile else NETWORK_MODE_NONE
+            ),
+            network_name=(profile.network_name if declared == "restricted" and profile else ""),
+        )
         require(not errors, "network-egress-mismatch", "; ".join(errors))
 
 
@@ -1110,6 +1615,87 @@ def _establish_container(
         raise
 
 
+def _restricted_network(
+    profile: ContainmentProfile, *, name: str, docker
+) -> dict[str, Any]:
+    """Create or adopt the declared internal network, and prove it from the daemon.
+
+    The properties are read back, not assumed: a network that already exists
+    under the declared name is inspected and refused unless every property holds,
+    so a daemon default called `bridge` - or a network someone else created with
+    a gateway - cannot pass by name. The container is then attached to that
+    network and the daemon is asked again with the container on it.
+    """
+    network_name = profile.network_name
+    existing = docker("network", "inspect", network_name, timeout=120)
+    if existing.returncode == 0:
+        adopted = "adopted"
+    else:
+        created = docker(
+            "network",
+            "create",
+            "--driver",
+            profile.network_driver,
+            "--internal",
+            network_name,
+            timeout=120,
+        )
+        require(
+            created.returncode == 0,
+            "containment-start-failed",
+            f"the internal network {network_name!r} could not be created: "
+            f"{(created.stderr or '').strip()[:300]}",
+        )
+        adopted = "created"
+    inspected = docker("network", "inspect", network_name, timeout=120)
+    require(
+        inspected.returncode == 0,
+        "containment-start-failed",
+        f"the network {network_name!r} could not be read back: "
+        f"{(inspected.stderr or '').strip()[:300]}",
+    )
+    try:
+        parsed = json.loads(inspected.stdout)
+        document = parsed[0] if isinstance(parsed, list) else parsed
+        if not isinstance(document, dict):
+            raise TypeError("inspect did not describe a network")
+    except (json.JSONDecodeError, IndexError, TypeError) as exc:
+        raise IsolationError(
+            "containment-start-failed", f"unreadable network inspect: {exc}"
+        ) from exc
+    errors = network_inspect_errors(
+        document, owner=name, allowed_peers=profile.network_allowed_peers
+    )
+    require(
+        not errors,
+        "network-egress-mismatch",
+        f"the network {network_name!r} is not the internal containment the profile "
+        f"declares ({adopted}): " + "; ".join(errors),
+    )
+    containers = document.get("Containers") or {}
+    container_ids = sorted((value or {}).get("Name") or key for key, value in containers.items())
+    if container_ids:
+        require(
+            container_ids == [name],
+            "network-egress-mismatch",
+            f"the network {network_name!r} already carries other containers: {container_ids}",
+        )
+    ipam = (document.get("IPAM") or {}).get("Config") or [{}]
+    # The gateway address Docker assigns inside an internal subnet is recorded,
+    # not refused: it is not a route off the host, and the containment property is
+    # `Internal` plus the absence of every masquerade and host-binding option.
+    return {
+        **document,
+        "adopted": adopted == "adopted",
+        "owner": name,
+        "allowedPeers": list(profile.network_allowed_peers),
+        "Subnet": [str(entry.get("Subnet") or "") for entry in ipam if entry.get("Subnet")],
+        "Gateway": [
+            str(entry.get("Gateway")) for entry in ipam if isinstance(entry, dict) and entry.get("Gateway")
+        ],
+    }
+
+
 def _start_container(
     profile: ContainmentProfile,
     *,
@@ -1120,12 +1706,16 @@ def _start_container(
     image_digest: str,
     docker,
 ) -> Containment:
+    restricted = profile.network_egress == "restricted"
+    docker_network = (
+        _restricted_network(profile, name=name, docker=docker) if restricted else None
+    )
     created = docker(
         "create",
         "--name",
         name,
         "--network",
-        "none",
+        profile.network_name if restricted else NETWORK_MODE_NONE,
         "--user",
         user,
         "--cap-drop",
@@ -1209,6 +1799,23 @@ def _start_container(
     container_facts = {
         "networkMode": host_config.get("NetworkMode"),
         "networks": sorted(networks),
+        # Host surfaces that carry authority even when the network mode looks
+        # right. They were unchecked before ADV-680-R0-2.
+        "devices": sorted(
+            f"{(item or {}).get('PathOnHost')}->{(item or {}).get('PathInContainer')}"
+            for item in (host_config.get("Devices") or [])
+        ),
+        "extraHosts": sorted(
+            str((item or {}).get("HostIp", "")) + ":" + str((item or {}).get("Hostname", ""))
+            if isinstance(item, dict)
+            else str(item)
+            for item in (host_config.get("ExtraHosts") or [])
+        ),
+        "pidMode": host_config.get("PidMode") or "",
+        "ipcMode": host_config.get("IpcMode") or "",
+        "utsMode": host_config.get("UTSMode") or "",
+        "usernsMode": host_config.get("UsernsMode") or "",
+        "cgroupnsMode": host_config.get("CgroupnsMode") or "",
         "networkEndpoints": endpoints,
         "networkEndpointIds": endpoint_ids,
         "portBindings": sorted(host_config.get("PortBindings") or {}),
@@ -1285,8 +1892,10 @@ def _start_container(
             "observedDigest": image_digest,
         }
         observed["workspaceDigest"] = host_digest
+        if docker_network is not None:
+            observed["dockerNetwork"] = docker_network
         observed["egress"] = observed_egress(observed)
-        require_proven_egress(profile.network_egress, observed)
+        require_proven_egress(profile.network_egress, observed, profile=profile)
     except IsolationError:
         containment.close()
         raise

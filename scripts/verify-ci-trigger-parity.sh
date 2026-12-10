@@ -303,6 +303,27 @@ if registry is not None:
                     )
                 if not declaration.get("containerPlatform"):
                     fail(f"{REGISTRY_PATH}: Linux proof profile {profile!r} must declare containerPlatform")
+                # The collector refuses an undeclared egress policy, so the
+                # registry cannot add a container-bound profile whose network is
+                # left to whatever the host happens to provide.
+                isolation = declaration.get("isolation") or {}
+                egress = isolation.get("networkEgress")
+                if egress not in ("none", "restricted", "nat"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} must declare "
+                        "isolation.networkEgress as 'none', 'restricted' or 'nat'; no default is "
+                        "assumed"
+                    )
+                if egress in ("restricted", "nat") and not isolation.get("networkName"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares {egress} "
+                        "egress without isolation.networkName, so its network is not encoded"
+                    )
+                if egress == "none" and isolation.get("networkName"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares no egress "
+                        "and names a network; the two declarations contradict each other"
+                    )
 
 # --- workflows -------------------------------------------------------------
 workflow_paths = sorted(str(path) for path in Path(".github/workflows").glob("*.y*ml"))
@@ -340,20 +361,52 @@ else:
     if rubric_body is None:
         fail(f"{CI_PATH}: missing the 'rubric' verify job")
     else:
+        # The condition must *be* the staging scope, not merely contain it: a
+        # trailing `&& <always false>` conjunct, a widened disjunct or a negation
+        # all contain the staging comparison while disabling the only job that
+        # verifies evidence. Equality is the only pin that discriminates, so
+        # scripts/check-rubric-contract.py owns the exact comparison for this
+        # guard and for the rubric verifier alike.
         condition = (job_field(rubric_body, "if") or "")
-        if f"github.event.pull_request.base.ref == '{STAGING}'" not in condition:
+        expected_condition = f"github.event.pull_request.base.ref == '{STAGING}'"
+        if condition != expected_condition:
             fail(
-                f"{CI_PATH}: the 'rubric' job must be scoped to pull requests targeting {STAGING!r}; "
+                f"{CI_PATH}: the 'rubric' job condition must be exactly "
+                f"{expected_condition!r} (pull requests targeting {STAGING!r}); "
                 f"got if: {condition!r}"
             )
-        for release_base in (RELEASE_BRANCH, MAIN_BRANCH):
-            if f"'{release_base}'" in condition:
-                fail(f"{CI_PATH}: the 'rubric' job must not run on {release_base!r} pull requests")
         runs = "\n".join(run_bodies(rubric_body))
         if VERIFY_ALL not in runs and VERIFY_GATE not in runs:
             fail(
                 f"{CI_PATH}: the 'rubric' job must run {VERIFY_ALL} (or {VERIFY_GATE}); "
                 "it verifies the record and executes nothing"
+            )
+        # Policy and proof are separate: the verifier that judges a candidate must
+        # come from the protected lane, not from the candidate it judges.
+        if f"ref: refs/heads/{STAGING}" not in rubric_body:
+            fail(
+                f"{CI_PATH}: the 'rubric' job must check out the protected "
+                f"{STAGING!r} lane for the verifier and gate registry"
+            )
+        if "path: .trusted-verifier-policy" not in rubric_body:
+            fail(
+                f"{CI_PATH}: the 'rubric' job must check the protected lane out into "
+                "'path: .trusted-verifier-policy' so it can be moved out of the "
+                "candidate tree before verifying"
+            )
+        # The candidate's own copy of the verifier is the one thing this job must
+        # never execute: it would judge its own change.
+        if "run: bash scripts/evidence/verify-all.sh" in rubric_body:
+            fail(
+                f"{CI_PATH}: the 'rubric' job must not execute the candidate's own "
+                "scripts/evidence/verify-all.sh; the verifier comes from the protected lane"
+            )
+        # Policy a candidate does not descend from cannot be the policy it was
+        # reviewed under.
+        if "git merge-base --is-ancestor" not in rubric_body:
+            fail(
+                f"{CI_PATH}: the 'rubric' job must prove the protected policy is an "
+                "ancestor of the candidate head"
             )
         for provisioning in ("actions/setup-node", "actions/setup-go", "npm ci", "actions/upload-artifact"):
             if provisioning in rubric_body:

@@ -31,6 +31,7 @@ sys.path.insert(0, str(HERE))
 
 import attestation  # noqa: E402
 import isolation  # noqa: E402
+import run_readback  # noqa: E402
 import verifier  # noqa: E402
 
 CONTRACT = attestation.CONTRACT
@@ -152,10 +153,15 @@ def build_attestation(
     protected_ref_head_sha: str,
     verifier_checkout_sha: str,
     run_id: str,
+    run_attempt: int,
     workflow: str,
     job_id: str,
+    trust_class: str,
 ) -> dict[str, Any]:
-    eligible = False  # an execution producer can never authorize its own merge
+    # An execution producer never authorizes its own merge: eligibility is a
+    # separate, independent verification step. What a producer may do is name the
+    # class of execution it really was, and only the facts derive that.
+    eligible = False
     return {
         "contract": CONTRACT,
         "execution_id": bundle.execution_id,
@@ -164,9 +170,9 @@ def build_attestation(
             "repo": REPO,
             "workflow": workflow,
             "run_id": run_id,
-            "run_attempt": 1,
+            "run_attempt": run_attempt,
             "job_id": job_id,
-            "trust_class": "isolated_local",
+            "trust_class": trust_class,
         },
         "source": {
             "repo": REPO,
@@ -296,12 +302,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=None, help="positive integer run identity")
     parser.add_argument("--job-id", default="evidence-attestation-review-only")
     parser.add_argument(
+        "--gh",
+        default="gh",
+        help=(
+            "gh binary used to re-read a protected run-facts claim; a claim that cannot be "
+            "re-read is refused rather than believed (a test seam)"
+        ),
+    )
+    parser.add_argument(
+        "--run-facts",
+        default=None,
+        help=(
+            "the run facts scripts/gov-attestation/run_readback.py derived from the run API; the "
+            "runner kind and the trust class come from these, never from a claim"
+        ),
+    )
+    parser.add_argument(
+        "--run-attempt",
+        default=1,
+        type=int,
+        help="the run attempt this execution is (must match the run facts when they are given)",
+    )
+    parser.add_argument(
         "--runner-kind",
-        default="isolated_local_container",
+        default=None,
         choices=["isolated_local_container", "fresh_ci_container"],
         help=(
-            "the execution environment this run actually had: a contained local runner, or the "
-            "fresh credential-free CI runner the review-only lane runs in"
+            "a claim about the runner kind, accepted only when the run facts agree with it; "
+            "without --run-facts only isolated_local_container is claimable"
         ),
     )
     parser.add_argument("--keep-workspace", action="store_true")
@@ -358,6 +386,57 @@ def main(argv: list[str] | None = None) -> int:
             "run-id-invalid",
             "the run identity must be a positive integer string",
         )
+        # The runner kind is a claim about authority, so it is derived from the
+        # run API's own record of this execution and from nothing else. Without
+        # facts, only the local kind is available: a caller may not label a run
+        # into the protected class, and the label a caller does pass has to agree
+        # with what the API said.
+        run_facts: dict[str, Any] | None = None
+        if args.run_facts:
+            try:
+                # A facts file only describes a run while the run still says the
+                # same thing. `derived_from` is a string any caller can type, so a
+                # protected claim is re-read from the run API here and every
+                # immutable field is compared, including the runner kind.
+                run_facts = run_readback.load_facts(
+                    Path(args.run_facts),
+                    revalidate_with=lambda payload: run_readback.revalidate(
+                        payload, gh_bin=args.gh
+                    ),
+                )
+            except run_readback.ReadbackError as exc:
+                raise isolation.IsolationError(
+                    "run-facts-unproven", f"{exc.code}: {exc.message}"
+                ) from exc
+            isolation.require(
+                str(run_facts.get("run_id")) == str(run_id),
+                "run-facts-mismatch",
+                f"the run facts name run {run_facts.get('run_id')!r}, this execution is {run_id}",
+            )
+            isolation.require(
+                int(run_facts.get("run_attempt") or 0) == int(args.run_attempt),
+                "run-facts-mismatch",
+                f"the run facts are attempt {run_facts.get('run_attempt')!r}, this execution is "
+                f"attempt {args.run_attempt}",
+            )
+            isolation.require(
+                str(run_facts.get("head_sha")) == head,
+                "run-facts-mismatch",
+                f"the run facts name head {run_facts.get('head_sha')!r}, the evidence names {head}",
+            )
+            isolation.require(
+                str(run_facts.get("event")) == event_name,
+                "run-facts-mismatch",
+                f"the run facts name event {run_facts.get('event')!r}, the evidence names "
+                f"{event_name!r}",
+            )
+        derived_kind, trust_class, kind_problems = run_readback.resolve_claim(
+            run_facts, args.runner_kind
+        )
+        if kind_problems:
+            raise isolation.IsolationError(
+                "runner-kind-refused", "; ".join(kind_problems)
+            )
         root = (
             Path(args.workspace_root).resolve()
             if args.workspace_root
@@ -392,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
         source_tree=tree,
         ref=ref,
         event_name=event_name,
-        runner_kind=args.runner_kind,
+        runner_kind=derived_kind,
         started_at=started,
         completed_at=started,
         toolchain=[],
@@ -453,8 +532,10 @@ def main(argv: list[str] | None = None) -> int:
             protected_ref_head_sha=protected_head,
             verifier_checkout_sha=verifier_checkout,
             run_id=str(run_id),
+            run_attempt=int(args.run_attempt),
             workflow=f".github/workflows/ci.yml#{args.job_id}",
             job_id=args.job_id,
+            trust_class=trust_class,
         )
         attestation.require_valid(document, policy, schema)
     except (isolation.IsolationError, attestation.ContractError) as exc:

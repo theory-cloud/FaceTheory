@@ -84,6 +84,21 @@ fi
 policy_root="$(cd "${policy_root}" && pwd -P)"
 candidate_root="$(cd "${candidate_root}" && pwd -P)"
 
+# A policy tree inside the candidate tree is candidate content, however it got
+# there: the pull request can create the directory, so a "protected" verifier read
+# from it is a verifier the pull request supplied. The candidate inside the policy
+# tree is the same collapse from the other side - the policy's own digests and
+# enumeration would then cover the candidate. Both are refused by name rather than
+# compared for head equality, because two different heads can still be one tree.
+if [[ "${policy_root}" == "${candidate_root}/"* ]]; then
+  echo "verify-split-root: FAIL (split-root-policy-inside-candidate: the policy root ${policy_root} is inside the candidate root ${candidate_root}; a policy the candidate contains is candidate content)" >&2
+  exit 1
+fi
+if [[ "${candidate_root}" == "${policy_root}/"* ]]; then
+  echo "verify-split-root: FAIL (split-root-candidate-inside-policy: the candidate root ${candidate_root} is inside the policy root ${policy_root}; the policy tree would then cover the candidate it judges)" >&2
+  exit 1
+fi
+
 verify_all="${policy_root}/scripts/evidence/verify-all.sh"
 verify_gate="${policy_root}/scripts/evidence/verify-gate.sh"
 registry="${policy_root}/scripts/evidence/validation-gates.json"
@@ -98,13 +113,75 @@ done
 
 # A verifier that does not accept `--root` would ignore it and verify the policy
 # root's own records while reporting PASS: green for a tree nobody asked about.
-# Refuse that by name instead of letting version skew hide it.
-for split_root_flag in "${verify_all}" "${verify_gate}"; do
-  if ! grep -q -- '--root' "${split_root_flag}"; then
-    echo "verify-split-root: FAIL (split-root-verifier-stale: ${split_root_flag#"${policy_root}"/} predates split-root verification, so it can only verify its own records; land the split-root verifier on the protected ref before this lane can judge a candidate)" >&2
-    exit 1
-  fi
-done
+# Refuse that by name instead of letting version skew hide it - and refuse it by
+# *behaviour*, because finding the flag's name in the file is satisfied by a
+# comment that describes it (ADV-680-R0-1).
+#
+# The probe judges content, not emptiness. Failing on an empty root proves only
+# that the verifier fails somewhere: a verifier that reads its argument for
+# existence and then verifies its own valid records passes an empty-root probe and
+# ignores the candidate entirely (ADV-680-R1-7). So the probe root carries a
+# record that *looks* like a pass and has no evidence behind it, and the verifier
+# has to refuse it.
+probe_root="$(mktemp -d "${TMPDIR:-/tmp}/facetheory-split-root-probe.XXXXXX")"
+probe_records="${probe_root}/$(python3 - "${registry}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+registry = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+directory = str(registry.get("evidenceDirectory") or "").strip("/")
+if not directory:
+    raise SystemExit("the registry declares no evidenceDirectory")
+print(directory)
+PY
+)" || {
+  rm -rf "${probe_root}"
+  echo "verify-split-root: FAIL (split-root-verifier-stale: the policy registry does not declare an evidence directory, so a content probe cannot be built)" >&2
+  exit 1
+}
+python3 - "${probe_records}" "${registry}" <<'PY' || {
+import json
+import sys
+from pathlib import Path
+
+records = Path(sys.argv[1])
+registry = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+gates = registry.get("gates") or {}
+if not gates:
+    raise SystemExit("the policy registry names no gate")
+gate = sorted(gates)[0]
+profiles = gates[gate].get("profiles") or ["default"]
+target = records / gate / f"{profiles[0]}.json"
+target.parent.mkdir(parents=True, exist_ok=True)
+# A pass-shaped record with no evidence behind it: a verifier that reads this
+# root must refuse it, and a verifier that ignores `--root` never sees it.
+target.write_text(
+    json.dumps({"gate": gate, "profile": profiles[0], "verdict": "PASS"}) + "\n",
+    encoding="utf-8",
+)
+PY
+  rm -rf "${probe_root}"
+  echo "verify-split-root: FAIL (split-root-verifier-stale: the content probe could not be built from the policy registry)" >&2
+  exit 1
+}
+probe_status=0
+bash "${verify_all}" --root "${probe_root}" --registry "${registry}" >/dev/null 2>&1 ||
+  probe_status=$?
+if (( probe_status == 0 )); then
+  rm -rf "${probe_root}"
+  echo "verify-split-root: FAIL (split-root-verifier-stale: scripts/evidence/verify-all.sh reported PASS for a candidate root carrying a pass-shaped record with no evidence, so it ignores --root and verifies its own records; land the split-root verifier on the protected ref before this lane can judge a candidate)" >&2
+  exit 1
+fi
+# verify-all.sh hands both flags to verify-gate.sh, so a gate verifier that does
+# not parse them would swallow the candidate root further down the chain. With no
+# gate named it refuses about the gate, never about the argument.
+gate_probe="$(bash "${verify_gate}" --root "${probe_root}" 2>&1 || true)"
+rm -rf "${probe_root}"
+if ! grep -Fq -- '--gate' <<<"${gate_probe}"; then
+  echo "verify-split-root: FAIL (split-root-verifier-stale: scripts/evidence/verify-gate.sh does not accept --root, so it can only verify its own records; land the split-root verifier on the protected ref before this lane can judge a candidate)" >&2
+  exit 1
+fi
 
 identity_args=(identity --policy-root "${policy_root}" --candidate-root "${candidate_root}")
 if [[ -n "${protected_ref}" ]]; then

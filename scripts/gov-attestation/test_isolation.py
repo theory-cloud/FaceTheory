@@ -220,6 +220,32 @@ def main() -> int:
             passed=any("credential-shaped name" in item for item in isolation.env_violations(named, home)),
             detail=f"violations: {isolation.env_violations(named, home)}",
         )
+        # ADV-680-R0-6: the sentinel lists have to be complete, because they
+        # exist to prove absence rather than to enumerate one toolchain. One name
+        # is taken from every family the list now covers - an exact name, a tool
+        # prefix, and a name-shaped suffix - and each must be detected.
+        for label, extra in (
+            ("an exact registry credential", {"NODE_AUTH_TOKEN": "placeholder"}),
+            ("an exact forge credential", {"GH_ENTERPRISE_TOKEN": "placeholder"}),
+            ("an exact secret-manager credential", {"VAULT_ADDR": "https://vault.invalid"}),
+            ("an exact signing key", {"SIGNING_KEY": "placeholder"}),
+            ("an exact netrc path", {"NETRC": "/home/someone/.netrc"}),
+            ("a tool prefix", {"GITLAB_DEPLOY": "placeholder"}),
+            ("a token-shaped suffix", {"SOMETHING_ELSE_ACCESS_TOKEN": "placeholder"}),
+            ("a secret-shaped suffix", {"UNLISTED_SERVICE_SECRET": "placeholder"}),
+            ("a password-shaped suffix", {"DB_PASSWD": "placeholder"}),
+            ("a key-shaped suffix", {"PAYMENTS_API_KEY": "placeholder"}),
+            ("a credential-shaped suffix", {"SERVICE_CREDENTIALS": "placeholder"}),
+            ("a jwt-shaped suffix", {"SHORT_LIVED_JWT": "placeholder"}),
+        ):
+            poisoned = dict(env, **extra)
+            violations = isolation.env_violations(poisoned, home)
+            name = next(iter(extra))
+            suite.expect(
+                f"{label} ({name}) is detected in the child environment",
+                passed=any(name in item for item in violations),
+                detail=f"expected {name} to be named, got {violations}",
+            )
         leaked_home = dict(env, TMPDIR=str(home / "cache"))
         suite.expect(
             "a value pointing into the host home is detected",
@@ -373,9 +399,379 @@ def main() -> int:
         suite.expect_refused(
             "an encoded mode that is not enforced is refused, not labelled",
             lambda: isolation.load_containment_profile(
-                write_profile(work, lambda raw: raw.__setitem__("networkEgress", "restricted"))
+                write_profile(work, lambda raw: raw.__setitem__("networkEgress", "open"))
             ),
             "network-egress-unsupported",
+        )
+        # ADV-680-R2-2. `nat` is an honest classification for the non-attested
+        # local source-evidence collector and is *not* an attestation containment:
+        # it is destination-unrestricted. A containment profile declaring it is
+        # refused by name, so the mode cannot enter a protected-attestation record.
+        suite.expect_refused(
+            "the non-attested nat mode cannot become an attestation containment",
+            lambda: isolation.load_containment_profile(
+                write_profile(work, lambda raw: raw.__setitem__("networkEgress", "nat"))
+            ),
+            "network-egress-unsupported",
+        )
+
+        # --- the encoded restricted network (ADV-680-R0-2) --------------------
+        #
+        # `restricted` is a property set the daemon has to confirm, not a word in
+        # a profile. Each control below removes one property and requires the
+        # refusal by name; the positive control is a profile that declares all of
+        # them. A network that is merely *called* something is the case these
+        # exist for: `bridge` is the daemon default and carries NAT, so a
+        # restriction that named it would be a label, not a containment.
+        def restricted_profile(overrides: dict | None = None) -> Path:
+            def mutate(raw: dict) -> None:
+                raw["networkEgress"] = "restricted"
+                raw["network"] = {
+                    "name": "facetheory-restricted-control",
+                    "driver": "bridge",
+                    "internal": True,
+                    "allowedPeers": [],
+                }
+                raw["network"].update(overrides or {})
+
+            return write_profile(work, mutate)
+
+        restricted = isolation.load_containment_profile(restricted_profile())
+        suite.expect(
+            "a restricted profile that declares its internal network is accepted",
+            passed=(
+                restricted.network_egress == "restricted"
+                and restricted.network_internal is True
+                and restricted.network_name == "facetheory-restricted-control"
+            ),
+            detail=f"{restricted.network_name!r} internal={restricted.network_internal}",
+        )
+        suite.expect_refused(
+            "a restricted profile with no network block is refused",
+            lambda: isolation.load_containment_profile(
+                write_profile(work, lambda raw: raw.__setitem__("networkEgress", "restricted"))
+            ),
+            "must declare the network it is restricted to",
+        )
+        for label, overrides, needle in (
+            (
+                "not internal",
+                {"internal": False},
+                "network.internal must be true",
+            ),
+            ("named after a daemon default", {"name": "bridge"}, "is a daemon default"),
+            ("on a host driver", {"driver": "host"}, "must be 'bridge'"),
+        ):
+            suite.expect_refused(
+                f"a restricted network that is {label} is refused",
+                lambda overrides=overrides: isolation.load_containment_profile(
+                    restricted_profile(overrides)
+                ),
+                needle,
+            )
+        suite.expect_refused(
+            "a `none` profile that carries a network block is refused",
+            lambda: isolation.load_containment_profile(
+                write_profile(
+                    work,
+                    lambda raw: raw.__setitem__(
+                        "network",
+                        {
+                            "name": "facetheory-restricted-control",
+                            "driver": "bridge",
+                            "internal": True,
+                            "allowedPeers": [],
+                        },
+                    ),
+                )
+            ),
+            "carries no network block",
+        )
+
+        # The properties come from `docker network inspect`, so each is a fact
+        # about what the daemon says, not about what the profile asked for.
+        internal_network = {
+            "Name": "facetheory-restricted-control",
+            "Driver": "bridge",
+            "Internal": True,
+            "EnableIPv6": False,
+            "Attachable": False,
+            "Ingress": False,
+            "Options": {},
+            "IPAM": {"Config": [{"Subnet": "172.31.240.0/24"}]},
+            "Containers": {},
+        }
+        suite.expect(
+            "an internal bridge network with no gateway passes the network readback",
+            passed=not isolation.network_inspect_errors(internal_network),
+            detail="; ".join(isolation.network_inspect_errors(internal_network)),
+        )
+        # ADV-680-R1-3. A real `docker network create --internal` network still
+        # carries an IPAM Gateway address inside its own subnet. Refusing the
+        # gateway refused the real thing, so the containment property judged here
+        # is `Internal` plus the absence of every option that puts NAT or a host
+        # binding back: the ordinary daemon shape has to pass.
+        real_internal = json.loads(json.dumps(internal_network))
+        real_internal["IPAM"]["Config"][0].update({"Gateway": "172.31.240.1"})
+        real_internal["Containers"] = {
+            "a1b2c3": {"Name": "facetheory-plan-container", "IPv4Address": "172.31.240.2/24"}
+        }
+        suite.expect(
+            "an internal network carrying the gateway Docker assigns to it is accepted",
+            passed=not isolation.network_inspect_errors(
+                real_internal, owner="facetheory-plan-container"
+            ),
+            detail="; ".join(
+                isolation.network_inspect_errors(real_internal, owner="facetheory-plan-container")
+            ),
+        )
+        suite.expect(
+            "a declared peer is admitted and an undeclared one is refused by name",
+            passed=(
+                not isolation.network_inspect_errors(
+                    {
+                        **real_internal,
+                        "Containers": {
+                            "a1b2c3": {"Name": "facetheory-plan-container"},
+                            "d4e5f6": {"Name": "declared-peer"},
+                        },
+                    },
+                    owner="facetheory-plan-container",
+                    allowed_peers=("declared-peer",),
+                )
+                and any(
+                    "outside allowedPeers" in error
+                    for error in isolation.network_inspect_errors(
+                        {
+                            **real_internal,
+                            "Containers": {
+                                "a1b2c3": {"Name": "facetheory-plan-container"},
+                                "d4e5f6": {"Name": "undeclared-peer"},
+                            },
+                        },
+                        owner="facetheory-plan-container",
+                        allowed_peers=("declared-peer",),
+                    )
+                )
+            ),
+            detail="declared peer admitted, undeclared peer refused",
+        )
+        for label, mutate_network, needle in (
+            (
+                "not internal",
+                lambda network: network.__setitem__("Internal", False),
+                "is not internal",
+            ),
+            (
+                "the daemon default named bridge",
+                lambda network: network.update(
+                    {"Name": "bridge", "Internal": False, "Options": {}}
+                ),
+                "is not internal",
+            ),
+            (
+                "carrying NAT back on",
+                lambda network: network["Options"].update(
+                    {"com.docker.network.bridge.enable_ip_masquerade": "true"}
+                ),
+                "untrusted option",
+            ),
+            (
+                "reporting no Internal field at all",
+                lambda network: network.pop("Internal"),
+                "does not report Internal",
+            ),
+            (
+                "reporting IPAM.Config as something other than a list",
+                lambda network: network.__setitem__("IPAM", {"Config": {"Subnet": "172.31.240.0/24"}}),
+                "not a list",
+            ),
+            (
+                "reporting an IPAM entry that is not an object",
+                lambda network: network.__setitem__("IPAM", {"Config": ["172.31.240.0/24"]}),
+                "not an object",
+            ),
+            (
+                "reporting Containers as something other than a mapping",
+                lambda network: network.__setitem__("Containers", ["a"]),
+                "not a mapping",
+            ),
+            (
+                "on a host driver",
+                lambda network: network.__setitem__("Driver", "host"),
+                "not 'bridge'",
+            ),
+            (
+                "attachable",
+                lambda network: network.__setitem__("Attachable", True),
+                "sets Attachable",
+            ),
+            (
+                "carrying an undeclared peer",
+                lambda network: network["Containers"].update({"b": "other", "c": "another"}),
+                "outside allowedPeers",
+            ),
+            (
+                "with no subnet",
+                lambda network: network.__setitem__("IPAM", {"Config": []}),
+                "declares no subnet",
+            ),
+        ):
+            duplicate = json.loads(json.dumps(internal_network))
+            mutate_network(duplicate)
+            errors = isolation.network_inspect_errors(duplicate)
+            suite.expect(
+                f"a network {label} is refused by the network readback",
+                passed=any(needle in error for error in errors),
+                detail=f"expected {needle!r}, got {errors}",
+            )
+
+        # The collector's profiles declare the other egress mode: a dedicated
+        # user-defined bridge, because their commands install dependencies. The
+        # declaration is verified from the daemon, not from the name - the daemon
+        # default is refused, a network that is actually internal contradicts the
+        # declaration, and a published host binding or disabled masquerading would
+        # make the claim false.
+        nat_network = {
+            "Name": "facetheory-evidence-egress",
+            "Driver": "bridge",
+            "Internal": False,
+            "EnableIPv6": False,
+            "Attachable": False,
+            "Ingress": False,
+            "Options": {},
+            "IPAM": {"Config": [{"Subnet": "172.22.0.0/16", "Gateway": "172.22.0.1"}]},
+            "Containers": {"abc": {"Name": "facetheory-plan-container"}},
+        }
+        suite.expect(
+            "an ordinary user-defined egress bridge passes the declared-egress readback",
+            passed=not isolation.network_nat_errors(
+                nat_network, owner="facetheory-plan-container"
+            ),
+            detail="; ".join(
+                isolation.network_nat_errors(nat_network, owner="facetheory-plan-container")
+            ),
+        )
+        for label, mutate_network, needle in (
+            (
+                "actually internal",
+                lambda network: network.__setitem__("Internal", True),
+                "a declared egress network is not internal",
+            ),
+            (
+                "named after the daemon default",
+                lambda network: network.__setitem__("Name", "bridge"),
+                "is a daemon default",
+            ),
+            (
+                "disabling masquerading",
+                lambda network: network["Options"].update(
+                    {"com.docker.network.bridge.enable_ip_masquerade": "false"}
+                ),
+                "disables masquerading",
+            ),
+            (
+                "publishing a host binding",
+                lambda network: network["Options"].update(
+                    {"com.docker.network.bridge.host_binding_ipv4": "0.0.0.0"}
+                ),
+                "untrusted option",
+            ),
+            (
+                "carrying an undeclared peer",
+                lambda network: network["Containers"].update({"def": {"Name": "someone-else"}}),
+                "outside allowedPeers",
+            ),
+        ):
+            duplicate = json.loads(json.dumps(nat_network))
+            mutate_network(duplicate)
+            errors = isolation.network_nat_errors(duplicate, owner="facetheory-plan-container")
+            suite.expect(
+                f"an egress network {label} is refused by the declared-egress readback",
+                passed=any(needle in error for error in errors),
+                detail=f"expected {needle!r}, got {errors}",
+            )
+
+        # The container's own host surfaces: each was accepted before this fix.
+        base_container = {
+            "networkMode": "none",
+            "networks": ["none"],
+            "networkEndpoints": [],
+            "portBindings": [],
+            "privileged": False,
+            "capDrop": ["ALL"],
+            "securityOptions": ["no-new-privileges"],
+            "mounts": [],
+        }
+        suite.expect(
+            "an ordinary none-mode container passes the topology check",
+            passed=not isolation.container_topology_errors(base_container),
+            detail="; ".join(isolation.container_topology_errors(base_container)),
+        )
+        for label, extra, needle in (
+            ("an extra host entry", {"extraHosts": ["metadata:169.254.169.254"]}, "declares extraHosts"),
+            ("a host device", {"devices": ["/dev/kvm->/dev/kvm"]}, "declares devices"),
+            ("the host pid namespace", {"pidMode": "host"}, "host pidMode namespace"),
+            ("the host ipc namespace", {"ipcMode": "host"}, "host ipcMode namespace"),
+            ("a second network", {"networks": ["none", "bridge"]}, "not exactly one network"),
+        ):
+            facts = dict(base_container)
+            facts.update(extra)
+            errors = isolation.container_topology_errors(facts)
+            suite.expect(
+                f"a container with {label} is refused by the topology check",
+                passed=any(needle in error for error in errors),
+                detail=f"expected {needle!r}, got {errors}",
+            )
+
+        # And the mode is derived from the facts, so a restricted shape cannot be
+        # claimed without the daemon's description of the network.
+        restricted_facts = {
+            "interfaces": ["eth0", "lo"],
+            "routes": [{"iface": "eth0", "destination": "00F0BFAC"}],
+            "defaultRoute": False,
+            "dns": [{"name": "example.com", "result": "failed"}],
+            "tcp": [{"target": "1.1.1.1:443", "result": "failed"}],
+        }
+        suite.expect(
+            "a restricted shape without the daemon's network facts is not restricted",
+            passed=isolation.observed_egress(dict(restricted_facts)) == "reachable",
+            detail=isolation.observed_egress(dict(restricted_facts)),
+        )
+        suite.expect(
+            "a restricted shape with an internal network behind it derives restricted",
+            passed=(
+                isolation.observed_egress({**restricted_facts, "dockerNetwork": internal_network})
+                == "restricted"
+            ),
+            detail=isolation.observed_egress(
+                {**restricted_facts, "dockerNetwork": internal_network}
+            ),
+        )
+        bridged = json.loads(json.dumps(internal_network))
+        bridged.update({"Name": "bridge", "Internal": False})
+        suite.expect(
+            "the same shape behind a network named bridge derives reachable",
+            passed=(
+                isolation.observed_egress({**restricted_facts, "dockerNetwork": bridged})
+                == "reachable"
+            ),
+            detail=isolation.observed_egress({**restricted_facts, "dockerNetwork": bridged}),
+        )
+        suite.expect_refused(
+            "a restricted claim without the daemon network facts is refused",
+            lambda: isolation.require_proven_egress(
+                "restricted", {**restricted_facts, "egress": "restricted"}, profile=restricted
+            ),
+            "network-egress-mismatch",
+        )
+        suite.expect_accepted(
+            "a restricted claim the daemon confirms is accepted",
+            lambda: isolation.require_proven_egress(
+                "restricted",
+                {**restricted_facts, "dockerNetwork": internal_network, "egress": "restricted"},
+                profile=restricted,
+            ),
         )
         suite.expect_refused(
             "an image pinned by tag alone is refused",
@@ -459,7 +855,7 @@ def main() -> int:
         )
         suite.expect_refused(
             "a mode the lane does not enforce is refused",
-            lambda: isolation.require_proven_egress("restricted", dict(offline, egress="none")),
+            lambda: isolation.require_proven_egress("open", dict(offline, egress="none")),
             "network-egress-unsupported",
         )
         suite.expect_refused(
@@ -698,6 +1094,12 @@ def main() -> int:
                             and container.get("capDrop") == ["ALL"]
                             and "no-new-privileges" in (container.get("securityOptions") or [])
                             and container.get("workspaceWritable") is True
+                            # The host surfaces ADV-680-R0-2 found unchecked. On a
+                            # real containment they are all absent, so this is the
+                            # positive control for the refusal set.
+                            and container.get("extraHosts") == []
+                            and container.get("devices") == []
+                            and str(container.get("pidMode") or "") in ("", "private")
                             and facts.get("image", {}).get("observedDigest") == profile.image_digest
                         ),
                         detail=json.dumps(container, sort_keys=True)[:800],
@@ -848,8 +1250,10 @@ def main() -> int:
                 protected_ref_head_sha="2" * 40,
                 verifier_checkout_sha="3" * 40,
                 run_id="0",
+                run_attempt=1,
                 workflow=".github/workflows/ci.yml#control",
                 job_id="control",
+                trust_class="isolated_local",
             )
             return producer.build_manifest(bundle), document
 

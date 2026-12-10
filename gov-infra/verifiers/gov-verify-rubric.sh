@@ -77,7 +77,9 @@ require_intended_git_worktree_or_blocked() {
   require_cmd_or_blocked git || return $?
 
   local git_toplevel
-  git_toplevel="$(git -C "${REPO_ROOT}" rev-parse --show-toplevel 2>/dev/null || true)"
+  # `safe.directory` so a root run over a checkout it does not own gets an answer
+  # instead of git's "dubious ownership" refusal.
+  git_toplevel="$(git -c safe.directory="${REPO_ROOT}" -C "${REPO_ROOT}" rev-parse --show-toplevel 2>/dev/null || true)"
   if [[ -z "${git_toplevel}" || "${git_toplevel}" != "${REPO_ROOT}" ]]; then
     echo "BLOCKED: repository root is not the intended Git worktree root" >&2
     return 2
@@ -169,6 +171,7 @@ validate_profile_descriptor() {
   python3 <<'PY'
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -216,25 +219,15 @@ for key in ("verifier_entrypoint", "evidence_path", "report_path"):
     if not g3.get(key):
         raise SystemExit(f"FAIL: descriptor invariant G3 missing {key}")
 
-makefile = Path("Makefile").read_text(encoding="utf-8")
-lines = makefile.splitlines()
-rubric_recipe = []
-inside = False
-for line in lines:
-    if re.match(r"^rubric:\s*", line):
-        inside = True
-        continue
-    if inside and line and not line.startswith(("\t", " ")) and re.match(r"^[A-Za-z0-9_.-]+:\s*", line):
-        break
-    if inside:
-        rubric_recipe.append(line)
-recipe = "\n".join(rubric_recipe)
-if "bash gov-infra/verifiers/gov-verify-rubric.sh" not in recipe:
-    raise SystemExit("FAIL: Makefile rubric target must call bash gov-infra/verifiers/gov-verify-rubric.sh")
-
-verifier_text = Path("gov-infra/verifiers/gov-verify-rubric.sh").read_text(encoding="utf-8")
-if re.search(r"(^|[^A-Za-z0-9_-])make\s+rubric([^A-Za-z0-9_-]|$)", verifier_text):
-    raise SystemExit("FAIL: gov verifier must not call the rubric wrapper")
+# The rubric command contract is parsed, not grepped: the recorded command plan,
+# the Makefile recipe, the evidence job's condition and the provenance of the
+# verifier that judges a candidate must equal the reviewed plan, so a substituted
+# make target, a no-op recipe, a disabling conjunct or a candidate-controlled
+# verifier is refused by name. One implementation serves this verifier and
+# scripts/verify-ci-rubric-enforced.sh, and its own self-test proves each pin
+# refuses its substitution instead of passing for the wrong reason.
+subprocess.run([sys.executable, "scripts/check-rubric-contract.py", "guard"], check=True)
+subprocess.run([sys.executable, "scripts/check-rubric-contract.py", "self-test"], check=True)
 
 ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
 # An item passes when its result sits in a locally produced, input-bound evidence
@@ -417,8 +410,6 @@ gov_check_quality() {
 }
 
 gov_check_consistency() {
-  local failures=0
-  local materialized_surface
   require_intended_git_worktree_or_blocked || return $?
   require_cmd_or_blocked python3 || return $?
   # Version alignment is not re-checked here: it is the fast `Version alignment`
@@ -426,21 +417,16 @@ gov_check_consistency() {
   # redundant execution to the same change.
   run_with_pinned_go_toolchain scripts/verify-go-version-pin.sh
 
-  for materialized_surface in \
-    ".codex/steward.md" \
-    ".codex/theorymcp/" \
-    ".theorymcp/"; do
-    if git -C "${REPO_ROOT}" ls-files --error-unmatch -- "${materialized_surface}" >/dev/null 2>&1; then
-      echo "FAIL: TheoryCloud materialization must not be tracked: ${materialized_surface}"
-      failures=$((failures + 1))
-    fi
-    if ! git -C "${REPO_ROOT}" check-ignore -q -- "${materialized_surface}"; then
-      echo "FAIL: TheoryCloud materialization must be covered by .gitignore: ${materialized_surface}"
-      failures=$((failures + 1))
-    fi
-  done
-
-  [[ ${failures} -eq 0 ]]
+  # The materialization rule is its own callable item: it distinguishes a real
+  # violation (exit 1, FAIL) from git refusing to answer (exit 2, BLOCKED). The
+  # inline version read every non-zero `git check-ignore` status as "not ignored",
+  # so euid 0 over a host-owned checkout -- where git answers "dubious ownership"
+  # with 128 -- failed the rubric as root for a reason that had nothing to do with
+  # .gitignore, and told the reader to fix a rule that was already correct.
+  #
+  # Run through bash: governance scripts are not marked executable (gov-infra
+  # AGENTS.md), so a plain invocation exits 126 -- BLOCKED rather than a verdict.
+  bash scripts/verify-materialization-hygiene.sh --root "${REPO_ROOT}" || return $?
 }
 
 gov_check_completeness() {
@@ -490,6 +476,21 @@ gov_check_compliance() {
   scripts/test-verify-pages-workflow-order.sh
   scripts/verify-release-publish-binding.sh
   scripts/test-verify-release-publish-binding.sh
+  # The container collector's isolation is encoded and refused, not assumed: the
+  # argv carries the whole isolation set, an undeclared or contradictory egress
+  # policy is refused, and the daemon's own view of the container it built is
+  # read back before any gate command runs.
+  bash scripts/test-collect-in-container-isolation.sh
+  # The check-run reader that decides a generated release pull request is green.
+  # Its controls drive the shipped script against a fake gh, so a conclusion that
+  # certifies nothing, a same-named check from another app, a truncated listing or
+  # an unreadable listing is red instead of green.
+  bash scripts/test-sync-release-pr-checks.sh
+  # One rubric item, callable on its own, that decides whether the TheoryCloud
+  # materialized surfaces stay untracked and gitignored -- and that says BLOCKED
+  # when git cannot answer instead of blaming .gitignore.
+  bash scripts/verify-materialization-hygiene.sh --root "$(pwd)"
+  bash scripts/test-verify-materialization-hygiene.sh
   # The isolated-execution / protected-attestation lane's own controls: the
   # contract, the fail-closed consumer, the execution isolation and the
   # split-root verifier. Recorded here so the trust tests that judge evidence

@@ -45,9 +45,11 @@ supplies the records. The script refuses, by name:
 | --- | --- |
 | `split-root-self` | The same tree on both sides: a verifier cannot judge itself. |
 | `split-root-same-head` | Two paths, one commit: the "verifier" is the candidate's own bytes. |
-| `split-root-verifier-stale` | The policy verifier predates `--root`, so it would verify its own records while reporting green. |
+| `split-root-verifier-stale` | The policy verifier predates `--root`, so it would verify its own records while reporting green. The capability is proved against *content*: the probe root carries a pass-shaped record with no evidence behind it, and a verifier that reports PASS there never read the root. |
 | `split-root-verifier-not-ancestor` | The verifier checkout is not reachable from the named protected ref. |
 | `protected-ref-invalid` | The reference is not a protected branch. |
+| `split-root-policy-inside-candidate` | The policy tree lives inside the candidate tree, so the "policy" is candidate content. |
+| `split-root-candidate-inside-policy` | The candidate lives inside the policy tree, so the policy's own enumeration would cover the tree it judges. |
 
 `scripts/evidence/verify-all.sh` and `scripts/evidence/verify-gate.sh` take
 `--root` and `--registry` for exactly this reason, and default to their own
@@ -73,12 +75,14 @@ two repositories run one primitive rather than two formats:
 | `isolation.py` | Fresh workspace, allowlisted environment, sentinel probes, the encoded containment, the negative egress probe, plan validation, digest-bound execution. |
 | `isolation-profile.json` | The encoded containment: the digest-pinned image, `networkEgress: none`, the `--network none` container and the probes a run must satisfy. |
 | `producer.py` | The isolated execution producer: runs the plan, writes records, logs, manifest and a review-only attestation. |
+| `run_readback.py` | Reads the run back from the run API and derives the runner kind from those facts; refuses a claimed kind that disagrees. |
 | `consumer.py` | The fail-closed consumer: `--require review-only` or `--require merge-eligible`. |
 | `plan/review-only.json` | The digest-bound command plan the producer executes. |
 | `run-review-only-lane.sh` | Produce and verify, end to end, and print what was bound. |
 
 Controls live beside them (`test_attestation.py`, `test_consumer.py`,
-`test_isolation.py`, `test_split_root.py`) and run for real:
+`test_isolation.py`, `test_split_root.py`, `test_runner_kind.py`) and run for
+real:
 
 ```bash
 bash scripts/verify-attestation.sh
@@ -96,9 +100,13 @@ derived from facts it observed rather than declared:
   digest-pinned image named in `isolation-profile.json`, as the invoking uid/gid,
   with `--cap-drop ALL` and `no-new-privileges`, and with no host home, no
   container socket, no bind mount and no published port;
-- the runtime's own topology is read back — network mode, endpoints, port
-  bindings, mounts, capabilities, security options — and any disagreement between
-  what the profile declares and what the runtime reports refuses the run;
+- the runtime's own topology is read back — network mode, the networks attached,
+  endpoints, port bindings, mounts, extra host entries, devices, the pid/ipc/uts
+  namespaces, capabilities, security options — and any disagreement between what
+  the profile declares and what the runtime reports refuses the run. A second
+  network, a `--add-host` entry, a host device or a shared host namespace is a
+  path out of the containment even when the network mode reads `none`, so each is
+  its own refusal;
 - a negative egress probe runs *inside* that container: it lists the interfaces,
   reads the routing table, resolves the encoded names and attempts the encoded
   connections. `network_egress: none` is recorded only when that probe sees the
@@ -107,15 +115,101 @@ derived from facts it observed rather than declared:
 The mode is enforced, and provable from the record: the lane re-reads the
 documents it just wrote with `isolation.review_only_evidence_errors` and fails
 when they do not carry those facts. The earlier lane wrote `network_egress:
-restricted` as a constant and reported PASS while the host network was live;
-`restricted` is no longer an accepted mode here, and that record shape is refused
-by the same function and kept as a control.
+restricted` as a constant and reported PASS while the host network was live; that
+record shape is refused by the same function and kept as a control.
+
+`restricted` is an encoded mode again, and the encoding is a property set rather
+than a word. A profile that declares it must name the network, the `bridge`
+driver, `internal: true` and its peer allowlist, and a daemon default name
+(`none`, `bridge`, `host`) is refused as a containment. The producer creates the
+network with `--internal` — or adopts an existing one only after inspecting it —
+attaches the container to it and asks the daemon again, and the derived mode is
+`restricted` only when `docker network inspect` says: internal, a bridge driver,
+no `EnableIPv6`/`Attachable`/`Ingress`, no masquerade or host-binding option, a
+declared subnet, and only the plan's own container plus the peers the profile
+declares. A network that is merely *named* `bridge` is the daemon default and
+carries NAT, so it derives `reachable`.
+
+The collector's profiles are the other declaration: their commands install
+dependencies and fetch pinned toolchains, so no-egress is not truthful for them.
+They declare `nat`, and `network_nat_errors` verifies that declaration from the
+daemon - a user-defined bridge that is not the daemon default `bridge`, not
+internal, no host binding, masquerading not disabled, one subnet, and no peer but
+this container. Those properties pin the shape the declaration names; they do not
+restrict destinations. `nat` is destination-unrestricted: masquerading is on, so
+the container reaches whatever the host routes, including the bridge gateway
+address, and no registry-only authority claim about it is true. The containment
+that does hold for these profiles is the credential scrub (no host home, no host
+socket, no ambient cloud credential) plus the topology controls above. `nat` is
+non-attested local source evidence: schema, policy and `ENFORCED_EGRESS_MODES`
+admit only `none` and `restricted`, so no protected-attestation record can carry
+it. Refusing the disagreement in both directions is what keeps the two
+containment modes from drifting into each other: a `nat` profile on an internal
+network and a `restricted` profile on a NAT bridge are both refusals.
+
+The gateway address is *not* refused. Docker assigns an IPAM gateway inside an
+internal network's own subnet, and it is an address on that subnet rather than a
+route off the host; refusing it refused every real `--internal` network and left
+the check unable to accept the ordinary daemon shape. It is recorded as a fact
+instead, next to the option checks that do describe a way out. The review-only
+lane still runs in `none`; `restricted` exists so that a profile asking for it has
+something to prove against, instead of a label.
+
+The collector that produces the gate records reads the same properties back:
+`scripts/evidence/collect-in-container.sh` hands its container inspect, its
+egress network inspect and the credential names it scrubbed to
+`scripts/evidence/container_readback.py`, which imports `isolation.py` rather than
+restating it. Two readbacks that disagree is how the collector came to accept a
+non-internal NAT bridge carrying the encoded name, a `--device`, an `--add-host`
+entry and shared host pid/ipc while this lane refused all four.
+
+The protected trust class is not a job name. `run_readback.derive` grants
+`fresh_ci_container` only when the run's workflow path and job id are the encoded
+producer **and** the run's event is `pull_request_target` — the one candidate-
+binding event whose workflow definition comes from the base ref — **and** the
+run's own head is the head of the protected ref, read back from the API. A
+candidate can add a job called `evidence-attestation-protected` to its own diff
+and call the producer against it; on a `pull_request` run that job is candidate
+content, so the facts record `protected_spec_match: true` beside
+`protected_event: false` and the kind stays `isolated_local_container`.
+
+`.github/workflows/ci.yml` is not affected by either: the lane's own profile
+declares `none`, and both modes are read back from the runtime.
 
 What it is not: a kernel syscall sandbox. The boundary is the container that the
 digest-pinned runtime enforces, and the runtime itself is trusted. Without a
 container runtime there is no containment — the producer refuses with
 `isolation-runtime-unavailable` rather than labelling the host context — so the
 isolation controls require a container runtime and fail closed without one.
+
+### The runner kind is derived, never labelled
+
+`execution.runner.kind` is a statement about authority, so it cannot be an
+argument. `run_readback.py` reads the run from GitHub's own record — the run's
+workflow path, event, run attempt, head and the job's runner labels — and derives
+the kind from those facts before the producer writes anything:
+
+- without facts only `isolated_local_container` exists;
+- a protected kind claimed without facts is refused as `runner-kind-unproven`;
+- a claim that disagrees with the facts is refused as `runner-kind-forged`;
+- a protected kind claimed *with* facts is re-read from the run API before it is
+  believed: `run_readback.revalidate` asks again with the run, attempt, head and
+  job the facts name and compares every immutable field including the kind,
+  refusing the field that disagreed (`run-facts-forged`). A facts file that claims
+  the protected class with nothing to re-read it against is refused
+  (`run-facts-unrevalidated`), because `derived_from` is a string a caller can
+  type; a missing `gh` is `BLOCKED`, not a traceback. The local class needs no
+  re-read, because it names no authority;
+- a jobs page that does not report `total_count` is refused
+  (`run-jobs-unpaginated`) rather than assumed complete;
+- `fresh_ci_container`, and with it the `protected_attestation_workflow` trust
+  class, needs **both** the encoded protected producer workflow path and a
+  GitHub-hosted runner. A hosted runner alone does not reach it, and a
+  self-hosted label never does.
+
+The producer refuses facts naming another run, attempt, head or event, so an older
+attempt cannot certify a re-run. `test_runner_kind.py` drives the shipped readback
+through a fake `gh` and proves each of those refusals, including the forged label.
 
 That is why the evidence is review-only, why `acceptance.merge_eligible` is
 `false`, and why the consumer refuses a merge requirement on it.
@@ -124,10 +218,20 @@ A merge-eligible attestation needs `protected_attestation_workflow`, a verifier
 checkout from a protected ref with proven ancestry, an independent readback of the
 run, attempt, head, tree and artifact manifest, and a verified `pull_request`
 source on `refs/pull/<n>/head`. The policy names
-`.github/workflows/ci.yml#evidence-attestation-protected` for that producer; no
-such job exists in this tree, so the consumer refuses any document claiming the
-protected class with `protected-workflow-absent`. That refusal is the honest
-state until the producer is enabled.
+`.github/workflows/ci.yml#evidence-attestation-protected` for that producer. No
+such job exists in this tree yet, so the consumer refuses any document claiming
+the protected class with `protected-workflow-absent`; the runner kind and the
+trust class are now derived from the run API rather than asserted, which is the
+part a pin-changing pull request could otherwise self-certify.
+
+That question is asked of the protected lane's own checkout, named by
+`--protected-root`, and never of the candidate: there is no default root for it
+(`protected-root-missing`), and naming the candidate is refused by name
+(`protected-root-is-candidate`), because a candidate that answers whether it may
+certify itself can add the producer to its own diff. Enabling the
+protected producer as a merge authority is a separate, reviewed step: it must land
+on the protected ref before it judges a candidate, and the candidate that lands it
+still reports review-only evidence.
 
 ## The pending-policy bootstrap
 
@@ -138,6 +242,21 @@ eligibility gets `BLOCKED` (`protected-policy-pending`) instead of a pass, and
 only when it opts in with `--bootstrap-ref`. `BLOCKED` is a non-zero exit and is
 never treated as green. The tolerance closes the moment the protected ref carries
 the policy path (`bootstrap-closed`).
+
+## Acceptance evidence: what ran, and where
+
+The controls are not one number, because the isolation suite is not the same size
+in the two places it runs. Measured on this tree:
+
+| Environment | Execution-isolation controls | Why |
+| --- | --- | --- |
+| Runtime-reachable host (a container runtime is present) | 113 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
+| Inside the containment (`--network none`, no runtime reachable) | 110 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
+
+The lane does not assert either figure. It reads the count each record's own log
+reports for the gate that produced it and prints "controls executed in this
+containment" in the job summary, so the number a reviewer reads is the number that
+ran in that environment — not a constant that drifts from it.
 
 ## Boundaries
 
