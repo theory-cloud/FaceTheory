@@ -237,6 +237,21 @@ artifact files under a validated owned run directory. `test_protected_lane.py`
 holds the lane to that statically, against its executable lines, and at runtime,
 with a `git` shim that records every argv the judgement really issues.
 
+The candidate does have to reach the protected checkout, and it does so as
+objects: the job runs `git fetch ... refs/pull/<n>/head` and nothing else touches
+it. That is the shape `actions/untrusted-checkout` warns about, correctly, for a
+workflow that then checks the ref out and runs it — so the two halves are pinned
+together. `scripts/verify-ci-trigger-parity.sh` requires the fetch (a producer that
+never reads the candidate cannot be evidence about the candidate) and refuses a
+checkout naming the candidate, and it requires `persist-credentials: false` on
+every checkout in that job. `test_protected_lane.py` holds the other half: no lane,
+and no argv a real judgement issues, may carry a work-tree mutation
+(`checkout`, `switch`, `restore`, `reset`, `stash`, `read-tree`, `merge`, `rebase`,
+`cherry-pick`, `apply`), the recorder's own positive control shows a deliberate
+`checkout` being seen, and the judged checkout is still on its own branch
+afterwards. Candidate bytes leave the object database only through `git cat-file`
+(a digest) and `git archive` into a scratch directory the producer owns.
+
 ### The target event belongs to exactly one job
 
 The job runs on `pull_request_target`, because that is the only candidate-binding
@@ -285,7 +300,7 @@ in the two places it runs. Measured on this tree:
 | Inside the containment (`--network none`, no runtime reachable) | 111 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
 
 The protected-producer suite is a separate set, and it is the same size everywhere
-because it needs only `git` and `python3`: `test_protected_lane.py` runs 64
+because it needs only `git` and `python3`: `test_protected_lane.py` runs 77
 controls over the lane's executable lines, its recorded `git` argv, the pinned-change
 classification, the producer-presence refusal, the mismatch refusals and the
 cleanup bounds. `scripts/verify-attestation.sh` runs every suite and then asserts

@@ -538,6 +538,41 @@ else:
         fail(
             f"{CI_PATH}: exactly one job may run on `pull_request_target`; got {protecting}"
         )
+    # The candidate is fetched as objects and never checked out. That is the
+    # difference between an attestation about a candidate's real source and the
+    # pattern `actions/untrusted-checkout` warns about, so the two halves are
+    # pinned together: the fetch is required (an attestation that never sees the
+    # candidate is not about the candidate) and a checkout naming the candidate is
+    # refused. Removing the fetch to silence the warning would leave a producer
+    # that certifies a tree it never read.
+    protected_body = ci["jobs"].get(PROTECTED_JOB) or ""
+    if protected_body:
+        # A bare `refs/pull/` anywhere would also be satisfied by the ref *name* the
+        # lane passes to the producer, so the fetch is required as a fetch: a real
+        # `git fetch` carrying the pull request head. Without it the producer would
+        # certify a candidate whose objects it never read.
+        if not re.search(r"git\s+fetch[^\n]*refs/pull/", protected_body):
+            fail(
+                f"{CI_PATH}: the protected producer must fetch the pull request head it "
+                "attests with `git fetch ... refs/pull/<number>/head`; naming the ref without "
+                "fetching it means the candidate's objects are not in the checkout"
+            )
+        for match in re.finditer(r"^\s*ref:\s*(.+?)\s*$", protected_body, re.MULTILINE):
+            value = match.group(1)
+            if "refs/pull/" in value or "pull_request.head" in value:
+                fail(
+                    f"{CI_PATH}: the protected producer must not check the candidate out "
+                    f"(found ref: {value!r}); fetch it as objects and read it with git cat-file, "
+                    "or candidate content lands next to a token"
+                )
+        checkouts = protected_body.count("actions/checkout")
+        credentials = protected_body.count("persist-credentials: false")
+        if checkouts == 0 or checkouts != credentials:
+            fail(
+                f"{CI_PATH}: every checkout in the protected producer must set "
+                f"persist-credentials: false; got {checkouts} checkout(s) and {credentials} "
+                "such setting(s)"
+            )
 
 # --- REL-1: promotion hygiene ---------------------------------------------
 hygiene = workflows.get(HYGIENE_PATH)

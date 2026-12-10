@@ -314,6 +314,52 @@ def worktree_static_violations(code: str) -> list[str]:
     return problems
 
 
+# Subcommands that move, replace or discard the checkout's own working tree.
+# Fetching the candidate's objects is the job; materialising them next to the
+# token is not. `git cat-file` reads a blob, `git archive` streams a tree into a
+# scratch directory the producer owns, and neither writes into the repository, so
+# none of these may appear in a lane or in the argv a judgement really issues.
+MATERIALISING_SUBCOMMANDS = (
+    "checkout",
+    "switch",
+    "restore",
+    "reset",
+    "stash",
+    "read-tree",
+    "merge",
+    "rebase",
+    "cherry-pick",
+    "apply",
+)
+
+
+def candidate_materialisation_violations(code: str) -> list[str]:
+    """Work-tree mutations a lane must never perform on the protected checkout."""
+    problems: list[str] = []
+    for subcommand in MATERIALISING_SUBCOMMANDS:
+        # `(?!-)` so `git merge-base` is not read as `git merge`: the ancestor
+        # proof is a read, and the predicate is about mutations.
+        if re.search(r"\bgit\b[^\n]*\b" + re.escape(subcommand) + r"\b(?!-)", code):
+            problems.append(subcommand)
+    return problems
+
+
+def materialising_invocations(log: Path) -> list[str]:
+    """Recorded `git` argv whose command position mutates the working tree."""
+    if not log.is_file():
+        return []
+    valued = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+    found = []
+    for line in log.read_text(encoding="utf-8").splitlines():
+        tokens = line.split()
+        index = 0
+        while index < len(tokens) and tokens[index].startswith("-"):
+            index += 2 if tokens[index] in valued else 1
+        if index < len(tokens) and tokens[index] in MATERIALISING_SUBCOMMANDS:
+            found.append(line)
+    return found
+
+
 def candidate_binding_violations(code: str) -> list[str]:
     """The lane must name one checkout and one commit id, and nothing else."""
     problems: list[str] = []
@@ -509,6 +555,66 @@ def main() -> int:
             "the repository has exactly its own one work tree after the judgement",
             passed=len([line for line in listed.splitlines() if line.startswith("worktree ")]) == 1,
             detail=f"the judgement left another work tree behind: {listed}",
+        )
+
+        # --- the fetched candidate is never materialised ---------------------
+        #
+        # `git fetch refs/pull/<n>/head` puts the candidate in the object database
+        # of the protected checkout. That is what makes the attestation about the
+        # candidate's real source, and it is also what
+        # `actions/untrusted-checkout` warns about - correctly, for a workflow that
+        # then checks the ref out and runs it. This lane never does: the pinned
+        # surface is read with `git cat-file`, the candidate tree is exported with
+        # `git archive` into a directory the producer owns, and nothing mutates the
+        # protected working tree. These controls hold the line at the command
+        # surface and in the argv a real judgement issued.
+        suite.expect(
+            "the protected lane materialises no candidate into the checkout",
+            passed=candidate_materialisation_violations(lane_code) == [],
+            detail=f"violations: {candidate_materialisation_violations(lane_code)}",
+        )
+        for description, synthetic, expected in (
+            ("a lane that would check the candidate out", 'git -C "${repo}" checkout "${sha}"', "checkout"),
+            ("a lane that would switch branches", 'git -C "${repo}" switch --detach "${sha}"', "switch"),
+            ("a lane that would discard the tree", 'git -C "${repo}" reset --hard "${sha}"', "reset"),
+            ("a lane that would restore files", 'git -C "${repo}" restore --source "${sha}" .', "restore"),
+        ):
+            found = candidate_materialisation_violations(synthetic)
+            suite.expect(
+                f"the materialisation predicate flags {description}",
+                passed=expected in found,
+                detail=f"{description} was not flagged: {found}",
+            )
+        for name in ("run-review-only-lane.sh", "producer.py", "consumer.py", "verifier.py", "run_readback.py"):
+            code = "\n".join(
+                line
+                for line in (HERE / name).read_text(encoding="utf-8").splitlines()
+                if not line.strip().startswith("#")
+            )
+            suite.expect(
+                f"{name} materialises no candidate into the checkout",
+                passed=candidate_materialisation_violations(code) == [],
+                detail=f"violations: {candidate_materialisation_violations(code)}",
+            )
+        # The recorder's own positive control: a real mutation in the fixture must
+        # be seen, or "the judgement issued none" would describe a dead shim.
+        run(["git", "checkout", "-q", "staging"], cwd=fixture.root, env=shim_env)
+        suite.expect(
+            "the argv recorder sees a materialising command when one is made",
+            passed=bool(materialising_invocations(shim_log)),
+            detail="the shim recorded no materialising invocation for a deliberate one",
+        )
+        shim_log.unlink()
+        invoke(ordinary, work, fixture, require="merge-eligible", env=shim_env)
+        suite.expect(
+            "the protected judgement issued no working-tree mutation while it judged",
+            passed=materialising_invocations(shim_log) == [],
+            detail=f"materialising invocations: {materialising_invocations(shim_log)}",
+        )
+        suite.expect(
+            "the protected checkout is still on its own branch after the judgement",
+            passed=git(fixture.root, "rev-parse", "--abbrev-ref", "HEAD") == "staging",
+            detail=git(fixture.root, "rev-parse", "--abbrev-ref", "HEAD"),
         )
 
         # --- a pinned-changing candidate is review-only ---------------------
