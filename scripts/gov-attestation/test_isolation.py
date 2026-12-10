@@ -1254,6 +1254,16 @@ def main() -> int:
                 workflow=".github/workflows/ci.yml#control",
                 job_id="control",
                 trust_class="isolated_local",
+                # The control document is assembled the same way the producer
+                # assembles one: the class it really was, the eligibility those
+                # facts support, and the reason a reviewer reads.
+                verified=False,
+                eligible=False,
+                reason=(
+                    "producer-class-isolated_local: only a protected producer on a protected "
+                    "ref, read back from the run API, can authorize a merge"
+                ),
+                stamp=producer.iso_now(),
             )
             return producer.build_manifest(bundle), document
 

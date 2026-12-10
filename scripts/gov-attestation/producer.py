@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated-execution producer for the FaceTheory review-only evidence lane.
+"""Isolated-execution producer for the FaceTheory evidence lane.
 
 The producer runs a digest-bound command plan against the **committed** candidate
 tree inside a fresh workspace with an allowlisted environment, then writes:
@@ -8,18 +8,23 @@ tree inside a fresh workspace with an allowlisted environment, then writes:
   per-command argv/exit/log digests, and the isolation facts it observed);
 * `records/` — one record per gate/profile, carrying the real exit code;
 * `logs/` — the captured command output each record digest points at;
-* `attestation.json` — a `theorycloud_execution_attestation.v0.1` document in the
-  `isolated_local` class with `merge_eligible: false`.
+* `attestation.json` — a `theorycloud_execution_attestation.v0.1` document.
 
-The produced attestation is deliberately **not** merge-eligible: an execution
-producer cannot attest itself. Only a separately trusted producer running from a
-protected ref can read the run back and issue an attestation that authorizes a
-candidate merge, and that producer does not exist in this repository yet.
+The class of the document is not chosen here. It is derived from the run the
+execution belongs to, read back from the run API: a run of the review-only lane
+is `isolated_local`, and a run of the protected producer workflow, triggered by
+`pull_request_target` from the protected ref, is
+`protected_attestation_workflow`. Merge eligibility follows from that class plus
+the facts the producer proves for itself — the verifier checkout is the protected
+ref head, its ancestry is proven, the candidate moves no pinned path, and every
+record is PASS. There is no flag that asks for eligibility, because a producer
+that can be *asked* is a producer a candidate can ask.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 import time
@@ -36,6 +41,9 @@ import verifier  # noqa: E402
 
 CONTRACT = attestation.CONTRACT
 REPO = "theory-cloud/FaceTheory"
+# `acceptance.reason` is a bounded field in the contract schema; a refusal list
+# longer than that is truncated by name rather than silently dropped.
+REASON_LIMIT = 256
 
 
 def git(repo: Path, *args: str) -> str:
@@ -143,6 +151,62 @@ def write_records(bundle: isolation.ExecutionBundle, out_dir: Path) -> list[dict
     return records
 
 
+def eligibility_problems(
+    *,
+    trust_class: str,
+    run_facts: dict[str, Any] | None,
+    verifier_checkout: str,
+    protected_head: str,
+    pinned_problems: list[str],
+    commands: list[Any],
+    source_event: str,
+    source_ref: str,
+    policy: attestation.TrustPolicy,
+) -> list[str]:
+    """Everything that must hold before a run may authorize a candidate merge.
+
+    Each condition is a fact this producer proved for itself or read back from the
+    run API; none of them is an argument. The class comes from the run record, the
+    verifier and the pin from git, the exit codes from the execution, and the
+    source shape from the encoded policy, so "eligible" cannot be claimed into
+    existence by a caller, a candidate, or a document.
+    """
+    problems: list[str] = []
+    if trust_class != "protected_attestation_workflow":
+        problems.append(
+            f"producer-class-{trust_class}: only a protected producer on a protected ref, read "
+            "back from the run API, can authorize a merge"
+        )
+    elif run_facts is None:
+        problems.append("run-facts-absent: no run facts were read back for this execution")
+    if verifier_checkout != protected_head:
+        problems.append(
+            f"verifier-pin-stale: the verifier checkout {verifier_checkout} is not the "
+            f"protected ref head {protected_head}"
+        )
+    problems.extend(pinned_problems)
+    failed = sorted({f"{item.gate}/{item.profile}" for item in commands if item.exit_code != 0})
+    if failed:
+        problems.append("records-not-pass: " + ", ".join(failed))
+    if source_event != policy.candidate_event:
+        problems.append(
+            f"source-event-{source_event}: only {policy.candidate_event!r} can authorize a merge"
+        )
+    if not re.fullmatch(policy.candidate_ref_pattern, source_ref):
+        problems.append(
+            f"source-ref-{source_ref}: pull_request evidence must use the encoded ref shape"
+        )
+    return problems
+
+
+def bounded_reason(problems: list[str]) -> str:
+    """Join refusals into the bounded reason field without losing the first one."""
+    text = "; ".join(problems)
+    if len(text) <= REASON_LIMIT:
+        return text
+    return text[: REASON_LIMIT - 3] + "..."
+
+
 def build_attestation(
     *,
     bundle: isolation.ExecutionBundle,
@@ -157,15 +221,23 @@ def build_attestation(
     workflow: str,
     job_id: str,
     trust_class: str,
+    verified: bool,
+    eligible: bool,
+    reason: str,
+    stamp: str,
 ) -> dict[str, Any]:
-    # An execution producer never authorizes its own merge: eligibility is a
-    # separate, independent verification step. What a producer may do is name the
-    # class of execution it really was, and only the facts derive that.
-    eligible = False
+    # An execution producer never authorizes its own merge on its own word:
+    # eligibility is derived in `eligibility_problems` from facts, and the class
+    # is derived from the run API. What is written here is the conclusion those
+    # facts support, and `attestation.require_valid` then re-checks the whole
+    # document against the contract before anything is published.
+    verifier_label = (
+        "run-readback+split-root:v0.1" if verified else "not-independently-attested"
+    )
     return {
         "contract": CONTRACT,
         "execution_id": bundle.execution_id,
-        "created_at": iso_now(),
+        "created_at": stamp,
         "producer": {
             "repo": REPO,
             "workflow": workflow,
@@ -217,9 +289,9 @@ def build_attestation(
             "subject": f"repo:{REPO}:execution:{bundle.execution_id}",
             "bundle_uri": f"attestation://facetheory/{bundle.execution_id}/execution.json",
             "verification": {
-                "verified": False,
-                "verifier": "not-independently-attested",
-                "verified_at": bundle.completed_at,
+                "verified": verified,
+                "verifier": verifier_label,
+                "verified_at": stamp,
                 "verification_log_sha256": manifest_sha256,
                 "verifier_checkout_sha": verifier_checkout_sha,
                 "protected_ref": protected_ref,
@@ -234,17 +306,16 @@ def build_attestation(
                 "run_readback": {
                     "head_sha": bundle.source_sha,
                     "tree_sha": bundle.source_tree,
-                    "run_attempt": 1,
+                    # The attempt this execution really was, not a constant: a
+                    # re-run's facts cannot be answered with attempt 1's.
+                    "run_attempt": run_attempt,
                     "artifact_manifest_sha256": manifest_sha256,
                 },
             },
         },
         "acceptance": {
             "merge_eligible": eligible,
-            "reason": (
-                "Isolated execution producer: review-only until a separately trusted producer "
-                "reads the run back from the protected ref. This lane cannot authorize a merge."
-            ),
+            "reason": reason,
             "post_merge_recheck_required": True,
         },
         "proof": {
@@ -424,12 +495,31 @@ def main(argv: list[str] | None = None) -> int:
                 "run-facts-mismatch",
                 f"the run facts name head {run_facts.get('head_sha')!r}, the evidence names {head}",
             )
+            # The run's trigger and the document's source event are two different
+            # words for one relationship: a protected producer is triggered by
+            # `pull_request_target` and attests a `pull_request` candidate, so the
+            # pair is judged by the encoded pairing rather than by string equality.
+            event_problems = run_readback.source_event_errors(
+                str(run_facts.get("event") or ""), event_name
+            )
             isolation.require(
-                str(run_facts.get("event")) == event_name,
+                not event_problems,
                 "run-facts-mismatch",
-                f"the run facts name event {run_facts.get('event')!r}, the evidence names "
+                "; ".join(event_problems)
+                or f"the run facts name event {run_facts.get('event')!r}, the evidence names "
                 f"{event_name!r}",
             )
+            # The source ref the document names has to be the ref the run resolved
+            # the head from: the pull request the run belongs to. Checking it here
+            # keeps a document from describing a different pull request than the
+            # one whose run facts are attached.
+            expected_ref = run_readback.candidate_ref_for(run_facts)
+            if expected_ref is not None:
+                isolation.require(
+                    ref == expected_ref,
+                    "run-facts-mismatch",
+                    f"the run binds {expected_ref}, while the evidence names ref {ref!r}",
+                )
         derived_kind, trust_class, kind_problems = run_readback.resolve_claim(
             run_facts, args.runner_kind
         )
@@ -523,6 +613,41 @@ def main(argv: list[str] | None = None) -> int:
         manifest = build_manifest(bundle)
         manifest_sha256 = manifest_digest(manifest)
         records = write_records(bundle, out_dir)
+        # Eligibility is derived, never requested: the class comes from the run
+        # API, the pin from git, the exit codes from the execution and the source
+        # shape from the encoded policy. A pinned-path change is not a failure -
+        # it is a review-only classification for that candidate, which is exactly
+        # what the pull request that lands a new pinned file must get.
+        pinned_problems = (
+            verifier.pinned_surface_errors(repo, head, protected_head)
+            if trust_class == "protected_attestation_workflow"
+            else []
+        )
+        problems = eligibility_problems(
+            trust_class=trust_class,
+            run_facts=run_facts,
+            verifier_checkout=verifier_checkout,
+            protected_head=protected_head,
+            pinned_problems=pinned_problems,
+            commands=bundle.commands,
+            source_event=event_name,
+            source_ref=ref,
+            policy=policy,
+        )
+        eligible = not problems
+        # `verified` describes the run, not the candidate: the facts were read back
+        # from the run API and the verifier ancestry was proven in git, which is
+        # true of a pinned-changing protected run too. What that run may *authorize*
+        # is a separate question, and `acceptance.reason` carries the answer.
+        verified = trust_class == "protected_attestation_workflow"
+        reason = (
+            "Protected producer read run, attempt, head, tree and artifact manifest back from "
+            "the run API, proved the verifier checkout is the protected ref head, and the "
+            "candidate moves no pinned path."
+            if eligible
+            else bounded_reason(problems)
+        )
+        stamp = iso_now()
         document = build_attestation(
             bundle=bundle,
             records=records,
@@ -536,6 +661,10 @@ def main(argv: list[str] | None = None) -> int:
             workflow=f".github/workflows/ci.yml#{args.job_id}",
             job_id=args.job_id,
             trust_class=trust_class,
+            verified=verified,
+            eligible=eligible,
+            reason=reason,
+            stamp=stamp,
         )
         attestation.require_valid(document, policy, schema)
     except (isolation.IsolationError, attestation.ContractError) as exc:
@@ -581,7 +710,9 @@ def main(argv: list[str] | None = None) -> int:
         "head": bundle.source_sha,
         "tree": bundle.source_tree,
         "manifest_sha256": manifest_sha256,
+        "trust_class": document["producer"]["trust_class"],
         "merge_eligible": document["acceptance"]["merge_eligible"],
+        "acceptance_reason": document["acceptance"]["reason"],
         "commands": [
             {"gate": c.gate, "profile": c.profile, "exit_code": c.exit_code} for c in bundle.commands
         ],
@@ -618,8 +749,16 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
         exit_code = 1
+    elif document["acceptance"]["merge_eligible"]:
+        print(
+            "producer: PASS (every plan command exited zero; protected attestation, "
+            "merge_eligible=true)"
+        )
     else:
-        print("producer: PASS (every plan command exited zero; review-only, merge_eligible=false)")
+        print(
+            "producer: PASS (every plan command exited zero; merge_eligible=false; "
+            f"{document['acceptance']['reason']})"
+        )
     return exit_code
 
 

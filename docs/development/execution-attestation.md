@@ -1,14 +1,18 @@
-# Execution attestation (review-only lane)
+# Execution attestation (isolated execution and protected producer)
 
 FaceTheory adopts the Factory contract
 `contracts/gov-evidence/execution-attestation/v0.1` for the evidence it binds to
 execution. This page describes the mechanism FaceTheory ships, and precisely how
 much trust it carries today.
 
-**Status: review-only.** The lane in this repository produces `isolated_local`
-evidence and refuses to treat it as merge authority. It is green only while it
-reports `merge_eligible: false`. Nothing on this page authorizes a merge, deploy
-or release.
+**Status: the producer exists; nothing enforces yet.** The review-only lane
+produces `isolated_local` evidence and refuses to treat it as merge authority. The
+protected producer (`.github/workflows/ci.yml#evidence-attestation-protected`)
+produces `protected_attestation_workflow` evidence with a real run/attempt/head/
+tree/manifest readback and can classify a candidate merge-eligible when the
+candidate moves no pinned path. It is **not** a required check, no ruleset names
+it, and its own pull request is review-only because it moves pinned paths.
+Nothing on this page authorizes a merge, deploy or release by itself.
 
 ## What the lane adds over the verified-once model
 
@@ -22,10 +26,11 @@ model answers "does this record describe this tree?" It does not answer:
 - what exact run, attempt, head, tree and artifact manifest the evidence binds.
 
 The lane answers the first and third of those with `theorycloud_execution_attestation.v0.1`
-documents, and the second with the isolation facts it records for every run. It
-does **not** yet answer the question a merge gate needs — "was this attested by a
-producer that is itself protected?" — and the consumer refuses that trust class
-until such a producer exists.
+documents, and the second with the isolation facts it records for every run. The
+fourth — "was this attested by a producer that is itself protected?" — is answered
+by the protected producer described below: the trust class is derived from
+GitHub's record of the run, not from a label in the document, so a candidate that
+adds the job to its own diff gets `protected_event: false` and the local class.
 
 ## Policy and proof come from two trees
 
@@ -218,20 +223,61 @@ A merge-eligible attestation needs `protected_attestation_workflow`, a verifier
 checkout from a protected ref with proven ancestry, an independent readback of the
 run, attempt, head, tree and artifact manifest, and a verified `pull_request`
 source on `refs/pull/<n>/head`. The policy names
-`.github/workflows/ci.yml#evidence-attestation-protected` for that producer. No
-such job exists in this tree yet, so the consumer refuses any document claiming
-the protected class with `protected-workflow-absent`; the runner kind and the
-trust class are now derived from the run API rather than asserted, which is the
-part a pin-changing pull request could otherwise self-certify.
+`.github/workflows/ci.yml#evidence-attestation-protected` for that producer, and
+that job now exists in this tree. Its own pull request moves pinned paths, so its
+run is truthfully review-only; a later pull request that moves nothing can be
+merge-eligible, which is the shape the migration is for.
+
+The producer has one work tree — the protected ref — and names the candidate by
+commit id. It does not use `git worktree`, a clone or a second checkout, and it
+deletes nothing recursively: the producer exports the committed candidate tree
+with `git archive` into a workspace it created, the consumer digests the
+candidate's pinned surface with `git cat-file`, and cleanup is limited to named
+artifact files under a validated owned run directory. `test_protected_lane.py`
+holds the lane to that statically, against its executable lines, and at runtime,
+with a `git` shim that records every argv the judgement really issues.
+
+The candidate does have to reach the protected checkout, and it does so as
+objects: the job runs `git fetch ... refs/pull/<n>/head` and nothing else touches
+it. That is the shape `actions/untrusted-checkout` warns about, correctly, for a
+workflow that then checks the ref out and runs it — so the two halves are pinned
+together. `scripts/verify-ci-trigger-parity.sh` requires the fetch (a producer that
+never reads the candidate cannot be evidence about the candidate) and refuses a
+checkout naming the candidate, and it requires `persist-credentials: false` on
+every checkout in that job. `test_protected_lane.py` holds the other half: no lane,
+and no argv a real judgement issues, may carry a work-tree mutation
+(`checkout`, `switch`, `restore`, `reset`, `stash`, `read-tree`, `merge`, `rebase`,
+`cherry-pick`, `apply`), the recorder's own positive control shows a deliberate
+`checkout` being seen, and the judged checkout is still on its own branch
+afterwards. Candidate bytes leave the object database only through `git cat-file`
+(a digest) and `git archive` into a scratch directory the producer owns.
+
+### The target event belongs to exactly one job
+
+The job runs on `pull_request_target`, because that is the only candidate-binding
+event whose workflow definition comes from the base ref: the code that judges
+arrives from the protected ref, and the candidate arrives as fetched objects. The
+trigger is safe only while it stays that narrow. On `pull_request_target`
+`actions/checkout` defaults to the **base** ref, so any other job that also ran
+there would verify the protected tree and still report its own context name green
+for the candidate — a required check satisfied by evidence about a different tree.
+
+Every other job in `ci.yml` therefore names the event in its condition
+(`if: github.event_name == 'pull_request' && …`), and `rubric` keeps that conjunct
+as part of its pinned shape. `scripts/verify-ci-trigger-parity.sh` enforces the
+whole shape: the trigger exists, it is branch-scoped to `staging` alone, exactly
+one job opts into it, and every other job names the plain event. The guard's condition
+reader unfolds a block scalar (`if: >-`), because reading only the marker would
+compare `'>-'` and report every multi-conjunct condition as absent.
 
 That question is asked of the protected lane's own checkout, named by
 `--protected-root`, and never of the candidate: there is no default root for it
 (`protected-root-missing`), and naming the candidate is refused by name
 (`protected-root-is-candidate`), because a candidate that answers whether it may
-certify itself can add the producer to its own diff. Enabling the
-protected producer as a merge authority is a separate, reviewed step: it must land
-on the protected ref before it judges a candidate, and the candidate that lands it
-still reports review-only evidence.
+certify itself can add the producer to its own diff. Enabling the protected
+producer as a merge authority is a separate, reviewed step that also touches the
+ruleset: the job is not a required check and no ruleset names it, and the
+candidate that landed it still reports review-only evidence.
 
 ## The pending-policy bootstrap
 
@@ -250,8 +296,16 @@ in the two places it runs. Measured on this tree:
 
 | Environment | Execution-isolation controls | Why |
 | --- | --- | --- |
-| Runtime-reachable host (a container runtime is present) | 113 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
-| Inside the containment (`--network none`, no runtime reachable) | 110 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
+| Runtime-reachable host (a container runtime is present) | 114 | The three container-topology controls have a container to inspect: network mode, the attached networks, endpoints, port bindings, mounts, extra host entries, devices, namespaces, capabilities, security options, and the executed tree's digest. |
+| Inside the containment (`--network none`, no runtime reachable) | 111 | There is no runtime to inspect from inside, so those three controls do not execute; the enforced backend is `in-context`, and the probe still proves egress `none`. |
+
+The protected-producer suite is a separate set, and it is the same size everywhere
+because it needs only `git` and `python3`: `test_protected_lane.py` runs 77
+controls over the lane's executable lines, its recorded `git` argv, the pinned-change
+classification, the producer-presence refusal, the mismatch refusals and the
+cleanup bounds. `scripts/verify-attestation.sh` runs every suite and then asserts
+that the producer the policy names is declared by this tree and that no lane script
+checks the candidate out.
 
 The lane does not assert either figure. It reads the count each record's own log
 reports for the gate that produced it and prints "controls executed in this

@@ -9,6 +9,14 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The one candidate-binding event whose workflow definition comes from the base
+  # ref. That is what makes the protected producer below *protected content*: a
+  # candidate can add a job with the same name to its own diff, and this event
+  # would not run it. It carries no gate and no secret; the job is not a required
+  # check and no ruleset names it.
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [staging]
 
 permissions:
   contents: read
@@ -16,6 +24,12 @@ permissions:
 jobs:
   release-train-promotion:
     name: Release train promotion gate
+    # `pull_request` only. The `pull_request_target` trigger belongs to one job
+    # (the protected producer); every other job must not run on it, because on
+    # that event the default checkout is the base ref and a gate would verify the
+    # protected tree instead of the candidate while still reporting its required
+    # context green.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted release gate code
@@ -84,7 +98,7 @@ jobs:
 
   prerelease-readiness:
     name: Prerelease readiness (staging -> premain)
-    if: github.event.pull_request.base.ref == 'premain' && github.event.pull_request.head.ref == 'staging'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'premain' && github.event.pull_request.head.ref == 'staging'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,7 +111,7 @@ jobs:
 
   release-readiness:
     name: Release readiness (PR -> main)
-    if: github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,7 +124,7 @@ jobs:
 
   staging-readiness:
     name: Release readiness (PR -> staging)
-    if: github.event.pull_request.base.ref == 'staging'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +137,7 @@ jobs:
 
   version-alignment:
     name: Version alignment
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,7 +154,7 @@ jobs:
     # workflow, doc or record stales it. That is what keeps a tooling edit from
     # escaping the record.
     name: rubric
-    if: github.event.pull_request.base.ref == 'staging'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
     steps:
       # Two checkouts, because policy and proof are different things: the
@@ -222,7 +237,7 @@ jobs:
     # It executes no gate: the controls are the lane's own trust tests, not a
     # gate command, so no recorded gate is re-run or duplicated here.
     name: Evidence attestation (review-only)
-    if: github.event.pull_request.base.ref == 'staging'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -268,3 +283,103 @@ jobs:
           bash scripts/gov-attestation/run-review-only-lane.sh \
             --run-facts "${RUNNER_TEMP}/run-facts.json" \
             --run-attempt "${GITHUB_RUN_ATTEMPT}"
+
+  evidence-attestation-protected:
+    # The protected producer: the job `scripts/gov-attestation/attestation-policy.json`
+    # names as the one trust class that may authorize a merge
+    # (`.github/workflows/ci.yml#evidence-attestation-protected`).
+    #
+    # It is triggered by `pull_request_target`, which is the only candidate-binding
+    # event whose workflow definition comes from the *base* ref. That is the whole
+    # mechanism: the code that judges arrives from the protected ref, and the
+    # candidate arrives as fetched objects only. A candidate that adds a job with
+    # this name to its own diff changes nothing here, because a `pull_request` run
+    # is not this event and `run_readback.py` refuses a protected claim from one.
+    #
+    # What it does not do:
+    #
+    #   * it is not a required check, and no ruleset names it. It produces
+    #     evidence; it does not enforce a merge. Enabling it as an authority is a
+    #     separate, reviewed step that also touches the ruleset, and this job
+    #     cannot take it;
+    #   * it does not check the candidate out. There is no `git worktree`, no
+    #     clone and no second checkout: the producer exports the committed
+    #     candidate tree with `git archive` into a scratch workspace it owns, and
+    #     the consumer digests the candidate's pinned surface with `git cat-file`;
+    #   * it executes no gate. The controls it runs are the attestation lane's own
+    #     trust tests, and the plan they execute is the pinned one, inside a
+    #     no-egress container with no credentials.
+    #
+    # The pull request that lands this job moves pinned paths, so its own run is
+    # truthfully review-only. That is the classification working, not failing.
+    name: Evidence attestation (protected)
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.base.ref == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The protected ref, named explicitly, so the checkout is the tree this
+      # workflow's definition came from rather than a merge of it with the
+      # candidate. No credentials are persisted, and no secret is in scope.
+      - name: Checkout the protected lane
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/staging
+          fetch-depth: 2
+          persist-credentials: false
+      # The candidate as objects, never as a checkout. Nothing below resolves it
+      # to a path, and the producer reads it with `git archive` in a container.
+      - name: Fetch the candidate the pull request proposes
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          case "${PR_NUMBER}" in
+            ''|*[!0-9]*) echo "protected-lane: FAIL (the run names no pull request number)" >&2; exit 1 ;;
+          esac
+          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}"
+      - name: Run the execution-attestation controls
+        run: bash scripts/verify-attestation.sh
+      # The runner kind and the trust class are facts about the run, and GitHub's
+      # record of the run is the one description of it the candidate cannot edit.
+      # This is read before anything is attested, and the producer refuses a claim
+      # that disagrees with it.
+      - name: Read this run back and derive the runner kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # For `pull_request_target` the run's own head is the protected ref's head,
+          # so the candidate head arrives through the run's pull-request entry. The
+          # readback accepts that spelling and records it; the producer then binds
+          # the document to the candidate it names.
+          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/gov-attestation/run_readback.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --attempt "${GITHUB_RUN_ATTEMPT}" \
+            --head-sha "${CANDIDATE_HEAD}" \
+            --job-id "evidence-attestation-protected" \
+            --job-name "Evidence attestation (protected)" \
+            --out "${RUNNER_TEMP}/run-facts.json"
+      - name: Produce and verify the protected attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha }}
+          # An owned run directory outside the runner home, so the workspace can
+          # prove it kept the host home away from the executed command. The lane
+          # refuses a root it does not own, and deletes nothing recursively.
+          FACETHEORY_PROTECTED_ROOT: /tmp/facetheory-attestation-protected-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          bash scripts/gov-attestation/run-protected-lane.sh \
+            --run-facts "${RUNNER_TEMP}/run-facts.json" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --source-sha "${CANDIDATE_HEAD}" \
+            --source-ref "refs/pull/${PR_NUMBER}/head"

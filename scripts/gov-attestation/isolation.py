@@ -167,6 +167,12 @@ SHELL_PROGRAMS = {"sh", "bash", "dash", "zsh", "ksh", "csh", "fish", "cmd", "pow
 HOST_HOME_SENTINEL = ".facetheory-attestation-host-home-sentinel"
 CREDENTIAL_SENTINEL_LABEL = "SYNTHETICCANA6RY-CREDENTIAL-SENTINEL"
 
+# The prefix every workspace this harness creates carries, and the only name
+# shape `remove_workspace` will remove. It is a constant rather than a literal in
+# two places so the directory that is created and the directory that may be
+# deleted cannot drift apart.
+WORKSPACE_PREFIX = "facetheory-attestation-work-"
+
 
 class IsolationError(Exception):
     """A refused plan or an isolation invariant that did not hold."""
@@ -1972,7 +1978,7 @@ def prepare_workspace(root: Path, host_home: Path, *, repo: Path, head_sha: str)
         "the workspace root must not be the checkout, so an uncommitted edit cannot be executed",
     )
     candidate.mkdir(parents=True, exist_ok=True)
-    workspace = Path(tempfile.mkdtemp(prefix="facetheory-attestation-work-", dir=candidate))
+    workspace = Path(tempfile.mkdtemp(prefix=WORKSPACE_PREFIX, dir=candidate))
     home = workspace / ".home"
     tmpdir = workspace / ".tmp"
     logs = workspace / ".logs"
@@ -2179,7 +2185,34 @@ def execute_plan(
 
 
 def remove_workspace(workspace: Path) -> None:
-    shutil.rmtree(workspace, ignore_errors=True)
+    """Remove a workspace this module created, and nothing else.
+
+    Cleanup is where a run can do the most damage, so it is held to facts rather
+    than to a caller's memory. The only tree that may be removed recursively is a
+    directory `prepare_workspace` itself created: a `mkdtemp` whose name carries
+    this module's prefix. A repository root, a host home, a filesystem root or any
+    ref-derived path is refused by name instead of being trusted to be something
+    the caller owns - a mistaken or injected argument must not be able to turn a
+    cleanup step into a deletion of someone's checkout.
+    """
+    resolved = Path(workspace).resolve()
+    home = host_home()
+    require(
+        resolved != Path(resolved.anchor),
+        "workspace-removal-refused",
+        f"{resolved} is a filesystem root; refusing to remove it",
+    )
+    require(
+        resolved != home and resolved not in home.parents,
+        "workspace-removal-refused",
+        f"{resolved} is the host home or above it; refusing to remove it",
+    )
+    require(
+        resolved.name.startswith(WORKSPACE_PREFIX),
+        "workspace-removal-refused",
+        f"{resolved} was not created by {WORKSPACE_PREFIX}*; refusing to remove it",
+    )
+    shutil.rmtree(resolved, ignore_errors=True)
 
 
 def host_home() -> Path:

@@ -137,7 +137,10 @@ PY
 )" || fail "protected-ref-unresolvable: ${protected_ref} is not observable in this checkout; fetch it before running the lane"
 
 mkdir -p "${bundle}" "${work_root}"
-rm -rf "${bundle:?}/attestation.json" "${bundle:?}/manifest.json" "${bundle:?}/execution.json"
+# Named artifacts from an earlier attempt, one file at a time and without a
+# recursive flag: the only thing attributed to a previous run is a file this lane
+# writes, so a cleanup step can never become the deletion of a directory.
+rm -f "${bundle:?}/attestation.json" "${bundle:?}/manifest.json" "${bundle:?}/execution.json"
 
 producer_args=(
   --plan "${plan}"
