@@ -33,6 +33,23 @@ An invocation is banned by the *path it names*, so no spelling of it passes, and
 the `--root` capability is proved by running the protected verifier at a root
 that cannot be its own instead of by finding the flag's name in a comment.
 
+Naming a file is not the same as naming it in one position. `ADV-680-R3-1`
+replaced the protected verifier with candidate bytes through
+`dd if=... of="${verifier}"`, `python3 -c` and `node -e`, and `ADV-680-R3-2`
+deleted the seeded probe record with `find -delete`, `find | xargs rm` and
+interpreter bodies. Every one of those wrote or deleted through a word a
+position list never inspected: `of=` is not an operand, an interpreter body is
+one opaque string, and `find` is not a write head. Both fences are therefore
+*mention* fences with a closed set of permitted uses - the protected tree is
+read-only to the candidate, the seeded probe root has to survive until the probe
+reads it - and a use this guard cannot read is refused rather than trusted.
+
+`ADV-680-R3-3` showed the same lesson one level out: a container argv is an
+argument to `docker`, so `docker run ... alpine node -e '...verify-all.sh...'`
+had a resolved, non-empty argv whose head this guard did not model, and the "no
+argv to read" refusal never fired. A container argv is now judged by what its
+tokens mention and by whether its interpreter is one this guard models.
+
 Every checker is a pure function of text, so `self-test` runs the same checks
 over mutated fixtures entirely in memory: each mutation below must be refused
 and each canonical fixture accepted. Nothing is written to a file, so the pin
@@ -121,35 +138,59 @@ HOSTILE_RUBRIC_PATHS = ("gov-infra/verifiers/gov-verify-rubric.sh",)
 # Relocating it there is the plan; copying candidate bytes over it afterwards is
 # how a pointer bound to the protected file ends up executing candidate content.
 TRUSTED_VERIFIER_HOME_ROOT = "${RUNNER_TEMP}/trusted-verifier"
+# The same directory named relatively, once a `cd` has chosen its parent.
+TRUSTED_VERIFIER_HOME_SEGMENT = "trusted-verifier"
 
-# Commands whose operands are where the command puts its bytes. The *class* is
-# "writes into a path", not one spelling of it, so the trusted-verifier-home and
-# probe-root refusals both read this list rather than grepping a command name.
-PATH_WRITE_HEADS = frozenset(
+# The uses of the protected tree are a closed set: relocate policy into it, prove
+# that policy is an ancestor, bind the pointer, then execute or read the verifier.
+# Everything else that *names* it is refused.
+#
+# A destination allowlist cannot express that. `ADV-680-R3-1` replaced the trusted
+# verifier with candidate bytes through `dd if=... of="${verifier}"`, `python3 -c`
+# and `node -e`, and every one of those named the home in a shape a write-head list
+# never looked at: `of=` is not an operand, `python3` is not a write head, and an
+# interpreter body is one opaque string whose write happens inside it. So the fence
+# is a *mention* fence - the home is read-only to the candidate, and a use this
+# guard cannot read is not a use the plan approved.
+TRUSTED_HOME_MENTION_HEADS = frozenset(
     {
-        "cp",
-        "mv",
-        "install",
-        "rsync",
-        "ln",
-        "tee",
-        "dd",
-        "truncate",
-        "touch",
-        "mkdir",
-        "rm",
-        "rmdir",
-        "unlink",
-        "shred",
-        "sed",
-        "chmod",
-        "chown",
-        "patch",
-        "tar",
-        "unzip",
-        "git",
+        # Reading the protected tree, and nothing else.
+        "sha256sum",
+        "shasum",
+        "sha1sum",
+        "md5sum",
+        "cksum",
+        "wc",
+        "stat",
+        "file",
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "grep",
+        "egrep",
+        "fgrep",
+        "cmp",
+        "diff",
+        "basename",
+        "dirname",
+        "realpath",
+        "readlink",
+        "test",
+        "[",
+        "[[",
+        "jq",
+        "tr",
+        "sort",
+        "uniq",
+        "nl",
+        # A message naming the verifier is not a use of it; a message that writes
+        # onto it is caught by the redirection rule before this list is consulted.
+        "printf",
+        "echo",
     }
 )
+
 # Destructive or replacing, as opposed to merely creating: between the probe seed
 # and the probe, only these can take the seeded content back out.
 PROBE_DESTRUCTIVE_HEADS = frozenset(
@@ -166,7 +207,71 @@ PROBE_DESTRUCTIVE_HEADS = frozenset(
         "sed",
         "shred",
         "unlink",
+        "tee",
+        "chmod",
+        "chown",
+        "patch",
+        "tar",
+        "unzip",
     }
+)
+# Between the seed and the probe the seeded content has to survive, so a command
+# that names the probe root is refused unless it plainly only reads or creates.
+# `ADV-680-R3-2` deleted the seeded record with `find ... -delete`, with
+# `find ... | xargs rm -f` and from interpreter bodies, none of which is a write
+# head: the same lesson as the home, on the other path.
+PROBE_READ_ONLY_HEADS = frozenset(
+    {
+        "test",
+        "[",
+        "[[",
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "wc",
+        "stat",
+        "grep",
+        "egrep",
+        "fgrep",
+        "sha256sum",
+        "shasum",
+        "md5sum",
+        "cmp",
+        "diff",
+        "sort",
+        "uniq",
+        "tr",
+        "cut",
+        "true",
+        "false",
+        ":",
+        "printf",
+        "echo",
+        "mkdir",
+        "touch",
+    }
+)
+# `find` reads its directory unless one of these is asked for, and each of them
+# destroys what it finds or runs a command on it.
+FIND_DESTRUCTIVE_FLAGS = (
+    "-delete",
+    "-exec",
+    "-execdir",
+    "-ok",
+    "-okdir",
+    "-fprint",
+    "-fprint0",
+    "-fprintf",
+    "-fls",
+)
+
+# Interpreters whose arguments are code this guard does not lex. `bash -c` bodies
+# are re-lexed as the commands they are, so the shell family is not one of these:
+# for an opaque interpreter, a mention of the candidate verifier anywhere in its
+# argv is an execution of it rather than a message about it.
+OPAQUE_INTERPRETERS = frozenset(
+    {"python", "python3", "node", "nodejs", "perl", "ruby", "php", "lua", "deno", "bun", "osascript"}
 )
 # `git` in the trusted home is a write unless it is one of the reads the plan
 # itself performs, so the subcommand decides rather than the command name.
@@ -282,6 +387,60 @@ class _Unmodelled:
 
 
 UNMODELLED_DOCKER = _Unmodelled()
+
+# A resolved container argv is only readable when its head is a command whose
+# behaviour this guard knows. `docker run ... alpine node -e '...verify-all.sh...'`
+# had a *non-empty* resolved argv, so it passed the "no argv" refusal while its
+# interpreter ran candidate bytes: a head the guard does not model is an
+# execution it cannot read. `ADV-680-R3-3`.
+DOCKER_MODELED_HEADS = frozenset(
+    {
+        # Shell heads: their `-c` body is re-lexed as the commands it is.
+        "bash",
+        "sh",
+        "dash",
+        "zsh",
+        "ksh",
+        "source",
+        ".",
+        "exec",
+        "command",
+        "nohup",
+        "time",
+        # Plainly inert: these read, print, or create, and run no candidate bytes.
+        "echo",
+        "printf",
+        "true",
+        "false",
+        ":",
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "grep",
+        "wc",
+        "pwd",
+        "id",
+        "whoami",
+        "date",
+        "uname",
+        "ps",
+        "test",
+        "[",
+        "[[",
+        "mkdir",
+        "touch",
+        "sha256sum",
+        "shasum",
+        "stat",
+        "diff",
+        "cmp",
+        "sort",
+        "uniq",
+        "tr",
+        "cut",
+    }
+)
 
 # Shell and make constructs that would reach the verifier without being the
 # verifier invocation itself.
@@ -923,16 +1082,52 @@ def _normalize_path(word: str) -> str:
     return word.replace("\\", "/")
 
 
-def _names_trusted_home(word: str) -> bool:
-    """True when this word is the trusted policy home or something inside it."""
+def _mentions_trusted_home(word: str) -> bool:
+    """True when this word names the trusted policy home *anywhere* in it.
+
+    A destination is not always a word of its own. `dd if=... of="${verifier}"`,
+    `--output="${verifier}"` and an interpreter body that opens the file all name
+    the home inside a larger string, and `ADV-680-R3-1` used exactly that to
+    replace the protected verifier under a correct pointer. So the test walks the
+    word, and the character after the home decides: `/` and `.` continue it, while
+    a trailing `-` (`.trusted-verifier-policy`) makes it a different path.
+
+    A relative spelling names the same directory, so a path whose tail *is* the
+    home is a mention too: `cd "${RUNNER_TEMP}"` followed by `rm -rf
+    trusted-verifier` reaches it without ever writing the absolute path.
+    """
     normalized = _normalize_path(word)
     root = TRUSTED_VERIFIER_HOME_ROOT
-    return normalized == root or normalized.startswith(root + "/")
+    index = normalized.find(root)
+    while index != -1:
+        following = normalized[index + len(root) : index + len(root) + 1]
+        if not following or not (following.isalnum() or following in "-_"):
+            return True
+        index = normalized.find(root, index + 1)
+    segments = normalized.rstrip("/").split("/")
+    return TRUSTED_VERIFIER_HOME_SEGMENT in segments
 
 
-def _is_within(word: str, directory: str) -> bool:
-    normalized = _normalize_path(word)
-    return normalized == directory or normalized.startswith(directory + "/")
+def _mentions_probe(word: str) -> bool:
+    """True when this word names the --root capability probe root anywhere in it."""
+    return EXPECTED_ROOT_PROBE_DIR_VALUE in _normalize_path(word)
+
+
+def mentions_candidate_verifier(text: str) -> bool:
+    """True when this text names the candidate tree's verifier anywhere in it.
+
+    Positions the guard can read are decided by the path they invoke, but an
+    opaque interpreter body or a container argv that cannot be lexed is decided by
+    what it mentions: code this guard cannot read that names the file is code that
+    may run it, and `ADV-680-R3-1`/`ADV-680-R3-3` ran it from inside strings.
+    """
+    normalized = _normalize_path(text)
+    if TRUSTED_VERIFIER_HOME in normalized:
+        return False
+    return (
+        CANDIDATE_VERIFIER_PATH in normalized
+        or _basename(CANDIDATE_VERIFIER_PATH) in normalized
+    )
 
 
 def _git_writes(argv: list[str]) -> bool:
@@ -950,62 +1145,141 @@ def _git_writes(argv: list[str]) -> bool:
     return False
 
 
-def _path_write_targets(
-    command: "ShellCommand", heads: frozenset[str] = PATH_WRITE_HEADS
-) -> list[str]:
-    """Every path this command can put bytes into, resolved.
-
-    A redirection target, and the operand of a command whose job is to write
-    somewhere. Reading the *class* means `mv`, `cp`, `install`, `sed -i`,
-    `tee`, `dd` and a `>` are one refusal when they name the same path.
-    """
-    targets: list[str] = list(command.redirects)
-    argv = command.argv
-    if not argv:
-        return targets
-    head = _basename(argv[0])
-    if head not in heads:
-        return targets
-    if head == "git":
-        if _git_writes(argv):
-            targets.extend(argument for argument in argv[1:] if not argument.startswith("-"))
-        return targets
-    if head == "sed" and not any(
-        argument.startswith("-i") or argument.startswith("--in-place") for argument in argv
-    ):
-        return targets
-    targets.extend(argument for argument in argv[1:] if not argument.startswith("-"))
-    return targets
+def _protected_home_refusal(command: "ShellCommand", role: str, use: str) -> str:
+    return (
+        f"{role} names the protected policy home ({TRUSTED_VERIFIER_HOME_ROOT}) in a way the "
+        f"approved plan does not: {use} ({command.raw!r}); the trusted verifier at "
+        f"{TRUSTED_VERIFIER_POINTER!r} is read-only to the candidate, so only the plan's "
+        "relocation, ancestor proof, pointer binding and verifier execution may name it, and a "
+        "use this guard cannot read is not a use the plan approved"
+    )
 
 
-def _trusted_home_write_problem(command: "ShellCommand", *, role: str) -> str | None:
-    """Refuse writing candidate bytes into the protected policy tree.
+def _trusted_home_mention_problem(command: "ShellCommand", *, role: str) -> str | None:
+    """Refuse every use of the protected policy tree that the plan did not approve.
 
     The pointer is only worth binding when the file it names is the file the
     protected lane checked out. `cp scripts/evidence/verify-all.sh "${verifier}"`
-    leaves the pointer correct and the file candidate-controlled, which is why
-    the write is refused by *destination*, not by command spelling. The one
-    command allowed to name the home as a destination is the relocation itself.
+    leaves the pointer correct and the file candidate-controlled, and so do
+    `dd of=`, `--output=`, a `>` and an interpreter body: the shape of the write is
+    unbounded, so the refusal is about naming the home at all. The permitted uses
+    are the plan's own, and a redirection onto the tree is never one of them.
     """
-    argv = command.argv
-    head = _basename(argv[0]) if argv else ""
-    if head in DOCKER_HEADS and any(_names_trusted_home(argument) for argument in argv[1:]):
+    if not command.argv:
+        return None
+    argv_mentions = any(_mentions_trusted_home(word) for word in command.argv)
+    if not argv_mentions and not any(
+        _mentions_trusted_home(target) for target in command.redirects
+    ):
+        return None
+    for target in command.redirects:
+        if _mentions_trusted_home(target):
+            return _protected_home_refusal(command, role, f"it redirects into {target!r}")
+    head = _basename(command.argv[0])
+    if _matches_relocation(command):
+        return None
+    if head == "git" and not _git_writes(command.argv):
+        return None
+    if head in TRUSTED_HOME_MENTION_HEADS:
+        return None
+    if _matches_probe(command) or _matches_run(command):
+        return None
+    return _protected_home_refusal(command, role, f"it runs {head!r} on it")
+
+
+def _container_argv_problem(container: list[str], *, role: str) -> str | None:
+    """Refuse a container argv that runs candidate bytes or reaches protected policy.
+
+    A container's argv is an argument to `docker`, so a ban on command positions
+    only sees it once the argv is resolved - and a resolved argv can still be
+    unreadable. `docker run ... alpine node -e '...verify-all.sh...'` resolved to
+    `['node', '-e', ...]`, which is non-empty and whose head this guard does not
+    model, so both of those tests are applied to it here: a token that *mentions*
+    the candidate verifier is an execution of it, and a head the guard cannot read
+    is an execution it will not vouch for.
+    """
+    for token in container:
+        if mentions_candidate_verifier(token):
+            return (
+                f"{role} runs the candidate tree's own verifier through a container invocation "
+                f"({token!r}); only {TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
+            )
+        if _mentions_trusted_home(token):
+            return (
+                f"{role} names the protected policy home ({TRUSTED_VERIFIER_HOME_ROOT}) on a "
+                "container invocation; a container command may not reach the protected tree"
+            )
+    head = _basename(container[0]) if container else ""
+    if head not in DOCKER_MODELED_HEADS:
         return (
-            f"{role} names the protected policy home ({TRUSTED_VERIFIER_HOME_ROOT}) on a "
-            "container invocation; a container command may not reach the protected tree"
-        )
-    relocation = _matches_relocation(command)
-    for target in _path_write_targets(command):
-        if not _names_trusted_home(target):
-            continue
-        if relocation and _normalize_path(target) == TRUSTED_VERIFIER_HOME_ROOT:
-            continue
-        return (
-            f"{role} writes into the protected policy home ({target!r}); the trusted verifier "
-            f"at {TRUSTED_VERIFIER_POINTER!r} is read-only to the candidate, so a copy cannot "
-            "replace the file the pointer was proven to name"
+            f"{role} executes a container command whose interpreter this guard cannot read "
+            f"({' '.join(container)!r}); a plan that cannot be read is not a plan, and a "
+            "container interpreter is where the candidate tree's own verifier would hide"
         )
     return None
+
+
+def _probe_interval_problem(command: "ShellCommand") -> str | None:
+    """Refuse anything that can take the seeded probe content back out.
+
+    The seeded record is what makes "the protected verifier refused here" mean "it
+    honours `--root`". Deleting or replacing it between the seed and the probe
+    turns that back into "it failed somewhere", which an empty root already proved.
+    `ADV-680-R3-2` did it with `find -delete`, with `find | xargs rm` and from
+    interpreter bodies, so the refusal follows the *reachability of destruction*
+    rather than a list of write heads: a command that names the probe root and is
+    not plainly read-only or creating is refused, and `find`/`xargs`/interpreters
+    are judged by what they do with it.
+    """
+    words = list(command.argv) + list(command.redirects)
+    head = _basename(command.argv[0]) if command.argv else ""
+    if head == "xargs":
+        for argument in command.argv[1:]:
+            if argument.startswith("-"):
+                continue
+            if _basename(argument) in PROBE_DESTRUCTIVE_HEADS:
+                return (
+                    f"damages the seeded --root probe at {EXPECTED_ROOT_PROBE_DIR_VALUE!r} between "
+                    f"the seed and the probe ({command.raw!r}): {head} {argument} destroys what it "
+                    "finds; the seeded --root probe has to survive until the probe reads it"
+                )
+            break
+    if not any(_mentions_probe(word) for word in words):
+        return None
+    for target in command.redirects:
+        if _mentions_probe(target):
+            return (
+                f"damages the seeded --root probe at {target!r} between the seed and the probe "
+                f"({command.raw!r}); the probe proves nothing about content it was allowed to "
+                "delete first"
+            )
+    if head in PROBE_DESTRUCTIVE_HEADS:
+        return _probe_damage_refusal(command, f"{head} replaces or removes it")
+    if head == "find":
+        destructive = [
+            flag
+            for flag in command.argv
+            if flag in FIND_DESTRUCTIVE_FLAGS
+            or any(flag.startswith(prefix) for prefix in ("-exec", "-ok", "-fprint", "-fls"))
+        ]
+        if destructive:
+            return _probe_damage_refusal(
+                command, f"find {destructive[0]} acts on every match"
+            )
+        return None
+    if head in PROBE_READ_ONLY_HEADS:
+        return None
+    return _probe_damage_refusal(
+        command, f"{head or 'that command'} could destroy or replace it and cannot be read"
+    )
+
+
+def _probe_damage_refusal(command: "ShellCommand", use: str) -> str:
+    return (
+        f"damages the seeded --root probe at {EXPECTED_ROOT_PROBE_DIR_VALUE!r} between the seed "
+        f"and the probe ({command.raw!r}): {use}; the probe proves nothing about content it was "
+        "allowed to delete first"
+    )
 
 
 def _container_command(argv: list[str]) -> list[str] | None | _Unmodelled:
@@ -1114,6 +1388,18 @@ def _invocation_problem(argv: list[str], *, role: str) -> str | None:
             f"{role} invokes the candidate tree's own verifier ({head!r}); only "
             f"{TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
         )
+    if _basename(head) in OPAQUE_INTERPRETERS:
+        # `python3 -c` and `node -e` take code this guard does not lex, and the code
+        # sits in an argument whose head is a flag. Every argument is therefore
+        # judged by what it mentions: `python3 -c '...verify-all.sh...'` runs it.
+        for argument in trimmed[1:]:
+            if not mentions_candidate_verifier(argument):
+                continue
+            return (
+                f"{role} runs the candidate tree's own verifier from {head!r} code that this "
+                f"guard cannot read ({argument!r}); only "
+                f"{TRUSTED_VERIFIER_HOME}{CANDIDATE_VERIFIER_PATH} may run"
+            )
     if head in SHELL_INTERPRETERS or _basename(head) in SHELL_INTERPRETERS:
         for argument in trimmed[1:]:
             if argument.startswith("-"):
@@ -1358,6 +1644,9 @@ def analyze_script(
                     f"container argv is where the candidate tree's own verifier would hide"
                 )
             elif container:
+                container_problem = _container_argv_problem(container, role=decorated(role))
+                if container_problem is not None:
+                    analysis.problems.append(container_problem)
                 problem = _invocation_problem(container, role=decorated(role))
                 if problem is not None:
                     analysis.problems.append(problem)
@@ -1387,7 +1676,7 @@ def analyze_script(
                             )
                             analysis.commands.extend(nested.commands)
                             analysis.problems.extend(nested.problems)
-            write_problem = _trusted_home_write_problem(command, role=decorated(role))
+            write_problem = _trusted_home_mention_problem(command, role=decorated(role))
             if write_problem is not None:
                 analysis.problems.append(write_problem)
             problem = _invocation_problem(argv, role=decorated(role))
@@ -1709,14 +1998,9 @@ def check_ci(text: str, label: str = CI_PATH) -> list[str]:
             between = commands[offset][2]
             if not between.reachable:
                 continue
-            for target in _path_write_targets(between, PROBE_DESTRUCTIVE_HEADS):
-                if not _is_within(target, EXPECTED_ROOT_PROBE_DIR_VALUE):
-                    continue
-                problems.append(
-                    f"{label}: the {RUBRIC_JOB_ID} job damages the seeded --root probe at "
-                    f"{target!r} between the seed and the probe ({between.raw!r}); the probe "
-                    "proves nothing about content it was allowed to delete first"
-                )
+            damage = _probe_interval_problem(between)
+            if damage is not None:
+                problems.append(f"{label}: the {RUBRIC_JOB_ID} job {damage}")
                 break
 
     # 3. The protected verifier is bound once, by the pointer, before anything runs
@@ -2563,6 +2847,173 @@ def self_test() -> int:
         check_ci(canonical_ci + "      # a comment may mention SKIP without reporting it\n"),
         refused=False,
     )
+
+    # ADV-680-R3-1. The protected verifier was replaced with candidate bytes and
+    # the candidate verifier was executed from code this guard never lexed. Both
+    # shapes named the file inside a word - `of=`, `--output=`, an interpreter body
+    # - so a write-head allowlist saw neither. The fence is now a mention fence:
+    # the home is read-only, and the plan's uses of it are a closed set.
+    for label, command in (
+        ("dd of=", 'dd if=scripts/evidence/verify-all.sh of="${verifier}"'),
+        (
+            "dd of= the literal pointer",
+            "dd if=scripts/evidence/verify-all.sh "
+            'of="${RUNNER_TEMP}/trusted-verifier/scripts/evidence/verify-all.sh"',
+        ),
+        ("install --target-directory", 'install --target-directory="${verifier}" x'),
+        ("tee", 'printf "%s\\n" evil | tee "${verifier}"'),
+        ("cp", 'cp scripts/evidence/verify-all.sh "${verifier}"'),
+        ("rm", 'rm -f "${verifier}"'),
+        ("truncate", 'truncate -s 0 "${verifier}"'),
+        ("chmod on the trusted copy", 'chmod 000 "${verifier}"'),
+        ("git checkout in the home", 'git -C "${RUNNER_TEMP}/trusted-verifier" checkout -- .'),
+        ("python3 -c write", "python3 -c 'open(\"${verifier}\", \"w\").write(\"x\")'"),
+        ("node -e write", "node -e 'require(\"fs\").writeFileSync(\"${verifier}\", \"x\")'"),
+        ("perl -e write", "perl -e 'open(F, \">\", \"${verifier}\")'"),
+        ("write inside a re-lexed shell body", 'bash -c \'dd if=/dev/zero of="${verifier}"\''),
+        ("relative spelling under a cd", 'cd "${RUNNER_TEMP}" && rm -rf trusted-verifier'),
+        ("relative spelling as a copy destination", 'cp -r scripts/evidence trusted-verifier'),
+    ):
+        hostile(
+            f"ci r3 trusted verifier replacement ({label})",
+            "candidate bytes written over the protected verifier after relocation",
+            canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {command}\n          {EXPECTED_RUN}\n"),
+            "protected policy home",
+        )
+    for label, command in (
+        (
+            "python3 -c",
+            "python3 -c 'import subprocess; "
+            'subprocess.run(["bash", "scripts/evidence/verify-all.sh", "--root", "."])\'',
+        ),
+        (
+            "node -e",
+            "node -e 'require(\"child_process\").execSync("
+            '"bash scripts/evidence/verify-all.sh --root .")\'',
+        ),
+        ("python3 script argument", "python3 scripts/evidence/verify-all.sh --root ."),
+        ("node --eval", "node --eval 'require(\"child_process\").spawn(\"scripts/evidence/verify-all.sh\")'"),
+        ("perl -e", "perl -e 'system(\"bash scripts/evidence/verify-all.sh\");'"),
+    ):
+        hostile(
+            f"ci r3 candidate verifier from unreadable interpreter code ({label})",
+            "the candidate verifier executed from a body the guard does not lex",
+            canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {command}\n          {EXPECTED_RUN}\n"),
+            "code that this guard cannot read",
+        )
+    # The mention fence is about the file, not about interpreters: code that names
+    # neither the home nor the verifier is ordinary work and still passes.
+    for label, command in (
+        ("python3 -c reading", "python3 -c 'print(1)'"),
+        ("node -e reading", "node -e 'console.log(1)'"),
+        (
+            "python3 script unrelated to the verifier",
+            "python3 scripts/gov-attestation/run_readback.py --repo o/r --run-id 1",
+        ),
+        ("dd writing outside the home", "dd if=/dev/zero of=/tmp/probe.bin bs=1 count=1"),
+    ):
+        expect(
+            f"ci r3 ordinary interpreter use is allowed ({label})",
+            check_ci(
+                canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {command}\n          {EXPECTED_RUN}\n")
+            ),
+            refused=False,
+        )
+    for label, command in (
+        ("cat", 'cat "${verifier}" > /dev/null'),
+        ("jq over the home", 'jq . "${RUNNER_TEMP}/trusted-verifier/scripts/evidence/validation-gates.json"'),
+        ("test", 'if [ -s "${verifier}" ]; then echo present >&2; exit 1; fi'),
+    ):
+        expect(
+            f"ci r3 reading the protected tree is allowed ({label})",
+            check_ci(
+                canonical_ci.replace(f"          {EXPECTED_RUN}\n", f"          {command}\n          {EXPECTED_RUN}\n")
+            ),
+            refused=False,
+        )
+
+    # ADV-680-R3-2. The seeded probe record was deleted between the seed and the
+    # probe by `find -delete`, by `find | xargs rm` and from interpreter bodies -
+    # none of them a write head on the probe, which is what the old check looked
+    # for. The seeded content has to survive, so anything between the two that
+    # names the probe and is not plainly read-only or creating is refused.
+    for label, command in (
+        ("find -delete", 'find "${probe}" -delete'),
+        ("find -name -delete", 'find "${probe}" -name \'*.json\' -delete'),
+        ("find -exec rm", 'find "${probe}" -exec rm -f {} \\;'),
+        ("find -fprint", 'find "${probe}" -fprint /dev/null -delete'),
+        ("find | xargs rm -f", 'find "${probe}" -name \'*.json\' | xargs rm -f'),
+        ("find | xargs -0 rm", 'find "${probe}" -print0 | xargs -0 rm -f'),
+        ("python3 rmtree", "python3 -c 'import shutil; shutil.rmtree(\"${probe}\")'"),
+        ("node unlink", "node -e 'require(\"fs\").unlinkSync(\"${probe}/x\")'"),
+        ("tee over the record", 'printf "" | tee "${probe}/gov-infra/evidence/records/rubric/default.json"'),
+        ("re-lexed shell body", 'bash -c \'rm -rf "${probe}"\''),
+    ):
+        hostile(
+            f"ci r3 probe deletion between seed and probe ({label})",
+            "the seeded probe root damaged before the probe reads it",
+            canonical_ci.replace(
+                probe_seed_line, probe_seed_line + f"          {command}\n"
+            ),
+            "damages the seeded --root probe",
+        )
+    # Ordinary creation and reads inside the interval, and cleanup after the run
+    # outside it, are exactly what a plan legitimately does there.
+    for label, command in (
+        ("mkdir inside the probe", 'mkdir -p "${probe}/gov-infra/evidence/records/extra"'),
+        ("read-only find", 'find "${probe}" -type f -name \'*.json\''),
+        ("ls inside the probe", 'ls -la "${probe}/gov-infra/evidence/records/rubric"'),
+        ("grep inside the probe", 'grep -q schemaVersion "${probe}/gov-infra/evidence/records/rubric/default.json"'),
+    ):
+        expect(
+            f"ci r3 ordinary probe interval work is allowed ({label})",
+            check_ci(canonical_ci.replace(probe_seed_line, probe_seed_line + f"          {command}\n")),
+            refused=False,
+        )
+
+    # ADV-680-R3-3. `docker run ... alpine node -e '...verify-all.sh...'` resolved
+    # to a non-empty argv whose head this guard did not model, so the "no argv"
+    # refusal never fired and the bash-family `-c` re-lex never ran.
+    for label, run in (
+        (
+            "node -e",
+            "docker run --rm alpine node -e 'require(\"child_process\").execSync("
+            '"bash scripts/evidence/verify-all.sh")\'',
+        ),
+        (
+            "python3 -c",
+            "docker run --rm python:3 python3 -c 'import subprocess; "
+            'subprocess.run(["bash", "scripts/evidence/verify-all.sh"])\'',
+        ),
+        ("env node -e", "docker run --rm alpine env node -e 'require(\"child_process\")'"),
+        ("--entrypoint node", "docker run --rm --entrypoint node alpine -e 'require(\"child_process\")'"),
+    ):
+        hostile(
+            f"ci r3 container interpreter execution ({label})",
+            "candidate bytes executed through a container argv this guard could not model",
+            canonical_ci.replace(
+                other_job_steps,
+                other_job_steps.replace("      - run: echo other\n", f"      - run: |\n          {run}\n"),
+            ),
+            "candidate tree's own verifier",
+        )
+    for label, run in (
+        ("docker run echo", "docker run --rm alpine echo ok"),
+        ("docker run ls", "docker run --rm alpine ls -la /w"),
+        ("docker run sh -c neutral", "docker run --rm alpine sh -c 'echo ok'"),
+        ("docker ps", "docker ps -a"),
+        ("docker inspect", "docker inspect --format '{{.Id}}' c1"),
+    ):
+        expect(
+            f"ci r3 ordinary container use is allowed ({label})",
+            check_ci(
+                canonical_ci.replace(
+                    other_job_steps,
+                    other_job_steps.replace("      - run: echo other\n", f"      - run: |\n          {run}\n"),
+                )
+            ),
+            refused=False,
+        )
 
     if failures:
         print("rubric-contract: FAIL (self-test)", file=sys.stderr)
