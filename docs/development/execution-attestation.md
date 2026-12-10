@@ -14,6 +14,11 @@ candidate moves no pinned path. It is **not** a required check, no ruleset names
 it, and its own pull request is review-only because it moves pinned paths.
 Nothing on this page authorizes a merge, deploy or release by itself.
 
+The row/finding join, the suites the verification closeout re-ran, and the
+dispositions carried forward — including the skipped plain-event shadow context
+that must not be mistaken for the real protected run — are recorded in the
+[execution-attestation closeout](/development/execution-attestation-closeout/).
+
 ## What the lane adds over the verified-once model
 
 [Validation evidence](/development/validation-evidence/) is record-based: a gate
