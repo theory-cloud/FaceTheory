@@ -50,6 +50,17 @@ had a resolved, non-empty argv whose head this guard did not model, and the "no
 argv to read" refusal never fired. A container argv is now judged by what its
 tokens mention and by whether its interpreter is one this guard models.
 
+Two mention fences only hold if they are the same fence. `ADV-680-R4-1` deleted
+the seeded probe record through spellings the protected-home fence already
+refused - bare `$RUNNER_TEMP`, `cd "${RUNNER_TEMP}" && rm -rf
+root-capability-probe`, the escaped `root\\-capability\\-probe`, and `node -e` /
+`python3 -c` bodies joining `RUNNER_TEMP` to the segment at runtime - because the
+probe fence compared one absolute braced string. One directory, several
+spellings: both fences now resolve them identically, and the escapes and variable
+forms a shell consumes are matched rather than the single spelling the plan
+happens to write. A path assembled from character codes remains outside static
+text, which both fences state instead of implying they cover it.
+
 Every checker is a pure function of text, so `self-test` runs the same checks
 over mutated fixtures entirely in memory: each mutation below must be refused
 and each canonical fixture accepted. Nothing is written to a file, so the pin
@@ -120,6 +131,13 @@ TRACKED_VERIFIER_VARIABLE = "verifier"
 # re-verifies its own, valid, records) is refused.
 EXPECTED_ROOT_PROBE_DIR = 'probe="${RUNNER_TEMP}/root-capability-probe"'
 EXPECTED_ROOT_PROBE_DIR_VALUE = "${RUNNER_TEMP}/root-capability-probe"
+# The same directory named relatively, escaped, or joined at runtime - the
+# spellings `ADV-680-R4-1` used to delete the seeded record the probe proves.
+ROOT_PROBE_SEGMENT = "root-capability-probe"
+# One variable, two spellings. The plan writes `${RUNNER_TEMP}`; a hostile
+# command may write `$RUNNER_TEMP` and reach the same directory.
+BARE_RUNNER_TEMP = "$RUNNER_TEMP"
+BRACED_RUNNER_TEMP = "${RUNNER_TEMP}"
 EXPECTED_ROOT_PROBE_RUN = 'bash "${verifier}" --root "${probe}"'
 # Policy the candidate does not descend from cannot be the policy this candidate
 # was reviewed under.
@@ -219,7 +237,9 @@ PROBE_DESTRUCTIVE_HEADS = frozenset(
 # that names the probe root is refused unless it plainly only reads or creates.
 # `ADV-680-R3-2` deleted the seeded record with `find ... -delete`, with
 # `find ... | xargs rm -f` and from interpreter bodies, none of which is a write
-# head: the same lesson as the home, on the other path.
+# head: the same lesson as the home, on the other path. `ADV-680-R4-1` then
+# deleted it by *spelling* the root differently, so "names the probe root" is
+# decided by the same `_mentions_fenced_path` the protected home uses.
 PROBE_READ_ONLY_HEADS = frozenset(
     {
         "test",
@@ -1082,35 +1102,114 @@ def _normalize_path(word: str) -> str:
     return word.replace("\\", "/")
 
 
-def _mentions_trusted_home(word: str) -> bool:
-    """True when this word names the trusted policy home *anywhere* in it.
+def _continues_name(character: str) -> bool:
+    """True when this character could still be part of the path name it follows."""
+    return bool(character) and (character.isalnum() or character in "-_")
+
+
+def _mention_variants(word: str) -> tuple[str, ...]:
+    """The readings of one shell word this guard compares a fenced path against.
+
+    One directory has several spellings a shell resolves to the same path:
+    `$RUNNER_TEMP` and `${RUNNER_TEMP}` name one variable, and `root\\-capability\\-probe`
+    is `root-capability-probe` once the shell has consumed the escapes.
+    `ADV-680-R4-1` deleted the seeded probe record with each of them. Only the
+    rewrites a shell performs on a word later used as a path are modelled here;
+    a path built from character codes is still outside what static text can see,
+    and the fences that use this say so rather than implying otherwise.
+    """
+    variants: set[str] = set()
+    pending = [word]
+    while pending:
+        current = pending.pop()
+        if current in variants:
+            continue
+        variants.add(current)
+        for rewritten in (
+            current.replace("\\", ""),
+            current.replace("\\", "/"),
+            current.replace(BARE_RUNNER_TEMP, BRACED_RUNNER_TEMP),
+        ):
+            if rewritten != current and rewritten not in variants:
+                pending.append(rewritten)
+    return tuple(variants)
+
+
+def _names_segment(text: str, segment: str) -> bool:
+    """True when `segment` appears as a whole path segment inside this text.
+
+    The text is not always a tidy path. An interpreter body joins the root at
+    runtime (`process.env.RUNNER_TEMP + "/root-capability-probe"`), and a Python
+    call wraps it in quotes and brackets, so a segment counts as named when the
+    characters on both sides of it are characters the name could not continue
+    into. That is what makes `root-capability-probe` a mention while
+    `root-capability-probe-backup` is a different directory.
+    """
+    index = text.find(segment)
+    while index != -1:
+        before = text[index - 1] if index else ""
+        after = text[index + len(segment) : index + len(segment) + 1]
+        if not _continues_name(before) and not _continues_name(after):
+            return True
+        index = text.find(segment, index + 1)
+    return False
+
+
+def _mentions_fenced_path(word: str, *, root: str, segment: str) -> bool:
+    """True when this word names one fenced directory, in any spelling of it.
 
     A destination is not always a word of its own. `dd if=... of="${verifier}"`,
     `--output="${verifier}"` and an interpreter body that opens the file all name
-    the home inside a larger string, and `ADV-680-R3-1` used exactly that to
+    the directory inside a larger string, and `ADV-680-R3-1` used exactly that to
     replace the protected verifier under a correct pointer. So the test walks the
-    word, and the character after the home decides: `/` and `.` continue it, while
-    a trailing `-` (`.trusted-verifier-policy`) makes it a different path.
+    word, and the character after the root decides: `/` and `.` continue a
+    different path, while a trailing `-` (`.trusted-verifier-policy`,
+    `root-capability-probe-backup`) continues *this* word into another name.
 
     A relative spelling names the same directory, so a path whose tail *is* the
-    home is a mention too: `cd "${RUNNER_TEMP}"` followed by `rm -rf
+    fenced name is a mention too: `cd "${RUNNER_TEMP}"` followed by `rm -rf
     trusted-verifier` reaches it without ever writing the absolute path.
+
+    Both fences - the protected policy home and the seeded `--root` probe - are
+    judged by this one function on purpose. They had drifted apart:
+    `ADV-680-R4-1` accepted `$RUNNER_TEMP/root-capability-probe`, the `cd`-relative
+    form, the escaped form and runtime-joined interpreter spellings that the home
+    fence already refused. A fence only one lane can read is a fence the other
+    lane walks around.
     """
-    normalized = _normalize_path(word)
-    root = TRUSTED_VERIFIER_HOME_ROOT
-    index = normalized.find(root)
-    while index != -1:
-        following = normalized[index + len(root) : index + len(root) + 1]
-        if not following or not (following.isalnum() or following in "-_"):
+    for variant in _mention_variants(word):
+        index = variant.find(root)
+        while index != -1:
+            following = variant[index + len(root) : index + len(root) + 1]
+            if not _continues_name(following):
+                return True
+            index = variant.find(root, index + 1)
+        if _names_segment(variant, segment):
             return True
-        index = normalized.find(root, index + 1)
-    segments = normalized.rstrip("/").split("/")
-    return TRUSTED_VERIFIER_HOME_SEGMENT in segments
+    return False
+
+
+def _mentions_trusted_home(word: str) -> bool:
+    """True when this word names the trusted policy home *anywhere* in it."""
+    return _mentions_fenced_path(
+        word, root=TRUSTED_VERIFIER_HOME_ROOT, segment=TRUSTED_VERIFIER_HOME_SEGMENT
+    )
 
 
 def _mentions_probe(word: str) -> bool:
-    """True when this word names the --root capability probe root anywhere in it."""
-    return EXPECTED_ROOT_PROBE_DIR_VALUE in _normalize_path(word)
+    """True when this word names the --root capability probe root, any spelling.
+
+    This used to test for the absolute braced spelling only, so the seeded record
+    could be deleted by spelling the same directory the ways a shell also allows:
+    bare `$RUNNER_TEMP`, `cd "${RUNNER_TEMP}" && rm -rf root-capability-probe`,
+    the escaped `root\\-capability\\-probe`, and `node -e`/`python3 -c` bodies that
+    join `RUNNER_TEMP` to the segment at runtime. The probe fence now has the same
+    mention parity as the trusted-home fence, because a probe root that can be
+    removed before the probe reads it proves nothing about content.
+    """
+    return _mentions_fenced_path(
+        word, root=EXPECTED_ROOT_PROBE_DIR_VALUE, segment=ROOT_PROBE_SEGMENT
+    )
 
 
 def mentions_candidate_verifier(text: str) -> bool:
@@ -3010,6 +3109,97 @@ def self_test() -> int:
                 canonical_ci.replace(
                     other_job_steps,
                     other_job_steps.replace("      - run: echo other\n", f"      - run: |\n          {run}\n"),
+                )
+            ),
+            refused=False,
+        )
+
+    # ADV-680-R4-1. The seeded-probe fence matched one absolute braced spelling, so
+    # the record the probe proves against could be deleted by naming the same
+    # directory the other ways a shell allows. Every spelling below passed both
+    # `guard` and `scripts/verify-ci-rubric-enforced.sh` before this fix, and both
+    # fences are now one parser so the two lanes cannot drift apart again.
+    for label, command in (
+        ("bare RUNNER_TEMP", "rm -rf $RUNNER_TEMP/root-capability-probe"),
+        ("find on the bare root", 'find "$RUNNER_TEMP/root-capability-probe" -delete'),
+        ("cd-relative segment", 'cd "${RUNNER_TEMP}" && rm -rf root-capability-probe'),
+        ("escaped segment", 'cd "${RUNNER_TEMP}" && rm -rf root\\-capability\\-probe'),
+        (
+            "node -e runtime-joined",
+            "node -e 'require(\"fs\").rmSync(process.env.RUNNER_TEMP + "
+            "\"/root-capability-probe\", {recursive: true, force: true})'",
+        ),
+        (
+            "python3 -c runtime-joined",
+            "python3 -c 'import os, shutil; shutil.rmtree("
+            "os.path.join(os.environ[\"RUNNER_TEMP\"], \"root-capability-probe\"))'",
+        ),
+    ):
+        hostile(
+            f"ci r4 probe deletion between seed and probe ({label})",
+            "the seeded probe root damaged before the probe reads it",
+            canonical_ci.replace(
+                probe_seed_line, probe_seed_line + f"          {command}\n"
+            ),
+            "damages the seeded --root probe",
+        )
+    # The same spellings against the protected policy home. These are the parity
+    # controls: one fence, so neither lane can accept what the other refuses.
+    for label, command in (
+        ("bare RUNNER_TEMP", "rm -rf $RUNNER_TEMP/trusted-verifier"),
+        (
+            "find on the bare home",
+            'find "$RUNNER_TEMP/trusted-verifier" -name "*.sh" -delete',
+        ),
+        ("cd-relative segment", 'cd "${RUNNER_TEMP}" && rm -rf trusted-verifier'),
+        ("escaped segment", 'cd "${RUNNER_TEMP}" && rm -rf trusted\\-verifier'),
+        (
+            "node -e runtime-joined",
+            "node -e 'require(\"fs\").rmSync(process.env.RUNNER_TEMP + "
+            "\"/trusted-verifier\", {recursive: true, force: true})'",
+        ),
+        (
+            "python3 -c runtime-joined",
+            "python3 -c 'import os, shutil; shutil.rmtree("
+            "os.path.join(os.environ[\"RUNNER_TEMP\"], \"trusted-verifier\"))'",
+        ),
+    ):
+        hostile(
+            f"ci r4 protected home parity ({label})",
+            "the protected policy home written through a spelling the fence cannot read",
+            canonical_ci.replace(
+                f"          {EXPECTED_RUN}\n", f"          {command}\n          {EXPECTED_RUN}\n"
+            ),
+            "protected policy home",
+        )
+    expect(
+        "ci r4 a home-like name that is not the home is allowed",
+        check_ci(
+            canonical_ci.replace(
+                f"          {EXPECTED_RUN}\n",
+                f"          rm -rf /tmp/trusted-verifier-backup\n          {EXPECTED_RUN}\n",
+            )
+        ),
+        refused=False,
+    )
+    # Parity has to keep ordinary work ordinary: the interval between the seed and
+    # the probe still creates, reads, and removes things that are not the probe.
+    for label, command in (
+        ("unrelated removal", "rm -rf /tmp/rubric-scratch"),
+        (
+            "a directory whose name starts the same",
+            "rm -rf /tmp/root-capability-probe-backup",
+        ),
+        ("printing the probe path", 'printf \'%s\\n\' "${probe}"'),
+        ("mkdir inside the probe", 'mkdir -p "${probe}/gov-infra/evidence/records/extra"'),
+        ("ls inside the probe", 'ls -la "${probe}/gov-infra/evidence/records/rubric"'),
+        ("read-only find", "find \"${probe}\" -type f -name '*.json'"),
+    ):
+        expect(
+            f"ci r4 ordinary probe interval work is allowed ({label})",
+            check_ci(
+                canonical_ci.replace(
+                    probe_seed_line, probe_seed_line + f"          {command}\n"
                 )
             ),
             refused=False,
