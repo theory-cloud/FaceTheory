@@ -5,23 +5,23 @@
         "bash",
         "scripts/verify-examples-local.sh"
       ],
-      "durationSeconds": 234.907,
+      "durationSeconds": 361.218,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T07:17:24Z",
+      "finishedAt": "2026-12-12T05:00:22Z",
       "id": "examples-local-harness",
-      "inputsDigest": "sha256:0524a8d959d1361e4d011210b1d5820413ccd7425b02eee726ffe44a1575cffc",
-      "logDigest": "sha256:427ffab50ddd6033084836c372ab56322fbd13321b4ecddb02dd23b5e19d338c",
-      "logRef": "gov-infra/evidence/local/examples-local-examples-local-harness-20261210T071329Z-19557.log",
+      "inputsDigest": "sha256:b00f4baaccb84fa4c3aa1a691f858d431704d32127f68e9371ca9e44194d2032",
+      "logDigest": "sha256:54952f2bce87167b9c562ec1b4a764d27a9ecedfdef24cec1307203fc1cf7c41",
+      "logRef": "gov-infra/evidence/local/examples-local-examples-local-harness-20261212T045420Z-83331.log",
       "reused": false,
-      "startedAt": "2026-12-10T07:13:29Z"
+      "startedAt": "2026-12-12T04:54:20Z"
     }
   ],
   "consumed": [],
   "description": "Local examples harness: the harness self-test, every configured example and infra row through the released AppTheory local runner whose tag scripts/local/examples-local.json pins, and the teardown",
   "environment": {
-    "go": "go1.27.4",
-    "node": "v24.21.0",
+    "go": "go1.27.5",
+    "node": "v24.13.1",
     "platform": {
       "arch": "arm64",
       "os": "darwin"
@@ -36,18 +36,18 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-10T07:17:24Z",
+  "recordedAt": "2026-12-12T05:00:22Z",
   "releaseOnly": {
-    "digest": "sha256:3900491ddb1f5844677a2921e6669345881a38d02cc13e4f4d1a444d888c5a6f",
+    "digest": "sha256:e634e4461cf6ac9a708a0cc1599fe2743c052e85f9a27715f6dff2ebd5d48f9a",
     "fileCount": 16,
-    "normalizedDigest": "sha256:f6462aa4e4505ab2ea68e030d0ec6e361a5669b59a69646b2f66fd8484adbbef",
+    "normalizedDigest": "sha256:d0e94d35b1ab59c09f536cc70df78602bbbd6ed538c191b3dc57f587deee5892",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:a5e50d8c8e4e89ea1e8f43f3850a3e70d9c465efbba7297196c0081c8a25d894",
-    "fileCount": 645,
+    "digest": "sha256:53f6e7600d921e026f8b832b46a4f2c61f893ffd837acba2afaa1fe7fa70a361",
+    "fileCount": 647,
     "paths": [
       ".go-version",
       "Makefile",
@@ -59,8 +59,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:46642fb1c9877e86e6be4e1c9460695cf7fbea67fe82f7cede6bda0517cd6d22",
-    "fileCount": 943
+    "digest": "sha256:64b9aafd9f4b3ca6dd9b620b0ac722d16c5f87dcb059d4db4c7e7df3d89d7ee1",
+    "fileCount": 930
   },
   "verdict": "PASS"
 }
