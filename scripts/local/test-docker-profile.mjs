@@ -22,7 +22,7 @@
 // are about the environment objects handed to children.
 
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -246,16 +246,19 @@ test('the harness never mutates the host docker configuration', () => {
     /(['"])context\1\s*,\s*(['"])use\2/,
   ];
   const offenders = [];
+  // Directory entries carry their own type, so nothing here stats a path and then
+  // opens it: the check and the read are the same entry, and a name swapped
+  // between them cannot be read as a different kind of file than the one judged.
   const walk = (directory) => {
-    for (const entry of readdirSync(directory)) {
-      if (entry === 'node_modules' || entry === '__pycache__') continue;
-      const full = path.join(directory, entry);
-      const stats = statSync(full);
-      if (stats.isDirectory()) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '__pycache__') continue;
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
         walk(full);
         continue;
       }
-      if (!/\.(sh|mjs|js)$/.test(entry)) continue;
+      if (!entry.isFile()) continue;
+      if (!/\.(sh|mjs|js)$/.test(entry.name)) continue;
       const code = readFileSync(full, 'utf8')
         .split('\n')
         .filter((line) => {
