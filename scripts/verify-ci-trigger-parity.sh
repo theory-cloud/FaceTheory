@@ -403,33 +403,28 @@ else:
                 f"{CI_PATH}: the 'rubric' job must run {VERIFY_ALL} (or {VERIFY_GATE}); "
                 "it verifies the record and executes nothing"
             )
-        # Policy and proof are separate: the verifier that judges a candidate must
-        # come from the protected lane, not from the candidate it judges.
-        if f"ref: refs/heads/{STAGING}" not in rubric_body:
-            fail(
-                f"{CI_PATH}: the 'rubric' job must check out the protected "
-                f"{STAGING!r} lane for the verifier and gate registry"
-            )
-        if "path: .trusted-verifier-policy" not in rubric_body:
-            fail(
-                f"{CI_PATH}: the 'rubric' job must check the protected lane out into "
-                "'path: .trusted-verifier-policy' so it can be moved out of the "
-                "candidate tree before verifying"
-            )
-        # The candidate's own copy of the verifier is the one thing this job must
-        # never execute: it would judge its own change.
-        if "run: bash scripts/evidence/verify-all.sh" in rubric_body:
-            fail(
-                f"{CI_PATH}: the 'rubric' job must not execute the candidate's own "
-                "scripts/evidence/verify-all.sh; the verifier comes from the protected lane"
-            )
-        # Policy a candidate does not descend from cannot be the policy it was
-        # reviewed under.
-        if "git merge-base --is-ancestor" not in rubric_body:
-            fail(
-                f"{CI_PATH}: the 'rubric' job must prove the protected policy is an "
-                "ancestor of the candidate head"
-            )
+        # One checkout of the candidate, and no second tree. The evidence job runs
+        # in the shape AppTheory and TableTheory run: the candidate's own verifier
+        # over the candidate's own records, with review as the tampering control.
+        # The step list, the pinned action, the ceiling and the verify-only pin are
+        # parsed by scripts/check-rubric-contract.py; what belongs here is the
+        # absence of the split-root lane this repository removed, because a job that
+        # reintroduced it would still name a staging ref and a relocated policy.
+        for remnant, why in (
+            (
+                f"ref: refs/heads/{STAGING}",
+                f"a protected {STAGING!r} checkout for the verifier",
+            ),
+            ("path: .trusted-verifier-policy", "a relocated policy tree"),
+            ("trusted-verifier", "a trusted verifier home"),
+            ("git merge-base --is-ancestor", "a policy ancestry proof"),
+        ):
+            if remnant in rubric_body:
+                fail(
+                    f"{CI_PATH}: the 'rubric' job must not carry {remnant!r} "
+                    f"({why}); it verifies the candidate's own records in one checkout, "
+                    "and the tampering control is review of the change"
+                )
         for provisioning in ("actions/setup-node", "actions/setup-go", "npm ci", "actions/upload-artifact"):
             if provisioning in rubric_body:
                 fail(

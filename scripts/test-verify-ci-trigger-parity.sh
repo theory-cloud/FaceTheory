@@ -242,7 +242,7 @@ expect_fail "an unlisted push-triggered workflow appeared in the workflow direct
 
 # --- MAI-4: no gate executes in CI ----------------------------------------
 reset
-replace_line .github/workflows/ci.yml 'bash "${verifier}" --root .' \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: bash gov-infra/verifiers/gov-verify-rubric.sh"
 expect_fail "the rubric executed again in CI"
 
@@ -260,7 +260,7 @@ PY
 expect_rubric_fail "ci-rubric: an unreviewed release-notes path entered the class"
 
 reset
-replace_line .github/workflows/ci.yml 'bash "${verifier}" --root .' \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: bash scripts/verify-ts-pack.sh"
 expect_fail "the pack gate executed in CI"
 
@@ -298,21 +298,34 @@ reset
 replace_job_if rubric "github.event.pull_request.base.ref != 'staging'"
 expect_fail "the verify job inverted its staging scope"
 
-# --- policy and proof are separate trees ----------------------------------
-# A verifier that comes from the candidate it judges lets a change judge itself;
-# policy from a branch that is not protected is candidate content too.
+# --- the split-root lane does not come back -------------------------------
+# The evidence job is one checkout of the candidate in the shape AppTheory and
+# TableTheory run, and the tampering control is review of the change. A second
+# tree, a protected-lane verifier or an ancestry proof is the lane FaceTheory
+# removed, so its return is refused by name rather than reported green.
 reset
-mutate_rubric_job "ref: refs/heads/staging" "ref: refs/heads/feat/anything"
-expect_fail "the verify job took its policy from an unprotected ref"
+mutate_rubric_job "      - name: Verify the recorded evidence for every gate and proof profile" \
+  "      - name: Checkout trusted evidence policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .trusted-verifier-policy
+      - name: Verify the recorded evidence for every gate and proof profile"
+expect_fail "the verify job regained a relocated policy tree"
 
 reset
-replace_line .github/workflows/ci.yml 'bash "${verifier}" --root .' \
-  "run: bash scripts/evidence/verify-all.sh"
-expect_fail "the verify job ran the candidate's own verifier"
+mutate_rubric_job "        with:
+          persist-credentials: false" \
+  "        with:
+          ref: refs/heads/staging
+          persist-credentials: false"
+expect_fail "the verify job took its policy from a protected ref again"
 
 reset
-replace_line .github/workflows/ci.yml "git merge-base --is-ancestor" "true"
-expect_fail "the verify job stopped proving the policy is an ancestor of the candidate"
+mutate_rubric_job "        run: bash scripts/evidence/verify-all.sh" \
+  "        run: |
+          git merge-base --is-ancestor HEAD HEAD
+          bash scripts/evidence/verify-all.sh"
+expect_fail "the verify job proved policy ancestry again"
 
 # --- REL-1: the head-branch check ----------------------------------------
 reset
@@ -486,12 +499,12 @@ expect_fail "the rubric gate lost its catch-all scope"
 
 # --- the ci-rubric guard --------------------------------------------------
 reset
-replace_line .github/workflows/ci.yml 'bash "${verifier}" --root .' \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: bash gov-infra/verifiers/gov-verify-rubric.sh"
 expect_rubric_fail "ci-rubric: the rubric executed again in CI"
 
 reset
-replace_line .github/workflows/ci.yml 'bash "${verifier}" --root .' \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: scripts/verify-deterministic-builds.sh"
 expect_rubric_fail "ci-rubric: deterministic builds executed in CI"
 

@@ -11,11 +11,22 @@
 >
 > The removal follows the operator ruling of 2026-12-11 — "1 remove it for
 > consistency" — because every other Theory Cloud repository runs its checks on
-> `pull_request` alone. The lane's two inputs that *were* load-bearing for
-> evidence verification did not go with it: `isolation.py` and `verifier.py` now
-> live in `scripts/evidence/`, where `container_readback.py` and
-> `verify-split-root.sh` keep using them. Nothing about rubric evidence
+> `pull_request` alone. The lane's one input that *was* load-bearing for evidence
+> verification did not go with it: `isolation.py` now lives in
+> `scripts/evidence/`, where `container_readback.py` and
+> `collect-in-container.sh` keep using it. Nothing about rubric evidence
 > verification was removed or weakened.
+>
+> **Split-root note (2026-12-12): the R3 split-root lane went with it.**
+> `scripts/evidence/verify-split-root.sh`, `scripts/evidence/verifier.py` and
+> `scripts/evidence/test_split_root.py` have been deleted, and the `Rubric
+> evidence` job is now one checkout that runs `scripts/evidence/verify-all.sh` —
+> the shape AppTheory and TableTheory run, with review of the change as the
+> tampering control. The lane it replaced judged a candidate's records against the
+> protected `staging` lane's gate registry, which reported an honest record red as
+> soon as the candidate legitimately changed the declared environment. Everything
+> below that names `verify-split-root.sh`, `scripts/gov-attestation/verifier.py`
+> or `test_split_root.py` is part of the dated record, not current state.
 >
 > What follows is the page as it stood, kept as the dated record of why the lane
 > was built and what it proved. It no longer describes state in this repository.
@@ -54,7 +65,12 @@ adds the job to its own diff gets `protected_event: false` and the local class.
 
 ## Policy and proof come from two trees
 
-`scripts/evidence/verify-split-root.sh` separates the two:
+> **Removed 2026-12-12.** `verify-split-root.sh` no longer exists. `Rubric
+> evidence` verifies the candidate's own records in one checkout, matching
+> AppTheory and TableTheory. The section is kept as the dated record of the
+> mechanism and of the seven refusals it proved.
+
+`scripts/evidence/verify-split-root.sh` separated the two:
 
 ```bash
 scripts/evidence/verify-split-root.sh \

@@ -148,10 +148,24 @@ jobs:
         run: scripts/verify-version-alignment.sh
 
   rubric:
-    # One verify job for the whole gate set. It verifies the committed evidence
-    # record for every gate and every tracked proof profile; it provisions no
-    # toolchain and executes no gate. A missing, stale or failed record fails
-    # here with the exact local collection command.
+    # One verify job for the whole gate set, over one checkout: the candidate
+    # verifies its own committed records with the verifier it carries, and the
+    # tampering control is review - the paired adversary and sanity passes on the
+    # pull request - not a second tree. This is the shape AppTheory and TableTheory
+    # run (operator ruling: "Code review, not cryptographic bookkeeping"; "we want
+    # a consistent model across all of our systems ... this drift from that is what
+    # we cannot allow").
+    #
+    # The R3 split-root lane this replaces judged candidate records against the
+    # protected `staging` lane's gate registry, so a candidate that legitimately
+    # changed the declared environment - a Go patch pin, say - was measured against
+    # the older lane's declaration and reported red while its own records were
+    # honest. A verifier cannot be asked to compare a tree against a different
+    # tree's policy and still be a check on this tree.
+    #
+    # It verifies the committed evidence record for every gate and every tracked
+    # proof profile; it provisions no toolchain and executes no gate. A missing,
+    # stale or failed record fails here with the exact local collection command.
     #
     # The `rubric` gate keeps a `**` input scope, so an edit to any tool, guard,
     # workflow, doc or record stales it. That is what keeps a tooling edit from
@@ -161,67 +175,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Two checkouts, because policy and proof are different things: the
-      # verifier, its gate registry and the approved command sets come from the
-      # protected lane, the records come from the candidate. A pull request can
-      # edit both, so running the candidate's own verifier over the candidate's
-      # own registry would let a change judge itself.
-      #
-      # The candidate checkout is full depth so the policy checkout's head can be
-      # proven to be an ancestor of it: policy a candidate does not descend from
-      # cannot be the policy it was reviewed under.
-      - name: Checkout candidate evidence records
+      - name: Checkout the candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Checkout trusted evidence policy
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-          # Run verifier code from the protected staging lane, never from PR-head content.
-          ref: refs/heads/staging
-          # A staging directory: an action path is relative to the workspace, so
-          # the policy tree is checked out inside the candidate and moved out
-          # again before anything verifies. The evidence snapshot enumerates the
-          # tree's untracked files, so policy left in place would change the tree
-          # under test.
-          path: .trusted-verifier-policy
-      - name: Move the trusted policy out of the candidate tree
-        run: |
-          set -euo pipefail
-          mv .trusted-verifier-policy "${RUNNER_TEMP}/trusted-verifier"
-      - name: Prove the trusted policy is an ancestor of this candidate
-        run: |
-          set -euo pipefail
-          policy_head="$(git -C "${RUNNER_TEMP}/trusted-verifier" rev-parse HEAD)"
-          echo "rubric: policy ${policy_head} (refs/heads/staging) judges candidate $(git rev-parse HEAD)"
-          if ! git merge-base --is-ancestor "${policy_head}" HEAD; then
-            echo "rubric: FAIL (the protected policy ${policy_head} is not an ancestor of this candidate; a candidate cannot be judged by policy it does not descend from)" >&2
-            exit 1
-          fi
       - name: Verify the recorded evidence for every gate and proof profile
-        run: |
-          set -euo pipefail
-          verifier="${RUNNER_TEMP}/trusted-verifier/scripts/evidence/verify-all.sh"
-          if [[ ! -f "${verifier}" ]]; then
-            echo "rubric: FAIL (the protected staging checkout carries no scripts/evidence/verify-all.sh at ${verifier}; refusing to report green for a verifier that is not there)" >&2
-            exit 1
-          fi
-          # A verifier that does not understand `--root` would ignore it and
-          # verify the protected lane's own records -- green for a tree nobody
-          # asked about. Mentioning the flag is not honouring it, and failing on
-          # an *empty* root proves only that it fails somewhere, so the capability
-          # is executed against content: the probe root carries a record the
-          # protected verifier has to refuse. A verifier that ignores `--root`
-          # re-verifies its own valid records, passes here, and is refused.
-          probe="${RUNNER_TEMP}/root-capability-probe"
-          rm -rf "${probe}"
-          mkdir -p "${probe}/gov-infra/evidence/records/rubric"
-          printf '%s\n' '{"schemaVersion": 1, "gate": "rubric"}' > "${probe}/gov-infra/evidence/records/rubric/default.json"
-          if bash "${verifier}" --root "${probe}" >/dev/null 2>&1; then
-            echo "rubric: FAIL (the protected staging verifier reported PASS for a candidate root carrying a record it must refuse at ${probe}, so it ignores --root and verifies its own records; land the split-root verifier on staging before this job can judge a candidate)" >&2
-            exit 1
-          fi
-          bash "${verifier}" --root .
+        run: bash scripts/evidence/verify-all.sh

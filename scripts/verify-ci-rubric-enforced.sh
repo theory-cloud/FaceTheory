@@ -134,12 +134,12 @@ require_contains "${ci}" "  rubric:" "CI must define the rubric verify job"
 # `rubric`, because the ruleset and the evidence registry are keyed by the id;
 # only the reported context name moved.
 require_contains "${ci}" "    name: Rubric evidence" "the rubric verify job must keep the required context name"
-# The rubric job's *plan* - which steps exist, which commands they execute, where
-# the verifier comes from, that the policy is an ancestor, that the verifier can be
-# pointed at a candidate root, and that no spelling of the candidate's own verifier
-# runs - is parsed and compared by scripts/check-rubric-contract.py below. It used
-# to be asserted here with `grep -Fq` needles, and `ADV-680-R0-1` showed what that
-# is worth: keeping every needle inside a `#` comment passed all of them.
+# The rubric job's *plan* - which steps exist, which single command they execute,
+# that the checkout is one pinned checkout of the candidate, that the ceiling is
+# ten minutes and that nothing is provisioned - is parsed and compared by
+# scripts/check-rubric-contract.py below. It used to be asserted here with
+# `grep -Fq` needles, and `ADV-680-R0-1` showed what that is worth: keeping every
+# needle inside a `#` comment passed all of them.
 require_not_contains "${ci}" "run: scripts/verify-ts-pack.sh" "the pack gate must not execute in CI"
 require_not_contains "${ci}" "run: scripts/verify-deterministic-builds.sh" \
   "deterministic builds must not execute in CI"
