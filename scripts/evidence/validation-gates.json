@@ -16,7 +16,7 @@
     "default": {
       "description": "Producing host for the portable source proofs and the local journey: the repository Go pin, Node 24 and the host Python on darwin/arm64. Not a Linux floor claim.",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.15",
         "platform": {
@@ -35,7 +35,7 @@
         "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
       },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "22",
         "python": "3.11",
         "platform": {
@@ -54,7 +54,7 @@
         "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
       },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.11",
         "platform": {
@@ -73,7 +73,7 @@
         "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
       },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "26",
         "python": "3.11",
         "platform": {
@@ -92,7 +92,7 @@
         "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
       },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.11",
         "platform": {
