@@ -477,8 +477,135 @@ export function waitForChildExit(child, timeoutMs) {
   });
 }
 
+/**
+ * The container daemon this process uses, selected once per process by the
+ * released `apptheory-local docker-profile` the manifest pins, and applied to
+ * the child environment of every docker and apptheory-local process.
+ *
+ * Selection is per command, never global: the harness never runs
+ * `docker context use`, `colima start` or `colima stop`, so the host's own
+ * `~/.docker/config.json` and every colima profile stay exactly as the operator
+ * left them. Which daemon a proof runs on must not be decided by whatever
+ * context happens to be current, by an ambient DOCKER_CONTEXT, or by a stale
+ * DOCKER_TLS_VERIFY / DOCKER_CERT_PATH left over from a different workload:
+ * DOCKER_HOST is set explicitly and those three variables are removed from
+ * every child environment instead of inherited.
+ */
+export const DOCKER_SELECTION_VARIABLES = [
+  'DOCKER_CONTEXT',
+  'DOCKER_TLS_VERIFY',
+  'DOCKER_CERT_PATH',
+];
+const DOCKER_PROFILE_SCHEMA = 'apptheory_local_docker_profile.v1';
+
+let selectedDockerProfile = null;
+
+/**
+ * Validate the runner's selection document. It is the single input that decides
+ * which daemon every docker command reaches, so a missing, malformed or
+ * architecture-mismatched document is refused rather than defaulted: a silent
+ * default is how a proof ends up on a daemon it never claimed.
+ */
+export function parseDockerProfile(stdout) {
+  let document;
+  try {
+    document = JSON.parse(String(stdout));
+  } catch (error) {
+    throw new RunError(
+      `apptheory-local docker-profile did not print JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (document?.schema !== DOCKER_PROFILE_SCHEMA) {
+    throw new RunError(
+      `apptheory-local docker-profile printed schema ${String(document?.schema)}; this harness requires ${DOCKER_PROFILE_SCHEMA}`,
+    );
+  }
+  const endpoint = document.endpoint;
+  if (typeof endpoint !== 'string' || !/^(unix|tcp|npipe):\/\//.test(endpoint)) {
+    throw new RunError(
+      `apptheory-local docker-profile selected no usable endpoint (${String(endpoint)}); refusing to run docker commands against an unnamed daemon`,
+    );
+  }
+  for (const field of ['hostArch', 'requiredArch', 'serverArch', 'mode', 'source']) {
+    if (typeof document[field] !== 'string' || document[field] === '') {
+      throw new RunError(
+        `apptheory-local docker-profile printed no ${field}; the selection must state the architecture and mode it chose`,
+      );
+    }
+  }
+  if (document.serverArch !== document.requiredArch) {
+    throw new RunError(
+      `apptheory-local docker-profile selected ${endpoint} serving ${document.serverArch}, but this proof needs ${document.requiredArch}`,
+    );
+  }
+  return {
+    endpoint,
+    hostArch: document.hostArch,
+    requiredArch: document.requiredArch,
+    serverArch: document.serverArch,
+    mode: document.mode,
+    source: document.source,
+  };
+}
+
+/**
+ * Ask the pinned runner for its selection. Nothing here picks a daemon itself:
+ * the discovery, the architecture rule and the refusal to override an explicit
+ * ambient DOCKER_CONTEXT all live in the released runner, so this harness and
+ * every other Theory Cloud consumer make the same decision the same way.
+ */
+export function loadDockerProfile(binary, { arch, run = spawnSync } = {}) {
+  const args = ['docker-profile'];
+  if (arch) args.push('--arch', arch);
+  args.push('--format', 'json');
+  const result = run(binary, args, { encoding: 'utf8' });
+  if (result.error || result.status !== 0) {
+    throw new RunError(
+      `apptheory-local docker-profile failed: ${
+        (result.stderr || result.stdout || (result.error && result.error.message) || 'no output').trim()
+      }`,
+    );
+  }
+  return parseDockerProfile(result.stdout);
+}
+
+export function selectDockerProfile(profile) {
+  selectedDockerProfile = profile;
+  return profile;
+}
+
+export function currentDockerProfile() {
+  return selectedDockerProfile;
+}
+
+export function describeDockerProfile(profile) {
+  return `${profile.endpoint} (server ${profile.serverArch}, required ${profile.requiredArch}, mode ${profile.mode}, source ${profile.source})`;
+}
+
+/**
+ * The environment every docker and apptheory-local child receives: the selected
+ * endpoint named explicitly, and the three steering variables removed. Deleting
+ * them is not cosmetic -- a DOCKER_CONTEXT or a DOCKER_TLS_VERIFY that survives
+ * into the child overrides or breaks DOCKER_HOST, which is exactly how a
+ * command silently reaches a different daemon than the one that was selected.
+ */
+export function dockerChildEnv(profile, base = process.env) {
+  const env = { ...base, DOCKER_HOST: profile.endpoint };
+  for (const name of DOCKER_SELECTION_VARIABLES) delete env[name];
+  return env;
+}
+
+export function dockerEnv(base = process.env) {
+  if (!selectedDockerProfile) {
+    throw new RunError(
+      'the container daemon selection has not been made; call ensureDockerSelection() before any docker command',
+    );
+  }
+  return dockerChildEnv(selectedDockerProfile, base);
+}
+
 function dockerNames(args) {
-  const result = spawnSync('docker', args, { encoding: 'utf8' });
+  const result = spawnSync('docker', args, { encoding: 'utf8', env: dockerEnv() });
   if (result.status !== 0) return null;
   return (result.stdout ?? '')
     .split('\n')
@@ -530,11 +657,11 @@ export async function cleanupDockerPrefix(prefix, { timeoutMs = 20_000 } = {}) {
   }
   const removed = [];
   for (const name of leftovers.containers) {
-    spawnSync('docker', ['rm', '-f', name], { encoding: 'utf8' });
+    spawnSync('docker', ['rm', '-f', name], { encoding: 'utf8', env: dockerEnv() });
     removed.push(name);
   }
   for (const name of leftovers.networks) {
-    spawnSync('docker', ['network', 'rm', name], { encoding: 'utf8' });
+    spawnSync('docker', ['network', 'rm', name], { encoding: 'utf8', env: dockerEnv() });
     removed.push(name);
   }
   const remaining = dockerLeftovers(prefix);
@@ -549,12 +676,13 @@ export async function cleanupDockerPrefix(prefix, { timeoutMs = 20_000 } = {}) {
 export function assertDockerAvailable() {
   const result = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
     encoding: 'utf8',
+    env: dockerEnv(),
   });
   if (result.status !== 0) {
     throw new RunError(
-      `Docker is required for the AppTheory local runner but its daemon is not reachable: ${
-        (result.stderr || result.stdout || '').trim() || 'docker version failed'
-      }`,
+      `Docker is required for the AppTheory local runner but its daemon is not reachable at ${
+        selectedDockerProfile ? selectedDockerProfile.endpoint : '(no daemon selected)'
+      }: ${(result.stderr || result.stdout || '').trim() || 'docker version failed'}`,
     );
   }
 }

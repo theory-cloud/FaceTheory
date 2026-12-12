@@ -1,4 +1,4 @@
-.PHONY: ts-build ts-typecheck ts-lint ts-format ts-format-check ts-test ts-coverage ts-examples-readmes examples-lint examples-local examples-local-down examples-local-selftest test-local-cleanup-safety examples-local-infra-deps infra-snapshot-test docs-export-map verify-control-plane-guardrails verify-version-alignment test-verify-version-alignment verify-ts-pack verify-npm-audit verify-go-version-pin verify-ci-rubric-enforced verify-ci-install-hardening verify-ci-trigger-parity verify-deterministic-builds build-release-assets ensure-release-branches test-ensure-release-branches test-verify-release-draft-target test-check-release-baseline-ready test-resolve-release-source-ref test-publish-draft-release-assets test-verify-release-readiness test-release-workflow-changelog-preservation test-verify-ci-install-hardening test-verify-ci-trigger-parity stage-theorycloud-facetheory-subtree verify-theorycloud-facetheory-subtree sync-theorycloud-facetheory-subtree trigger-theorycloud-publish test-theorycloud-targets test-trigger-theorycloud-publish-awscurl verify-theorycloud-publish-install test-verify-theorycloud-publish-install verify-release-python-isolation test-verify-release-python-isolation test-verify-pages-deploy-tag verify-pages-workflow-order test-verify-pages-workflow-order verify-release-publish-binding test-verify-release-publish-binding test-collect-in-container-isolation test-sync-release-pr-checks verify-materialization-hygiene test-verify-materialization-hygiene test-pack-dev-archive test-build-release-assets test-verify-theorycloud-facetheory-subtree test-theorycloud-subtree-destination rubric
+test-docker-profile ts-build ts-typecheck ts-lint ts-format ts-format-check ts-test ts-coverage ts-examples-readmes examples-lint examples-local examples-local-down examples-local-selftest test-local-cleanup-safety examples-local-infra-deps infra-snapshot-test docs-export-map verify-control-plane-guardrails verify-version-alignment test-verify-version-alignment verify-ts-pack verify-npm-audit verify-go-version-pin verify-ci-rubric-enforced verify-ci-install-hardening verify-ci-trigger-parity verify-deterministic-builds build-release-assets ensure-release-branches test-ensure-release-branches test-verify-release-draft-target test-check-release-baseline-ready test-resolve-release-source-ref test-publish-draft-release-assets test-verify-release-readiness test-release-workflow-changelog-preservation test-verify-ci-install-hardening test-verify-ci-trigger-parity stage-theorycloud-facetheory-subtree verify-theorycloud-facetheory-subtree sync-theorycloud-facetheory-subtree trigger-theorycloud-publish test-theorycloud-targets test-trigger-theorycloud-publish-awscurl verify-theorycloud-publish-install test-verify-theorycloud-publish-install verify-release-python-isolation test-verify-release-python-isolation test-verify-pages-deploy-tag verify-pages-workflow-order test-verify-pages-workflow-order verify-release-publish-binding test-verify-release-publish-binding test-collect-in-container-isolation test-sync-release-pr-checks verify-materialization-hygiene test-verify-materialization-hygiene test-pack-dev-archive test-build-release-assets test-verify-theorycloud-facetheory-subtree test-theorycloud-subtree-destination rubric
 
 ts-build:
 	cd ts && npm run build
@@ -48,6 +48,9 @@ examples-local-selftest:
 
 test-local-cleanup-safety:
 	node --test scripts/local/test-cleanup-safety.mjs
+
+test-docker-profile:
+	node --test scripts/local/test-docker-profile.mjs
 
 infra-snapshot-test: ts-build
 	cd infra/apptheory-ssr-site && npm ci --ignore-scripts && npm test
@@ -178,6 +181,7 @@ test-verify-release-publish-binding:
 
 test-collect-in-container-isolation:
 	bash scripts/test-collect-in-container-isolation.sh
+
 
 test-sync-release-pr-checks:
 	bash scripts/test-sync-release-pr-checks.sh

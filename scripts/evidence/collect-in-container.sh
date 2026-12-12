@@ -19,6 +19,12 @@
 # re-executes them, which is what makes a container run a fresh reproduction
 # rather than a re-verification of the record the tree already carries.
 #
+# Which container daemon runs the container is selected per command by the
+# released `apptheory-local docker-profile` the manifest pins, and applied as an
+# exported DOCKER_HOST with DOCKER_CONTEXT, DOCKER_TLS_VERIFY and DOCKER_CERT_PATH
+# removed from every child. No docker context is switched and no colima profile
+# is started or stopped, so the host's docker configuration is never modified.
+#
 # Usage: scripts/evidence/collect-in-container.sh --gate <gate-id> --profile <profile-id> [--force]
 set -euo pipefail
 
@@ -248,6 +254,53 @@ if [[ "${print_command}" == "true" ]]; then
   done
   printf ' bash -lc <isolation script>\n'
   exit 0
+fi
+
+# Every docker command below reaches the daemon this selection names, and no
+# other. The selection is the released runner's -- `apptheory-local
+# docker-profile`, pinned by the manifest -- so this collector, the Node harness
+# and every other Theory Cloud consumer choose a daemon the same way, by the
+# architecture the proof profile declares.
+#
+# DOCKER_HOST is *exported*, not assigned: a plain assignment would stay in this
+# shell and each child `docker` would fall back to whatever context happens to
+# be current, which is how a proof silently lands on the wrong daemon. The three
+# steering variables are removed for the same reason in reverse -- an inherited
+# DOCKER_CONTEXT overrides DOCKER_HOST outright, and a stale DOCKER_TLS_VERIFY
+# or DOCKER_CERT_PATH makes the child fail against a unix socket (TableTheory
+# SAN-937-01 / ADV-937-04: the fix is the exported selection, not a wrapper).
+#
+# Nothing here switches a docker context or starts or stops a colima profile, so
+# the host's ~/.docker/config.json and every colima profile stay exactly as the
+# operator left them.
+if ! command -v node >/dev/null 2>&1; then
+  echo "collect-in-container: BLOCKED (node is not on PATH; the pinned apptheory-local makes the container daemon selection)" >&2
+  exit 2
+fi
+
+if ! docker_profile_env="$(node scripts/local/docker-profile.mjs --format env)"; then
+  echo "collect-in-container: BLOCKED (the pinned apptheory-local selected no container daemon for this profile's platform '${container_platform}'; see the selection error above)" >&2
+  exit 2
+fi
+selection_note="$(grep -m1 '^# container daemon:' <<<"${docker_profile_env}" || true)"
+eval "${docker_profile_env}"
+# Defensive, and deliberately not redundant: the selection has to be exported
+# and the steering variables absent no matter what the emitter prints, so the
+# invariant is asserted here rather than trusted to one line of output.
+export DOCKER_HOST
+unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+echo "collect-in-container: ${selection_note#\# }"
+
+# Read the selection back from a real client. The profile names an image
+# platform; a daemon that serves a different architecture would fail later,
+# mid-collection, with an exec-format error instead of naming the mismatch.
+if ! observed_arch="$(docker version --format '{{.Server.Arch}}')"; then
+  echo "collect-in-container: BLOCKED (the selected daemon at ${DOCKER_HOST} did not answer 'docker version')" >&2
+  exit 2
+fi
+if [[ "${observed_arch}" != "${container_platform#linux/}" ]]; then
+  echo "collect-in-container: FAIL (the selected daemon at ${DOCKER_HOST} serves ${observed_arch}, but this profile's containerPlatform is '${container_platform}'; select a daemon of that architecture rather than creating a container the daemon cannot execute)" >&2
+  exit 1
 fi
 
 # A declared network that does not exist would otherwise surface as a daemon
