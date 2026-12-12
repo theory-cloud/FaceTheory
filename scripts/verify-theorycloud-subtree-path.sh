@@ -27,7 +27,8 @@ for script in \
   scripts/verify-pages-deploy-tag.sh \
   scripts/test-verify-pages-deploy-tag.sh \
   scripts/verify-release-publish-binding.sh \
-  scripts/test-verify-release-publish-binding.sh; do
+  scripts/test-verify-release-publish-binding.sh \
+  scripts/test-sync-theorycloud-subtree-output-dir.sh; do
   bash -n "${script}"
 done
 
@@ -62,6 +63,9 @@ THEORYCLOUD_S3_SYNC_DRY_RUN=true bash scripts/sync_theorycloud_facetheory_subtre
 THEORYCLOUD_S3_SYNC_DRY_RUN=true bash scripts/sync_theorycloud_facetheory_subtree.sh --stage live
 THEORYCLOUD_PUBLISH_DRY_RUN=true bash scripts/trigger_theorycloud_publish.sh --stage lab --source-revision abc123def456 --idempotency-key evidence-lab
 THEORYCLOUD_PUBLISH_DRY_RUN=true bash scripts/trigger_theorycloud_publish.sh --stage live --source-revision abc123def456 --idempotency-key evidence-live
+
+echo "theorycloud-subtree: staging root selection and cleanup safety"
+bash scripts/test-sync-theorycloud-subtree-output-dir.sh
 
 echo "theorycloud-subtree: shared rollout target fixtures"
 bash scripts/test-theorycloud-targets.sh

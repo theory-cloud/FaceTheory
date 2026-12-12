@@ -1,0 +1,6 @@
+$ git show 8f85e77:ts/examples/{control-plane-preset/render.ts,operator-visibility-react/handler.ts} > /tmp/examples-lint-base/
+$ node scripts/examples-lint/lint.mjs --path /tmp/examples-lint-base
+/tmp/examples-lint-base/control-plane-preset-render.ts:21: no-hardcoded-authorized-guard: gate: () => ({ ok: true, plane: 'staff', tenant: 'example-tenant' }),
+/tmp/examples-lint-base/operator-visibility-react-handler.ts:52: no-hardcoded-authorized-guard: state: 'authorized',
+examples-lint: FAIL (2 finding(s)); annotate a real exception with "examples-lint-allow: <rule> - <reason>"
+EXIT=1

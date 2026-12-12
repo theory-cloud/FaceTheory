@@ -465,7 +465,12 @@ async function applySpaNavigationPolicy(
   finalUrl: URL,
   html: string | null,
 ): Promise<void> {
-  const snapshot = await resolveSpaNavigationSnapshot(input, finalUrl, html);
+  const snapshot = await resolveSpaNavigationSnapshot(
+    input,
+    finalUrl,
+    html,
+    context.response.headers.get('content-security-policy'),
+  );
   const options = input.options.spaNavigation ?? {};
   const viewSelector = options.viewSelector ?? DEFAULT_FACE_VIEW_SELECTOR;
 
@@ -503,6 +508,7 @@ async function resolveSpaNavigationSnapshot(
   input: SubmitAwsOacFormInput,
   finalUrl: URL,
   html: string | null,
+  contentSecurityPolicy: string | null,
 ): Promise<FaceNavigationSnapshot> {
   const options = input.options.spaNavigation ?? {};
   const hydrationOptions = {
@@ -515,6 +521,11 @@ async function resolveSpaNavigationSnapshot(
 
   if (html !== null) {
     const parseOptions = {
+      // The row refuses a CSP-protected HTML response before it gets here, so this
+      // is `null` in practice; reading the header the response carried keeps the
+      // screen in charge if that refusal ever moves, instead of asserting that the
+      // destination declared nothing.
+      contentSecurityPolicy,
       url: finalUrl,
       ...spaParserOption(input.window, options),
       ...(options.viewSelector !== undefined

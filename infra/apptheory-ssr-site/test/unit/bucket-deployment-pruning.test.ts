@@ -66,12 +66,12 @@ function deployments(template: TemplateShape): Deployment[] {
  * The pruning the deployed stack does, pinned against the synthesized template.
  *
  * `docs/features/resource-naming.md` tells an operator where a foreign object may
- * be restored after a Path B cutover, and that answer is only true while exactly
- * one deployment prunes and only under the immutable assets prefix. Flipping
- * `prune` on a root deployment - or on any prefix an operator was told is safe -
+ * be restored after a Path B cutover, and that answer is only true while each
+ * prefix has exactly one owner and only the owner prunes. Flipping `prune` on a
+ * shared or root prefix - or adding a second deployment into a pruned prefix -
  * fails here, so the guide cannot promise a survival the deploy does not provide.
  */
-test('the deploy prunes exactly the immutable assets prefix', () => {
+test('the deploy prunes the prefixes it owns and nothing else', () => {
   const found = deployments(synth());
 
   assert.deepEqual(
@@ -85,14 +85,59 @@ test('the deploy prunes exactly the immutable assets prefix', () => {
   assert.equal(immutable.prefix, 'assets', 'the immutable cache-control deployment owns the `assets/` prefix');
   assert.equal(immutable.prune, true, '`assets/` is the prefix the deploy prunes');
 
-  for (const id of ['AssetsDeploymentManifest', 'AssetsDeploymentSsgData']) {
-    const deployment = found.find((candidate) => candidate.id === id);
-    assert.ok(deployment, `${id} is present`);
+  const manifest = found.find((deployment) => deployment.id === 'AssetsDeploymentManifest');
+  assert.ok(manifest, 'AssetsDeploymentManifest is present');
+  assert.equal(
+    manifest.prune,
+    false,
+    'the manifest deployment shares the bucket root with the assets deployment, so it must never prune',
+  );
+
+  const ssgData = found.find((deployment) => deployment.id === 'AssetsDeploymentSsgData');
+  assert.ok(ssgData, 'AssetsDeploymentSsgData is present');
+  assert.equal(
+    ssgData.prefix,
+    '_facetheory/data',
+    'the SSG data deployment is scoped to the one prefix it owns, not the bucket root',
+  );
+  assert.equal(
+    ssgData.prune,
+    true,
+    'retiring a page must retire its hydration data, so the prefix owner prunes',
+  );
+
+  for (const deployment of [immutable, manifest, ssgData]) {
+    assert.equal(deployment.bucket, immutable.bucket, `${deployment.id} targets the same assets bucket`);
+  }
+});
+
+test('repro_commit_a6894eeb: no deployment but the prefix owner can delete a retired sidecar', () => {
+  // The scan row: with pruning off, a retired `_facetheory/data/<page>.json` stayed
+  // readable at the edge forever. Two facts make it safe to prune now, and both are
+  // asserted, because either one alone would be a way to delete live content:
+  //
+  //   1. exactly one deployment writes `_facetheory/data/`, and
+  //   2. that deployment prunes that prefix.
+  const found = deployments(synth());
+  const sidecarOwners = found.filter((deployment) => deployment.prefix === '_facetheory/data');
+
+  assert.deepEqual(
+    sidecarOwners.map((deployment) => deployment.id),
+    ['AssetsDeploymentSsgData'],
+    'only the SSG data deployment writes the hydration-data prefix',
+  );
+  assert.equal(sidecarOwners[0]?.prune, true, 'that deployment retires keys it no longer ships');
+
+  // A root or `assets/` deployment must not overlap the sidecar prefix, or its own
+  // pruning would delete data the sidecar deployment placed.
+  for (const deployment of found) {
+    if (deployment.prefix === '_facetheory/data') continue;
+    const overlaps = deployment.prefix === '' || '_facetheory/data'.startsWith(deployment.prefix);
+    if (!overlaps) continue;
     assert.equal(
       deployment.prune,
       false,
-      `${id} shares the bucket root with the other deployment, so it must never prune`,
+      `${deployment.id} spans the sidecar prefix and must never prune it`,
     );
-    assert.equal(deployment.bucket, immutable.bucket, `${id} targets the same assets bucket`);
   }
 });

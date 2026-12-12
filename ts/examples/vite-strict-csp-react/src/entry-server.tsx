@@ -9,7 +9,13 @@ import {
   type HtmlStore,
   type ViteManifest,
 } from '@theory-cloud/facetheory';
+
 import { createReactFace } from '@theory-cloud/facetheory/react';
+
+import {
+  EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET,
+  exampleHydrationVariant,
+} from '../../example-hydration-session.js';
 
 import { App } from './App.js';
 import logoUrl from './logo.svg';
@@ -63,8 +69,8 @@ export function createViteStrictCspReactExampleApp(
   return createFaceApp({
     ssrHydrationSidecars: {
       htmlStore: options.htmlStore ?? new InMemoryHtmlStore(),
-      signingSecret:
-        'vite-strict-csp-react-example-local-ssr-sidecar-signing-secret',
+      signingSecret: EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET,
+      requestVariant: exampleHydrationVariant,
     },
     faces: [
       createReactFace<StrictCspReactExampleData>({

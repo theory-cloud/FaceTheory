@@ -64,6 +64,7 @@ export type { HTMLDocumentParts, HTMLDocumentStreamParts } from './html.js';
 export {
   InMemoryHtmlStore,
   InMemoryIsrMetaStore,
+  IsrTenantBoundaryError,
   S3HtmlStore,
   blockingIsrCacheControl,
   createIsrRuntime,
@@ -186,6 +187,7 @@ export {
   ssgFilePathForRoute,
   ssgHydrationDataFilePathForRoute,
   SsgBuildFailedError,
+  SsgUnsafeOutDirError,
 } from './ssg.js';
 export type {
   BuildSsgSiteOptions,

@@ -30,18 +30,31 @@
 # Operator ruling 2026-10-03: "if a vulnerable dependency is bundled in AWS we
 # make an exception until its updated there."
 
-# picomatch <= 4.0.7 is affected by GHSA-fc5q-39xc-vjpf (ReDoS through
-# single-branch repeated extglobs). npm publishes NO patched picomatch: 4.0.7 is
-# the newest release and the advisory carries no fixed event, so nothing
-# installable clears it. Operator-ruled 2026-11-17 (Factory docs/058
-# DEPS-20261117) as a scoped, expiring exception, the ruling AppTheory records
-# for its own lint chain. Nothing wider is claimed here.
-# Every node below is build/lint/test-time only: each is `dev: true`, reached
-# through rollup-plugin-svelte -> @rollup/pluginutils or vite/tinyglobby, and
-# neither the published package's runtime dependencies (none) nor its peer
-# dependencies mention picomatch. No infra project resolves picomatch at all,
-# so both entries are scoped to ts.
-# Removal: retire both entries when a stable picomatch >= 4.0.8 is published, or
-# when ts/ no longer resolves picomatch <= 4.0.7.
-allow ids=GHSA-fc5q-39xc-vjpf package=picomatch version=2.3.2 nodes=node_modules/picomatch projects=ts expires=2026-12-01
-allow ids=GHSA-fc5q-39xc-vjpf package=picomatch version=4.0.7 nodes=node_modules/tinyglobby/node_modules/picomatch,node_modules/vite/node_modules/picomatch projects=ts expires=2026-12-01
+# RETIRED 2026-12-08: two scoped entries for GHSA-fc5q-39xc-vjpf
+# (picomatch 2.3.2 at node_modules/picomatch and 4.0.7 at the tinyglobby and
+# vite nodes) expired 2026-12-01 and were deleted here. An expired entry is
+# ignored by the verifier, so those lines were inert cover that still read as
+# live; `npm audit --package-lock-only` in ts no longer reports picomatch at
+# all, and scripts/verify-npm-audit.sh passes on all three projects without
+# them. Nothing replaced them: if the advisory is reported again the gate fails
+# and the ruling has to be taken again rather than inherited.
+
+# minimatch 11.0.9 is affected by GHSA-3924-r96c-gp9w (CWE-1321 prototype-key
+# bypass of the shared matcher cache, range >=11.0.6 <=11.0.9) only as the copy
+# bundled inside aws-cdk-lib 2.278.0. The lock node carries `inBundle: true`, so
+# no npm override and no `npm update` can reach it: the installed file comes out
+# of the aws-cdk-lib tarball. 2.278.0 is also both the newest aws-cdk-lib and the
+# exact peer that @theory-cloud/apptheory-cdk 7.7.0 resolves, so the patched
+# minimatch 11.0.10 is reachable only through an upstream aws-cdk-lib release.
+# Operator-ruled 2026-12-06 for wave_t2_fa_fw_20261206 / M3
+# (m3-ghsa-3924-operator-decision.md): Option A for exactly this advisory,
+# extended to "any cases of this same vulnerability" in the wave. This entry is
+# FaceTheory's own scope for its occurrence and claims nothing wider.
+# Not a generic suppression: the advisory id, package, version, the single
+# bundled node path and the three audited project dirs must all match, and the
+# entry self-expires. The two findings npm derives from it (aws-cdk-lib, and
+# @theory-cloud/apptheory-cdk above that) carry no advisory of their own and
+# inherit only through the verifier's transitive rule while this entry is live.
+# Removal: delete this entry when the shipped aws-cdk-lib bundles minimatch
+# 11.0.10 or later, or when none of the three projects resolves the bundled copy.
+allow ids=GHSA-3924-r96c-gp9w package=minimatch version=11.0.9 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2026-12-14

@@ -5,11 +5,68 @@ import {
   CONTROL_PLANE_BOOTSTRAP_MODULE_PATH,
   CONTROL_PLANE_RESPONSIVE_PRIMITIVES_STYLESHEET_PATH,
   createControlPlaneApp,
+  type ControlPlaneGate,
 } from '@theory-cloud/facetheory/control-plane';
-import { handleLambdaUrlEvent, type FaceApp } from '@theory-cloud/facetheory';
+import {
+  handleLambdaUrlEvent,
+  type CookieMap,
+  type FaceApp,
+} from '@theory-cloud/facetheory';
+
+import {
+  acceptExampleOperatorSession,
+  mintExampleOperatorSession,
+} from '../example-operator-session.js';
 
 export type ControlPlanePresetMode = 'relaxed' | 'strict';
 export type ControlPlanePresetDelivery = 'client-fill' | 'streaming';
+
+/**
+ * The gate this preset demonstrates. Authentication resolves a principal from
+ * the request, authorization decides whether that principal may see the staff
+ * plane, and FaceTheory renders whichever answer the host returns: 401 for a
+ * caller with no accepted session, 403 for an authenticated principal outside
+ * the staff plane, and the sections themselves only for an operator.
+ *
+ * The example verifies a session cookie it did not issue (see
+ * `../example-operator-session.ts`): real credential issuance belongs to the
+ * host's IdP, and FaceTheory never reads auth state on its own.
+ */
+export function createControlPlanePresetGate(): ControlPlaneGate {
+  return (ctx) => {
+    const acceptance = acceptExampleOperatorSession(ctx.request);
+    if (!acceptance.ok) {
+      return {
+        ok: false,
+        status: 401,
+        title: 'Unauthorized',
+        message:
+          'The control-plane preset needs an accepted example operator session.',
+        headers: { 'www-authenticate': 'ExampleOperatorSession' },
+      };
+    }
+
+    if (acceptance.session.role !== 'operator') {
+      return {
+        ok: false,
+        status: 403,
+        title: 'Forbidden',
+        message:
+          'The example viewer role is authenticated but not authorized for the staff plane.',
+      };
+    }
+
+    return {
+      ok: true,
+      plane: 'staff',
+      tenant: acceptance.session.tenant,
+      claims: {
+        subject: acceptance.session.subject,
+        role: acceptance.session.role,
+      },
+    };
+  };
+}
 
 export function createControlPlanePresetApp(
   mode: ControlPlanePresetMode,
@@ -18,7 +75,7 @@ export function createControlPlanePresetApp(
   return createControlPlaneApp({
     csp: { mode },
     delivery: { capability: delivery },
-    gate: () => ({ ok: true, plane: 'staff', tenant: 'example-tenant' }),
+    gate: createControlPlanePresetGate(),
     faces: [
       {
         route: '/',
@@ -79,7 +136,25 @@ async function runCli(): Promise<void> {
   const { mode, delivery } = parseArgs(process.argv.slice(2));
   const app = createControlPlanePresetApp(mode, delivery);
 
-  const page = await app.handle({ method: 'GET', path: '/', cspNonce: 'example-nonce' });
+  const anonymous = await app.handle({
+    method: 'GET',
+    path: '/',
+    cspNonce: 'example-nonce',
+  });
+  assert.equal(anonymous.status, 401);
+
+  const operator = mintExampleOperatorSession({
+    subject: 'operator_example_001',
+    role: 'operator',
+  });
+  const cookies: CookieMap = { facetheory_example_operator_session: operator.token };
+
+  const page = await app.handle({
+    method: 'GET',
+    path: '/',
+    cookies,
+    cspNonce: 'example-nonce',
+  });
   assert.equal(page.status, 200);
 
   let body = '';
@@ -108,6 +183,7 @@ async function runCli(): Promise<void> {
     assert.equal(body.includes('bounded agents loaded'), false);
     const section = await handleLambdaUrlEvent(app, {
       rawPath: '/_facetheory/control-plane/sections/root-0/agents',
+      headers: { cookie: operator.cookieHeader },
       requestContext: {
         http: {
           method: 'GET',
@@ -118,6 +194,19 @@ async function runCli(): Promise<void> {
     });
     assert.equal(section.statusCode, 200);
     assert.ok(section.body.includes('bounded agents loaded'));
+
+    const anonymousSection = await handleLambdaUrlEvent(app, {
+      rawPath: '/_facetheory/control-plane/sections/root-0/agents',
+      requestContext: {
+        http: {
+          method: 'GET',
+          path: '/_facetheory/control-plane/sections/root-0/agents',
+        },
+        requestId: 'example-anonymous-section',
+      },
+    });
+    assert.equal(anonymousSection.statusCode, 401);
+    assert.ok(!anonymousSection.body.includes('bounded agents loaded'));
   } else {
     assert.ok(body.includes('bounded agents loaded'));
   }

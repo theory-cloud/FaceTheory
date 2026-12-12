@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -7,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { discoverTree } from './lib/tree.mjs';
-import { rawHttpChunks } from './lib/runtime.mjs';
+import { RunError, rawHttpChunks, readLog, runCommand, waitForLogLine } from './lib/runtime.mjs';
 import { validateLedger, validateManifest } from './lib/manifest.mjs';
 import {
   assertIncrementalStream,
@@ -83,6 +84,96 @@ test.after(async () => {
   for (const root of fixtureRoots) {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+/**
+ * repro_THE-3777 — the row that reads a startup credential out of the runner log.
+ *
+ * The row failed once with `the runner log does not report "example operator
+ * session cookie: "` while it passed on recollection, and the log it printed held
+ * only the listening line. The examples print their cookies inside the `listen`
+ * callback, after the socket already accepts connections, through a pipe and a
+ * write stream that are both asynchronous — so `waitForPort`, which answers a
+ * socket question, can return before those bytes reach the file. The row was
+ * reading a condition it had not waited for.
+ *
+ * These controls are deterministic: a writer that appends after a delay stands in
+ * for the example, and each half of the race is asserted separately — the
+ * immediate read must find nothing (that is the defect), and the waiter must find
+ * the complete line. A partial line is its own answer, because a truncated cookie
+ * still contains `=` and is a wrong cookie rather than a missing one.
+ */
+async function cookieLog({ content = '', delayMs = 0, later = '' } = {}) {
+  const root = await createFixture();
+  const logPath = path.join(root, 'row.log');
+  await writeFile(logPath, content);
+  if (later !== '') {
+    const timer = setTimeout(() => writeFile(logPath, `${content}${later}`), delayMs);
+    timer.unref?.();
+  }
+  return logPath;
+}
+
+const COOKIE_PREFIX = 'example operator session cookie: ';
+
+test('repro_THE-3777: a startup line is awaited, not read the moment the port opens', async () => {
+  const line = `${COOKIE_PREFIX}facetheory_example=abc123; Path=/; HttpOnly\n`;
+  const logPath = await cookieLog({ delayMs: 120, later: line });
+
+  // The defect: the row read the log as soon as the socket connected.
+  assert.equal(
+    readLog(logPath).includes(COOKIE_PREFIX),
+    false,
+    'the probe must reproduce the read that happens before the line lands',
+  );
+
+  const found = await waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 5_000 });
+  assert.equal(found, line.trim());
+});
+
+test('repro_THE-3777: a partial line is not answered as if it were the cookie', async () => {
+  const partial = `${COOKIE_PREFIX}facetheory_example=abc123`;
+  const logPath = await cookieLog({ content: partial, delayMs: 120, later: '; Path=/\n' });
+
+  const found = await waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 5_000 });
+  assert.equal(found, `${partial}; Path=/`);
+});
+
+test('repro_THE-3777: a line that never arrives still fails the row', async () => {
+  const logPath = await cookieLog({ content: 'listening on http://127.0.0.1:8227/\n' });
+  await assert.rejects(
+    () => waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 150 }),
+    /the runner log does not report "example operator session cookie: "/,
+  );
+});
+
+test('repro_THE-3777: a runner that exited fails fast instead of waiting', async () => {
+  const logPath = await cookieLog({ content: 'listening on http://127.0.0.1:8227/\n' });
+  const started = Date.now();
+  await assert.rejects(
+    () => waitForLogLine({ logPath, child: { exitCode: 1 }, prefix: COOKIE_PREFIX, timeoutMs: 5_000 }),
+    /exited \(code 1\) before the runner log reported/,
+  );
+  assert.ok(
+    Date.now() - started < 1_000,
+    'an exited child must not be waited out to the deadline',
+  );
+});
+
+test('repro_THE-3777: startup lines survive a log far larger than the tail window', async () => {
+  // The startup lines are written once, at the front. A row that logs requests
+  // afterwards must not lose them: reading the tail of a long log is a second way
+  // to "not report" a cookie that is plainly there.
+  const line = `${COOKIE_PREFIX}facetheory_example=abc123; Path=/\n`;
+  const requests = Array.from(
+    { length: 600 },
+    (_unused, index) => `GET /route-${index} 200 12ms\n`,
+  ).join('');
+  const logPath = await cookieLog({ content: `${line}${requests}` });
+  assert.ok(readLog(logPath).includes(COOKIE_PREFIX) === false, 'the tail must have lost the line');
+
+  const found = await waitForLogLine({ logPath, prefix: COOKIE_PREFIX, timeoutMs: 1_000 });
+  assert.equal(found, line.trim());
 });
 
 test('the raw HTTP reader preserves streaming chunk boundaries', async () => {
@@ -521,4 +612,110 @@ test('a storage row must use the runner for its kind', async () => {
   row.runner = 'isr-real-storage';
   const result = validateManifest(root, manifest, await discoverTree(root));
   assert.match(messages(result), /storage kind sidecar must use runner strict-csp-real-storage/);
+});
+
+// --- Non-shell command execution (CodeQL alert #33) --------------------------
+//
+// `runCommand` hands a command and its arguments to `spawn` as separate values
+// and states `shell: false`. Node's default is already `shell: false`, but a
+// default is not a statement, so the invariant is now written at the call site
+// and these controls hold it to its word.
+//
+// The metacharacter control discriminates rather than merely passing. With a
+// shell in the path the same argv is concatenated into one command line: the
+// shell splits on `;`, runs the embedded `touch`, hands the child a different
+// argument and its own stdout changes. Nothing here spawns that shell to show
+// it - the absent side effect is the proof.
+
+test('runCommand runs an ordinary command with no shell and reports its stdout', async () => {
+  const { stdout, stderr } = await runCommand({
+    command: process.execPath,
+    args: ['-e', 'process.stdout.write("ordinary")'],
+    label: 'ordinary command',
+  });
+  assert.equal(stdout, 'ordinary');
+  assert.equal(stderr, '');
+});
+
+// The same question asked of the *command*, not of an argument. This is the shape
+// `js/shell-command-injection-from-environment` ("shell command built from
+// environment values", alert #41) and `js/indirect-command-line-injection`
+// ("indirect uncontrolled command line", alert #42) model: the program path
+// itself arrives from the environment - `process.execPath`, a resolved runner
+// binary, a cache directory under the host home - so a shell would parse the
+// metacharacters in the path. Nothing parses them, and this control shows the
+// difference instead of asserting it: with a shell, the `; touch <sentinel>;`
+// inside the program path would run and the file below would exist.
+test('a command path carrying shell metacharacters stays one literal path', async () => {
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), 'facetheory-command-path-'));
+  const sentinel = path.join(sandbox, 'sentinel');
+  const hostileProgram = path.join(sandbox, `runner; touch ${sentinel}; runner`);
+  try {
+    await assert.rejects(
+      runCommand({
+        command: hostileProgram,
+        args: ['--version'],
+        label: 'metacharacter command path',
+      }),
+      (error) => {
+        assert.ok(error instanceof RunError);
+        assert.match(error.message, /could not start/);
+        return true;
+      },
+    );
+    assert.equal(existsSync(sentinel), false, 'no shell split the command path');
+  } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('runCommand passes shell syntax through as one argument, uninterpreted', async () => {
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), 'facetheory-non-shell-'));
+  const sentinel = path.join(sandbox, 'sentinel');
+  // One argument carrying every construct a shell would act on: sequencing,
+  // command substitution, quoting, a glob and spaces.
+  const hostile = `literal; touch ${sentinel}; $(touch ${sentinel}) \`touch ${sentinel}\` * "q" 'q'`;
+  try {
+    const { stdout } = await runCommand({
+      command: process.execPath,
+      args: [
+        '-e',
+        'process.stdout.write(JSON.stringify(process.argv.slice(1)))',
+        hostile,
+      ],
+      label: 'metacharacter argument',
+    });
+    assert.deepEqual(JSON.parse(stdout), [hostile]);
+    assert.equal(existsSync(sentinel), false, 'no shell ran the embedded command');
+  } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('a failing command still fails, so the non-shell path is not swallowing errors', async () => {
+  await assert.rejects(
+    runCommand({
+      command: process.execPath,
+      args: ['-e', 'process.stderr.write("boom"); process.exit(3)'],
+      label: 'failing command',
+    }),
+    (error) => {
+      assert.ok(error instanceof RunError);
+      assert.match(error.message, /failing command exited with code 3/);
+      assert.match(error.output, /boom/);
+      return true;
+    },
+  );
+});
+
+test('no local harness spawn enables a shell, and runCommand states shell: false', async () => {
+  const source = await readFile(path.join(ROOT, 'scripts/local/lib/runtime.mjs'), 'utf8');
+  const code = source
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n');
+  assert.doesNotMatch(code, /shell\s*:\s*true/, 'a spawn may not enable a shell');
+  const body = code.slice(code.indexOf('export async function runCommand'));
+  const options = body.slice(body.indexOf('spawn(command, args'));
+  assert.match(options.slice(0, 200), /shell\s*:\s*false/);
 });

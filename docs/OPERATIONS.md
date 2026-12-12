@@ -68,13 +68,15 @@ FaceTheory `createFaceApp({ observability: ... })` supports:
   - `facetheory.isr.cache` counter for ISR responses (tags include `state: hit|miss|stale|wait-hit|stale-metadata-error`, `route_pattern`, and `status`)
   - `facetheory.isr.regeneration_ms` timing for ISR regeneration attempts, distinct from Face render timing and tagged with `outcome`
   - `facetheory.isr.lease_contention` counter when an ISR request observes another active regeneration lease
+  - `facetheory.isr.cache_bypass` counter when an ISR request renders without touching the shared cache (tags include `reason: method|request-body`, `route_pattern`, and `method`)
+  - every ISR metric's `method` tag is the bounded, normalized method label the cache identity uses (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE`, `CONNECT`), and any other request method reports `OTHER`. A request method is caller input, so the raw string is never a tag value and cannot create metric cardinality.
   - `facetheory.stream_error` counter when a non-strict streaming body fails after bytes have started
   - `route_pattern` is always the matched route template (for example `/items/{id}`, including trailing-slash redirects to a matched route). Unmatched requests (404s) share the fixed label `unmatched` so arbitrary request paths cannot create metric cardinality; the full request path is reported only in the `path` field of the structured log records.
 - `observability.log(record)` also receives `event: "facetheory.stream_error"` when a non-strict streaming response emits the bounded `<template data-facetheory-stream-error="true">` marker after a body failure. This log is emitted in addition to the historical `console.error` and the response bytes remain unchanged by telemetry hooks.
 - `observability.onError(err, ctx)`:
   - Receives the original thrown value when FaceTheory converts an internal failure into a deterministic response, fallback fragment, sidecar miss, or degraded ISR state.
   - The hook is for telemetry only; rendered error HTML remains bounded and does not include the thrown message or stack.
-  - `ctx.phase` names the failure surface (`render`, `stream-preflight`, `resource`, `ssr-hydration-sidecar`, `control-plane-section`, `control-plane-section-validation`, or `isr-metadata`), and `ctx.errorClass` matches the request metric tag.
+  - `ctx.phase` names the failure surface (`render`, `stream-preflight`, `resource`, `ssr-hydration-sidecar`, `control-plane-section`, `control-plane-section-validation`, `isr-metadata`, or `isr-supersede`), and `ctx.errorClass` matches the request metric tag.
   - Face contract warnings are not emitted in v4: invalid ISR/SSG Face declarations throw during `createFaceApp()` before a request log record exists.
 
 ### Client hydration failure beacons
@@ -212,7 +214,8 @@ Operational guidance:
 
 - Local/in-memory invalidation deletes the metadata record; the next request regenerates and writes a new HTML pointer.
 - The TableTheory adapter throws `IsrInvalidateUnsupportedError` until TableTheory provides a coordinated invalidation/delete operation for the FaceTheory ISR metadata model. Do not patch around it with raw DynamoDB writes from FaceTheory.
-- For S3-backed HTML stores, configure lifecycle expiration for the ISR HTML prefix (and strict-CSP ISR hydration sidecar suffixes) so metadata-invalidated or superseded objects age out automatically. Choose the lifecycle window longer than your maximum rollback/debugging window and longer than any CloudFront/S3 cache horizon for the same keys.
+- A successful regeneration retires the generation it superseded: the runtime deletes that generation's HTML object and its hydration sidecar through `HtmlStore.delete`, and only objects directly inside that cache key's own generation directory (`<htmlPointerPrefix><cache-key digest>/<file>`) can be deleted. The current generation, another cache key's objects, another prefix, and any nested key are never touched; a delete that fails is reported through `observability.onError` with `phase: "isr-supersede"` and never fails the request that already committed.
+- An `HtmlStore` that does not implement `delete` keeps the previous objects, exactly as before; for those stores, configure lifecycle expiration for the ISR HTML prefix (and strict-CSP ISR hydration sidecar suffixes) so metadata-invalidated or superseded objects age out automatically. Keep the lifecycle rule configured even with deletion enabled: it is the backstop for a failed delete and for objects written before the runtime deleted them. Choose the lifecycle window longer than your maximum rollback/debugging window and longer than any CloudFront/S3 cache horizon for the same keys.
 - If you need emergency removal of sensitive HTML, coordinate both sides: invalidate or remove the metadata pointer through the supported meta-store path, remove or deny the S3 object, and invalidate CloudFront for affected paths.
 
 ### SSG cache invalidation strategy

@@ -24,11 +24,11 @@
             "Value": "true"
           },
           {
-            "Key": "aws-cdk:cr-owned:assets:5dd37aa4",
+            "Key": "aws-cdk:cr-owned:_facetheory/data:d959ac8d",
             "Value": "true"
           },
           {
-            "Key": "aws-cdk:cr-owned:d959ac8d",
+            "Key": "aws-cdk:cr-owned:assets:5dd37aa4",
             "Value": "true"
           },
           {
@@ -327,7 +327,7 @@
       "Properties": {
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-000000000000-us-east-1",
-          "S3Key": "4150be8ed7296327d2011adcb57a976e42da420025ce76f5d7f27b5b8625fc7d.zip"
+          "S3Key": "<locally-built-bundle-sha256>.zip"
         },
         "Environment": {
           "Variables": {
@@ -638,14 +638,14 @@
           "cdk-hnb659fds-assets-000000000000-us-east-1"
         ],
         "SourceObjectKeys": [
-          "e12eddbce84cee8d0275c88f25bfdb3ad648a21927741ef11315cd79b106a3d1.zip"
+          "c7d2e96cb0f7d7a926d606d2bc07a042379220e3d3939c5b40aeb353fd115f62.zip"
         ],
         "DestinationBucketName": {
           "Ref": "AssetsBucket5CB76180"
         },
-        "DestinationBucketKeyPrefix": "",
+        "DestinationBucketKeyPrefix": "_facetheory/data",
         "WaitForDistributionInvalidation": true,
-        "Prune": false,
+        "Prune": true,
         "SystemMetadata": {
           "cache-control": "public,max-age=0,s-maxage=600"
         },

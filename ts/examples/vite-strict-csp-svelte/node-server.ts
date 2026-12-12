@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import type { FaceApp, HtmlStore, ViteManifest } from '@theory-cloud/facetheory';
 
+import { handleWithExampleHydrationSession } from '../example-hydration-session.js';
 import { createExampleIsrStores } from '../local-storage.js';
 
 async function loadManifest(): Promise<ViteManifest> {
@@ -128,14 +129,27 @@ async function main() {
       return;
     }
 
-    const resp = await app.handle({
+    // The strict-CSP sidecar is bound to a per-visitor session: the transport
+    // establishes (or accepts) it, hands the app a request that carries it, and
+    // emits the Set-Cookie. A replay without the cookie cannot match the token's
+    // request variant, so the framework answers 404 instead of the payload.
+    const resp = await handleWithExampleHydrationSession(app, {
       method: req.method ?? 'GET',
       path: requestTarget.appPath,
+      headers: Object.fromEntries(
+        Object.entries(req.headers).map(([name, value]) => [
+          name,
+          Array.isArray(value) ? value.map(String) : value ? [String(value)] : [],
+        ]),
+      ),
     });
     res.writeHead(
       resp.status,
       Object.fromEntries(
-        Object.entries(resp.headers).map(([k, v]) => [k, v.join(', ')]),
+        Object.entries(resp.headers).map(([k, v]) => [
+          k,
+          v.length === 1 ? (v[0] as string) : v,
+        ]),
       ),
     );
 

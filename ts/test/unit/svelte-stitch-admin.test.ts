@@ -199,6 +199,19 @@ async function dispatchSvelteBackspace(
   let mounted: unknown;
 
   try {
+    // Svelte 5.60 made its DOM traversal lazy: compiled client output opens with
+    // a side-effect import of `svelte/internal/init-operations`, and that
+    // specifier resolves through package.json export conditions. Node's default
+    // conditions select the no-op server stub, so a harness that imports
+    // compiled output directly instead of through a browser-condition bundler
+    // has to run the browser variant itself or every DOM read throws
+    // `invalid_bundler_config`. Resolving the file the `browser` condition
+    // points at is exactly what a bundler does for the same import.
+    await import(
+      pathToFileURL(
+        path.resolve('node_modules/svelte/src/internal/init-operations.js'),
+      ).href
+    );
     const mod = await import(pathToFileURL(file).href);
     runtime = (await import(
       pathToFileURL(path.resolve('node_modules/svelte/src/index-client.js'))

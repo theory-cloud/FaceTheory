@@ -23,7 +23,7 @@ Primary package exports are defined in `ts/package.json`. The repository also in
 Install the exact release asset before wiring one of the adapter surfaces into your application:
 
 ```bash
-export FACETHEORY_VERSION=5.3.1 # x-release-please-version
+export FACETHEORY_VERSION=6.0.0-rc # x-release-please-version
 npm install --save-exact \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz"
 ```
@@ -39,44 +39,44 @@ Adapter peers:
 
 Use this table as the public entrypoint map for package consumers. It reflects the exports declared in `ts/package.json` and the corresponding source modules.
 
-| Export                                                  | Surface                        | Primary interfaces                                                                                                                                      |
-| ------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@theory-cloud/facetheory`                              | Core runtime                   | `createFaceApp`, `defineFace`, `FaceApp`, Face/resource contracts, SSG, Lambda URL, ISR, strict-CSP, head, Vite, and hydration helpers.                 |
-| `@theory-cloud/facetheory/spa`                          | SPA client runtime             | `parseFaceNavigationSnapshot`, `fetchFaceNavigationSnapshot`, `applyFaceNavigationSnapshot`, `loadFaceNavigationModule`, and `startFaceNavigation`.     |
-| `@theory-cloud/facetheory/oac-form`                     | OAC form transport             | `startAwsOacFormTransport`, `createAwsOacUrlEncodedFormPayload`, and URL-encoded form hashing helpers for AppTheory OAC deployments.                    |
-| `@theory-cloud/facetheory/navigation-pending`           | Navigation pending UI          | `startNavigationPending`, link classification, and pending-state helpers for same-document navigation.                                                  |
-| `@theory-cloud/facetheory/control-plane`                | Control-plane presets          | Host-owned control-plane contracts, section delivery presets, guard states, and boundary helpers.                                                       |
-| `@theory-cloud/facetheory/responsive-primitives`        | Shared responsive primitives   | Framework-neutral responsive primitive contracts, link/button sanitizers, selection helpers, and CSS contracts.                                         |
-| `@theory-cloud/facetheory/client`                       | Browser hydration helpers      | `loadFaceHydrationData`, inline/external hydration readers, fetch helper, and same-origin URL resolver.                                                 |
-| `@theory-cloud/facetheory/testing`                      | Consumer test helpers          | `buildFaceRequest`, `renderFace`, hydration-equivalence assertions, strict-CSP assertions, and fixture fetch helpers.                                   |
-| `@theory-cloud/facetheory/adapter-csp`                  | Adapter-author CSP guards      | `enforceAdapterStrictCspResult` and `enforceReactStrictCspStreamingOptions` for adapter implementations.                                                |
-| `@theory-cloud/facetheory/dev`                          | Development helpers            | Vite middleware development helpers and dev-server wiring for local FaceTheory SSR loops.                                                               |
-| `@theory-cloud/facetheory/aws-s3`                       | AWS SDK S3 adapter             | `createAwsSdkS3HtmlStoreClient` for S3-backed SSG/ISR HTML object reads and writes.                                                                     |
-| `@theory-cloud/facetheory/apptheory`                    | AppTheory adapter              | `createAppTheoryFaceHandler`, `appTheoryContextToFaceRequest`, and `faceResponseToAppTheoryResponse`.                                                   |
-| `@theory-cloud/facetheory/stitch-tokens`                | Shared Stitch token utilities  | `StitchTokenSet`, `StitchCssVarOptions`, `stitchToCssVars`, and `stitchCssVarsToRootBlock`.                                                             |
-| `@theory-cloud/facetheory/stitch-shell`                 | Shared Stitch shell contracts  | `NavItem`, `BreadcrumbNode`, `ResolvedNav`, `CalloutVariant`, and `resolveActiveNav`.                                                                   |
-| `@theory-cloud/facetheory/stitch-hosted-auth`           | Shared hosted-auth contracts   | Framework-neutral hosted-auth layout, flow-step, OTP, consent, and state-card contracts.                                                                |
-| `@theory-cloud/facetheory/stitch-admin`                 | Shared Stitch admin contracts  | Dense-admin data contracts for tabs, filters, logs, status, authority, guard state, metadata, health, visibility, and explicit empty states.            |
-| `@theory-cloud/facetheory/react`                        | React adapter                  | `renderReact`, `renderReactStream`, `createReactFace`, and `createReactStreamFace`.                                                                     |
-| `@theory-cloud/facetheory/react/antd`                   | React Ant Design integration   | `createAntdIntegration`.                                                                                                                                |
-| `@theory-cloud/facetheory/react/antd-emotion`           | React AntD token bridge        | `createAntdEmotionTokenIntegration`.                                                                                                                    |
-| `@theory-cloud/facetheory/react/emotion`                | React Emotion integration      | `createEmotionIntegration`.                                                                                                                             |
-| `@theory-cloud/facetheory/react/stitch-tokens`          | React Stitch token bridge      | `stitchToAntdTheme` plus the shared `stitch-tokens` exports.                                                                                            |
-| `@theory-cloud/facetheory/react/stitch-shell`           | React Stitch shell primitives  | `Shell`, `Sidebar`, `Topbar`, `BrandHeader`, page/section/panel/stat/callout primitives, and `resolveActiveNav`.                                        |
-| `@theory-cloud/facetheory/react/stitch-hosted-auth`     | React hosted-auth primitives   | React `AuthPageLayout`, `AuthCard`, flow, passkey, OTP, consent, and auth-state primitives.                                                             |
-| `@theory-cloud/facetheory/react/stitch-admin`           | React dense-admin primitives   | React data table, detail/form/status/destructive/tabs/filter/log, metadata, operator, health, visibility, wizard, package-source, and audit primitives. |
-| `@theory-cloud/facetheory/react/responsive-primitives`  | React responsive primitives    | React `ChoiceCard`, selectable card grid, responsive links/buttons, and related a11y helpers.                                                           |
-| `@theory-cloud/facetheory/vue`                          | Vue adapter                    | `renderVue`, `renderVueStream`, `createVueFace`, `createVueStreamFace`, and re-exported `h`.                                                            |
-| `@theory-cloud/facetheory/vue/responsive-primitives`    | Vue responsive primitives      | Vue `ChoiceCard`, selectable card grid, responsive links/buttons, and related a11y helpers.                                                             |
-| `@theory-cloud/facetheory/vue/stitch-shell`             | Vue Stitch shell primitives    | Vue `Shell`, `Sidebar`, `Topbar`, `BrandHeader`, page/section/panel/stat/callout primitives, and `resolveActiveNav`.                                    |
-| `@theory-cloud/facetheory/vue/stitch-hosted-auth`       | Vue hosted-auth primitives     | Vue `AuthPageLayout`, `AuthCard`, flow, passkey, OTP, consent, and auth-state primitives.                                                               |
-| `@theory-cloud/facetheory/vue/stitch-admin`             | Vue dense-admin primitives     | Vue dense-admin, metadata, operator, health, visibility, wizard, package-source, and audit primitives.                                                  |
-| `@theory-cloud/facetheory/svelte`                       | Svelte adapter                 | `renderSvelte` and `createSvelteFace`.                                                                                                                  |
-| `@theory-cloud/facetheory/svelte/responsive-primitives` | Svelte responsive primitives   | Svelte `ChoiceCard`, selectable card grid, responsive links/buttons, and related a11y helpers.                                                          |
-| `@theory-cloud/facetheory/svelte/stitch-shell`          | Svelte Stitch shell primitives | Svelte `Shell`, `Sidebar`, `Topbar`, `BrandHeader`, page/section/panel/stat/callout primitives, and `resolveActiveNav`.                                 |
-| `@theory-cloud/facetheory/svelte/stitch-hosted-auth`    | Svelte hosted-auth primitives  | Svelte `AuthPageLayout`, `AuthCard`, flow, passkey, OTP, consent, and auth-state primitives.                                                            |
-| `@theory-cloud/facetheory/svelte/stitch-admin`          | Svelte dense-admin primitives  | Svelte dense-admin, metadata, operator, health, visibility, wizard, package-source, and audit primitives.                                               |
-| `@theory-cloud/facetheory/tabletheory`                  | TableTheory ISR adapter        | `TableTheoryIsrMetaStoreAdapter` and `createTableTheoryIsrMetaStore`.                                                                                   |
+| Export                                                  | Surface                        | Primary interfaces                                                                                                                                                                  |
+| ------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@theory-cloud/facetheory`                              | Core runtime                   | `createFaceApp`, `defineFace`, `FaceApp`, Face/resource contracts, SSG, Lambda URL, ISR, strict-CSP, head, Vite, and hydration helpers.                                             |
+| `@theory-cloud/facetheory/spa`                          | SPA client runtime             | `parseFaceNavigationSnapshot`, `fetchFaceNavigationSnapshot`, `applyFaceNavigationSnapshot`, `loadFaceNavigationModule`, `startFaceNavigation`, and `faceNavigationCspMarkupShape`. |
+| `@theory-cloud/facetheory/oac-form`                     | OAC form transport             | `startAwsOacFormTransport`, `createAwsOacUrlEncodedFormPayload`, and URL-encoded form hashing helpers for AppTheory OAC deployments.                                                |
+| `@theory-cloud/facetheory/navigation-pending`           | Navigation pending UI          | `startNavigationPending`, link classification, and pending-state helpers for same-document navigation.                                                                              |
+| `@theory-cloud/facetheory/control-plane`                | Control-plane presets          | Host-owned control-plane contracts, section delivery presets, guard states, and boundary helpers.                                                                                   |
+| `@theory-cloud/facetheory/responsive-primitives`        | Shared responsive primitives   | Framework-neutral responsive primitive contracts, link/button sanitizers, selection helpers, and CSS contracts.                                                                     |
+| `@theory-cloud/facetheory/client`                       | Browser hydration helpers      | `loadFaceHydrationData`, inline/external hydration readers, fetch helper, and same-origin URL resolver.                                                                             |
+| `@theory-cloud/facetheory/testing`                      | Consumer test helpers          | `buildFaceRequest`, `renderFace`, hydration-equivalence assertions, strict-CSP assertions, and fixture fetch helpers.                                                               |
+| `@theory-cloud/facetheory/adapter-csp`                  | Adapter-author CSP guards      | `enforceAdapterStrictCspResult` and `enforceReactStrictCspStreamingOptions` for adapter implementations.                                                                            |
+| `@theory-cloud/facetheory/dev`                          | Development helpers            | Vite middleware development helpers and dev-server wiring for local FaceTheory SSR loops.                                                                                           |
+| `@theory-cloud/facetheory/aws-s3`                       | AWS SDK S3 adapter             | `createAwsSdkS3HtmlStoreClient` for S3-backed SSG/ISR HTML object reads and writes.                                                                                                 |
+| `@theory-cloud/facetheory/apptheory`                    | AppTheory adapter              | `createAppTheoryFaceHandler`, `appTheoryContextToFaceRequest`, and `faceResponseToAppTheoryResponse`.                                                                               |
+| `@theory-cloud/facetheory/stitch-tokens`                | Shared Stitch token utilities  | `StitchTokenSet`, `StitchCssVarOptions`, `stitchToCssVars`, and `stitchCssVarsToRootBlock`.                                                                                         |
+| `@theory-cloud/facetheory/stitch-shell`                 | Shared Stitch shell contracts  | `NavItem`, `BreadcrumbNode`, `ResolvedNav`, `CalloutVariant`, and `resolveActiveNav`.                                                                                               |
+| `@theory-cloud/facetheory/stitch-hosted-auth`           | Shared hosted-auth contracts   | Framework-neutral hosted-auth layout, flow-step, OTP, consent, and state-card contracts.                                                                                            |
+| `@theory-cloud/facetheory/stitch-admin`                 | Shared Stitch admin contracts  | Dense-admin data contracts for tabs, filters, logs, status, authority, guard state, metadata, health, visibility, and explicit empty states.                                        |
+| `@theory-cloud/facetheory/react`                        | React adapter                  | `renderReact`, `renderReactStream`, `createReactFace`, and `createReactStreamFace`.                                                                                                 |
+| `@theory-cloud/facetheory/react/antd`                   | React Ant Design integration   | `createAntdIntegration`.                                                                                                                                                            |
+| `@theory-cloud/facetheory/react/antd-emotion`           | React AntD token bridge        | `createAntdEmotionTokenIntegration`.                                                                                                                                                |
+| `@theory-cloud/facetheory/react/emotion`                | React Emotion integration      | `createEmotionIntegration`.                                                                                                                                                         |
+| `@theory-cloud/facetheory/react/stitch-tokens`          | React Stitch token bridge      | `stitchToAntdTheme` plus the shared `stitch-tokens` exports.                                                                                                                        |
+| `@theory-cloud/facetheory/react/stitch-shell`           | React Stitch shell primitives  | `Shell`, `Sidebar`, `Topbar`, `BrandHeader`, page/section/panel/stat/callout primitives, and `resolveActiveNav`.                                                                    |
+| `@theory-cloud/facetheory/react/stitch-hosted-auth`     | React hosted-auth primitives   | React `AuthPageLayout`, `AuthCard`, flow, passkey, OTP, consent, and auth-state primitives.                                                                                         |
+| `@theory-cloud/facetheory/react/stitch-admin`           | React dense-admin primitives   | React data table, detail/form/status/destructive/tabs/filter/log, metadata, operator, health, visibility, wizard, package-source, and audit primitives.                             |
+| `@theory-cloud/facetheory/react/responsive-primitives`  | React responsive primitives    | React `ChoiceCard`, selectable card grid, responsive links/buttons, and related a11y helpers.                                                                                       |
+| `@theory-cloud/facetheory/vue`                          | Vue adapter                    | `renderVue`, `renderVueStream`, `createVueFace`, `createVueStreamFace`, and re-exported `h`.                                                                                        |
+| `@theory-cloud/facetheory/vue/responsive-primitives`    | Vue responsive primitives      | Vue `ChoiceCard`, selectable card grid, responsive links/buttons, and related a11y helpers.                                                                                         |
+| `@theory-cloud/facetheory/vue/stitch-shell`             | Vue Stitch shell primitives    | Vue `Shell`, `Sidebar`, `Topbar`, `BrandHeader`, page/section/panel/stat/callout primitives, and `resolveActiveNav`.                                                                |
+| `@theory-cloud/facetheory/vue/stitch-hosted-auth`       | Vue hosted-auth primitives     | Vue `AuthPageLayout`, `AuthCard`, flow, passkey, OTP, consent, and auth-state primitives.                                                                                           |
+| `@theory-cloud/facetheory/vue/stitch-admin`             | Vue dense-admin primitives     | Vue dense-admin, metadata, operator, health, visibility, wizard, package-source, and audit primitives.                                                                              |
+| `@theory-cloud/facetheory/svelte`                       | Svelte adapter                 | `renderSvelte` and `createSvelteFace`.                                                                                                                                              |
+| `@theory-cloud/facetheory/svelte/responsive-primitives` | Svelte responsive primitives   | Svelte `ChoiceCard`, selectable card grid, responsive links/buttons, and related a11y helpers.                                                                                      |
+| `@theory-cloud/facetheory/svelte/stitch-shell`          | Svelte Stitch shell primitives | Svelte `Shell`, `Sidebar`, `Topbar`, `BrandHeader`, page/section/panel/stat/callout primitives, and `resolveActiveNav`.                                                             |
+| `@theory-cloud/facetheory/svelte/stitch-hosted-auth`    | Svelte hosted-auth primitives  | Svelte `AuthPageLayout`, `AuthCard`, flow, passkey, OTP, consent, and auth-state primitives.                                                                                        |
+| `@theory-cloud/facetheory/svelte/stitch-admin`          | Svelte dense-admin primitives  | Svelte dense-admin, metadata, operator, health, visibility, wizard, package-source, and audit primitives.                                                                           |
+| `@theory-cloud/facetheory/tabletheory`                  | TableTheory ISR adapter        | `TableTheoryIsrMetaStoreAdapter` and `createTableTheoryIsrMetaStore`.                                                                                                               |
 
 The shared Stitch foundation lives under the framework-neutral `stitch-tokens`, `stitch-shell`, `stitch-hosted-auth`, and `stitch-admin` subpaths so React, Vue, and Svelte applications can consume the same token, navigation, hosted-auth, and dense-admin contracts. Responsive primitives also ship through shared, React, Vue, and Svelte subpaths so each adapter consumes the same conceptual surface without falling back to React-only wrappers.
 
@@ -137,7 +137,7 @@ Render-mode guidance:
 - SSR is the default for request-authorized operator dashboards because each request can derive fresh guard, role, tenant, and visibility state.
 - A deterministic SPA shell is acceptable when the first paint is stable and any client refresh starts from serialized hydration data.
 - SSG is only for static documentation, training, or non-authorized snapshots; do not use it for live auth-varying operator visibility.
-- ISR requires safe partitioning. If HTML varies by user, role, tenant, cookie, locale, environment, or visibility source, encode that variance in explicit `tenantKey` (plus a custom `cacheKey` when a richer logical partition is needed) or keep the route on SSR. Requests carrying known tenant boundary headers fail closed unless an explicit, trusted `tenantKey` is configured; a custom `cacheKey` alone does not exempt a tenant-scoped route.
+- ISR requires safe partitioning. If HTML varies by user, role, tenant, cookie, locale, environment, or visibility source, encode that variance in explicit `tenantKey` (plus a custom `cacheKey` when a richer logical partition is needed) or keep the route on SSR. Requests carrying known tenant boundary headers fail closed with a `400` client error (`IsrTenantBoundaryError`) unless an explicit, trusted `tenantKey` is configured; a custom `cacheKey` alone does not exempt a tenant-scoped route.
 
 ## Core Runtime Contracts
 
@@ -521,6 +521,10 @@ Relevant helpers:
 - `blockingIsrCacheControl(input)`
 - `isFresh(record, nowMs)`
 
+Custom metadata stores and clocks:
+
+- ISR drives one clock. `FaceIsrOptions.now` is read for freshness, for `TryAcquireIsrLeaseInput.nowMs` when the lease is acquired, and for `CommitIsrGenerationInput.nowMs` when the generation is committed. A store that refuses a commit whose lease window has already closed must compare against `CommitIsrGenerationInput.nowMs` rather than reading a clock of its own, so a lease acquired on the ISR clock is closed on that same clock. `InMemoryIsrMetaStore` and `createTableTheoryIsrMetaStore` both satisfy this; an app that leaves `now` unset reads the wall clock everywhere and is unaffected.
+
 Default ISR partitioning:
 
 - `defaultIsrCacheKey(input)` includes sorted route params, sorted query-string keys/values, and hashed request-identity partitions for cookies and common auth headers (`Authorization`, `Proxy-Authorization`, `X-API-Key`, `X-Amz-Security-Token`). Raw cookie and auth values are not written to cache keys.
@@ -538,6 +542,23 @@ Important deployment note:
 - `S3HtmlStore.keyPrefix` is a physical S3 prefix
 - `htmlPointerPrefix` in `FaceIsrOptions` is a logical prefix embedded in stored pointers
 - Do not set both to the same non-empty value unless you intentionally want duplicated path segments
+
+## Vite Dev Server
+
+`@theory-cloud/facetheory/dev` publishes the local SSR loop, and two of its defaults
+are contract rather than implementation detail:
+
+- **Bind**: `listen()` and the `--host` CLI option default to
+  `DEFAULT_DEV_SERVER_HOST` (`127.0.0.1`), so the server is loopback-only unless a
+  host is passed explicitly. `--port` defaults to `5173`.
+- **Request body**: ingestion is capped at `DEV_MAX_REQUEST_BODY_BYTES` (1 MiB). A
+  larger body — declared or streamed — is refused with `413 Payload Too Large` and
+  `connection: close`, and the rest of the stream is drained rather than buffered.
+
+`DEV_CLI_HELP` is the `facetheory-dev --help` text, exported beside those constants
+so the published guidance cannot describe a default the server does not have. The
+development server is a development loop only: it is not a production server and it
+does not replace the built-asset deployment path.
 
 ## Vite And Hydration Helpers
 
@@ -570,8 +591,9 @@ Core strict-CSP exports:
 
 - `DEFAULT_STRICT_CSP_STREAMING_BODY_LIMIT_BYTES` is the default maximum raw body size FaceTheory will collect from a
   strict no-inline streaming render result before whole-document validation. The default is 5 MiB.
-- `FaceCspPolicy` is the route-level render policy surface. `inlineScripts:false` rejects inline script bodies,
-  inline hydration JSON, inline event-handler attributes, and cross-origin bootstrap/data URLs. `inlineStyles:false`
+- `FaceCspPolicy` is the route-level render policy surface. `inlineScripts:false` rejects inline script elements
+  (a `script` with no `src`; a `src` element's body is the fallback a browser never runs), inline hydration JSON,
+  inline event-handler attributes, and cross-origin bootstrap/data URLs. `inlineStyles:false`
   rejects inline style tags and `style` attributes. `rawHead:false` rejects caller-owned raw head HTML.
 - `jsonLd(data)` returns a safe `application/ld+json` head tag. Under `inlineScripts:false`, this is the only
   nonce-carried inline script body FaceTheory permits: the rendered tag must stay in `<head>`, carry the matching
@@ -775,7 +797,7 @@ same-origin data URL.
 
 Core helpers:
 
-- `loadFaceHydrationData({ document?, allowedOrigin?, baseUrl?, fetcher?, requestInit? })` returns inline hydration first when `__FACETHEORY_DATA__` is present; otherwise it fetches the external hydration URL and returns the parsed JSON payload. It returns `null` when the document has no FaceTheory hydration marker.
+- `loadFaceHydrationData({ document?, allowedOrigin?, baseUrl?, fetcher?, requestInit? })` returns inline hydration first when `__FACETHEORY_DATA__` is present; otherwise it fetches the external hydration URL and returns the parsed JSON payload. It returns `null` when the document has no FaceTheory hydration marker, and also when the sidecar is gone (`404`/`410`, meaning the ISR generation that wrote the pointer was superseded — the `stale-if-error` window): the page keeps rendering from its own generation's HTML and does not hydrate, instead of throwing. Every other failure (a `5xx`, a non-JSON body, a cross-origin redirect) still throws. `fetchExternalFaceHydrationData` keeps the refusal for callers that want it, throwing `FaceHydrationDataUnavailableError` with its `status`.
 - `fetchExternalFaceHydrationData(dataUrl, options)` is the lower-level external sidecar fetcher used when the caller already has a data URL. It resolves relative URLs against the document/base URL, requires an `http:` or `https:` URL on the allowed origin, sends `Accept: application/json`, and parses the JSON response.
 - `readFaceInlineHydrationData(document?)` and `readFaceExternalHydrationDataUrl(document?)` expose the marker readers for callers that need to inspect the document before choosing their own bootstrap path.
 - `resolveSameOriginFaceHydrationUrl(dataUrl, options)` validates and resolves a hydration URL without fetching it.
@@ -807,9 +829,11 @@ FaceTheory now exposes browser-side helpers for SPA-style navigation between `Fa
 Core helpers:
 
 - `readFaceHydrationData(document?)` reads the `__FACETHEORY_DATA__` payload from the current document
-- `parseFaceNavigationSnapshot(html, options)` converts a rendered FaceTheory document into a structured navigation snapshot
-- `fetchFaceNavigationSnapshot(url, options)` fetches and parses the next route as HTML, rejects redirected cross-origin responses when an `allowedOrigin` is supplied, and validates the document against the destination response's `Content-Security-Policy` before returning
-- `applyFaceNavigationSnapshot(snapshot, options)` syncs document attrs, non-executable head tags, and either the configured view container or the full body
+- `parseFaceNavigationSnapshot(html, options)` converts a rendered FaceTheory document into a structured navigation snapshot; pass `contentSecurityPolicy` (the destination response's header value, or `null` when it declared none) and the parse screens the snapshot and records the verdict on it
+- `snapshotFaceDocument(document, options)` takes the same `contentSecurityPolicy` option for a document the caller already parsed
+- `faceNavigationCspMarkupShape(html)` reports `'parsed-serialized'` or `'fetched-bytes'` for markup, by looking for a character reference an HTML serializer never writes; the destination CSP screen compares parsed values, so this is how a caller can tell which input it is holding
+- `fetchFaceNavigationSnapshot(url, options)` fetches and parses the next route as HTML, rejects redirected cross-origin responses when an `allowedOrigin` is supplied, and validates the document against the destination response's `Content-Security-Policy` before returning — it does this by handing that header to the same parse, so it is one screening path rather than a second one
+- `applyFaceNavigationSnapshot(snapshot, options)` syncs document attrs, non-executable head tags, and either the configured view container or the full body; it refuses a snapshot that carries no destination-policy verdict (`cspScreening`) unless the caller declares one with `options.contentSecurityPolicy`, and it re-screens the content it is about to write against that policy
 - `loadFaceNavigationModule(snapshot, options)` invokes an exported `hydrateFaceNavigation(...)` hook when present, or reloads the bootstrap module when the hook is absent, but rejects cross-origin bootstrap modules
 - `startFaceNavigation(options)` intercepts same-origin links, rejects cross-origin programmatic navigations, fetches the next FaceTheory document, applies it, and triggers hydration
 
@@ -819,7 +843,9 @@ Recommended host pattern:
 - export `hydrateFaceNavigation(context)` from the client bootstrap module when you need persistent app state across navigations
 - rely on the default module reload only as a compatibility fallback for existing entry modules that hydrate by top-level side effect
 - keep SPA navigation same-origin; redirects to another origin and remote hydration modules fail closed
-- a destination response that declares a `Content-Security-Policy` is enforced before injection: inline event handlers, `javascript:`/`vbscript:` URLs, `iframe srcdoc`, and inline styles or style elements the policy blocks are refused instead of injected. Fetch cannot install response CSP headers on the active document, so the default controller reports the refusal through `onError`; fall back to a full navigation (`window.location.assign(url)`) there if the destination legitimately needs that content. A destination that complies with its own policy, including FaceTheory's strict-CSP output, navigates unchanged.
+- an injection requires a destination-policy verdict. `snapshot.cspScreening` is `'screened'` when the destination declared a policy that was read and cleared, `'no-destination-policy'` when it declared none (a verdict, not a skip), and absent when nobody looked — and `applyFaceNavigationSnapshot` refuses the absent case, naming the two compositions that record one: parsing with `contentSecurityPolicy`, or declaring it at the sink. This is a breaking change for a caller that parsed a response without a policy and injected it: pass the header you already hold, or `null` when the destination declares none
+- `applyFaceNavigationSnapshot` re-screens against the policy the snapshot carries immediately before it writes, so a snapshot mutated after the fetch screen is refused rather than injected; the screen is a pure reading of the same strings, so a screened snapshot passes again unchanged
+- a destination response that declares a `Content-Security-Policy` is enforced before injection: inline event handlers, `javascript:`/`vbscript:` URLs, `iframe srcdoc`, inline styles or style elements, and inline `<script>` elements (no `src`, executable `type` or none, no nonce value the destination policy grants) are refused instead of injected; external scripts and non-executable data blocks such as JSON-LD or import maps stay allowed. The screen compares the values a parser produces, so an attribute value that still carries a character reference (`href="javascript&#58;…"`) is refused: the reference is resolved before the comparison — exactly once, at the input boundary, the way a browser resolves it, so a chained reference is not walked up one decode at a time — and a reference the bounded decoder cannot resolve is a contract error naming the parse-then-screen path. Input that is not markup (a `Document`, a `Response`, an array) is the same contract error rather than a pass. Fetch cannot install response CSP headers on the active document, so the default controller reports the refusal through `onError`; fall back to a full navigation (`window.location.assign(url)`) there if the destination legitimately needs that content. A destination that complies with its own policy, including FaceTheory's strict-CSP output, navigates unchanged.
 
 ## Navigation Pending
 
@@ -906,6 +932,7 @@ Supported flags:
 Security note:
 
 - `generateStaticParams()` values must stay inside the declared route tree. Dot-segments such as `.` and `..` are rejected so SSG output cannot escape `outDir`.
+- A clean build refuses an unsafe `outDir`/`--out` before deleting anything: an empty value, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a directory that contains the home directory or the process working directory, a directory that contains a Git checkout, a symlink, or an existing non-directory path rejects with `SsgUnsafeOutDirError`. A `HOME` that resolves to an empty value, and a `.git` entry that cannot be inspected, reject the same way rather than being treated as absent. See [Unsafe SSG output directories](./modes/ssg.md#unsafe-output-directories).
 
 ## Deployment-Facing Environment Conventions
 

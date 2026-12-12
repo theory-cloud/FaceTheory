@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import type { Dirent, Stats } from 'node:fs';
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { createFaceApp } from './app.js';
@@ -136,6 +146,331 @@ export class SsgBuildFailedError extends Error {
   }
 }
 
+/**
+ * Raised before a clean SSG build deletes anything, when the resolved output
+ * directory is not a bounded build destination. `buildSsgSite({clean:true})`
+ * recursively removes `outDir`, so an empty, root, home, working-directory,
+ * ancestor, symlinked or checkout-root value is refused with an actionable
+ * error instead of being deleted.
+ */
+export class SsgUnsafeOutDirError extends Error {
+  /** The value the caller configured, before resolution. */
+  readonly outDir: string;
+  /** The absolute target that the refusal protected, when it was resolvable. */
+  readonly resolvedOutDir?: string;
+
+  constructor(outDir: string, reason: string, resolvedOutDir?: string) {
+    const target =
+      resolvedOutDir !== undefined && resolvedOutDir !== outDir
+        ? `${JSON.stringify(outDir)} (resolved to ${JSON.stringify(resolvedOutDir)})`
+        : JSON.stringify(outDir);
+    super(`refusing to clean the SSG output directory ${target}: ${reason}`);
+    this.name = 'SsgUnsafeOutDirError';
+    this.outDir = outDir;
+    if (resolvedOutDir !== undefined) {
+      this.resolvedOutDir = resolvedOutDir;
+    }
+  }
+}
+
+const SSG_OUT_DIR_REFUSALS = {
+  empty: 'the configured output directory is empty',
+  root: 'the filesystem root cannot be an SSG output directory',
+  home: 'the home directory cannot be an SSG output directory',
+  homeAncestor: 'the output directory contains the home directory',
+  homeUnresolved:
+    'the home directory could not be resolved, so the output directory cannot be proven safe',
+  workingDirectory:
+    'the process working directory cannot be an SSG output directory',
+  ancestor:
+    'an ancestor of the process working directory cannot be an SSG output directory',
+  checkout: 'a Git checkout root cannot be an SSG output directory',
+  checkoutAncestor: 'the output directory contains a Git checkout',
+  uninspectable:
+    'the output directory could not be inspected for Git checkouts',
+  symlink: 'a symlinked output directory is ambiguous',
+  notDirectory: 'the output path exists and is not a directory',
+} as const;
+
+/**
+ * The result of looking for a `.git` entry: present, absent, or impossible to
+ * determine. Absence is only `ENOENT`/`ENOTDIR`; every other failure - an
+ * unreadable parent, a loop, a device error - means the walk cannot prove what
+ * it is about to delete, so it is reported instead of collapsing into absence.
+ */
+type EntryProbe =
+  | { readonly kind: 'present'; readonly entry: Stats }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'uninspectable' };
+
+function isAbsentEntry(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+async function probeEntry(candidate: string): Promise<EntryProbe> {
+  try {
+    return { kind: 'present', entry: await lstat(candidate) };
+  } catch (error) {
+    if (isAbsentEntry(error)) {
+      return { kind: 'absent' };
+    }
+    return { kind: 'uninspectable' };
+  }
+}
+
+/**
+ * The home directories a clean build has to protect: the configured home and the
+ * account home the platform reports independently of `HOME`.
+ *
+ * `os.homedir()` returns `HOME` verbatim, so an empty `HOME` resolves to an empty
+ * string, and feeding that to `path.resolve()` silently produced the working
+ * directory: the home comparisons then only re-tested the working directory and
+ * the home directory was protected by nothing. An empty configured home is
+ * refused for that reason instead of collapsing, and the passwd home is protected
+ * as well, because a build started with a redirected `HOME` still must not delete
+ * the account's own home.
+ */
+function protectedHomeDirectories():
+  { readonly homes: string[] } | { readonly reason: string } {
+  const configured = process.env.HOME;
+  if (configured !== undefined && configured.trim() === '') {
+    return { reason: SSG_OUT_DIR_REFUSALS.homeUnresolved };
+  }
+  const homes = new Set<string>();
+  const add = (value: string | undefined): void => {
+    const trimmed = value?.trim();
+    if (trimmed === undefined || trimmed === '') {
+      return;
+    }
+    if (!path.isAbsolute(trimmed)) {
+      return;
+    }
+    if (path.parse(trimmed).root === trimmed) {
+      return;
+    }
+    homes.add(trimmed);
+  };
+  add(os.homedir());
+  try {
+    add(os.userInfo().homedir);
+  } catch {
+    // No account entry is available; the configured home is all there is.
+  }
+  if (homes.size === 0) {
+    return { reason: SSG_OUT_DIR_REFUSALS.homeUnresolved };
+  }
+  return { homes: [...homes] };
+}
+
+/**
+ * Every absolute form of `target`: the resolved path, plus its real target when
+ * it already exists. A destination reached through a symlinked ancestor and the
+ * same destination spelled physically both have to be compared, because the
+ * recursive delete acts on the physical path.
+ */
+async function pathForms(target: string): Promise<string[]> {
+  const resolved = path.resolve(target);
+  const forms = new Set([resolved]);
+  try {
+    forms.add(await realpath(resolved));
+  } catch {
+    // A path that does not exist yet has no real form to compare.
+  }
+  return [...forms];
+}
+
+/** True when `outer` is a strict ancestor directory of `inner`. */
+function isStrictAncestorOf(outer: string, inner: string): boolean {
+  const relative = path.relative(outer, inner);
+  return (
+    relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+  );
+}
+
+type CheckoutProbe =
+  | { readonly kind: 'found'; readonly root: string }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'uninspectable'; readonly path: string };
+
+/**
+ * The nearest ancestor of `start` (inclusive) that holds a `.git` entry, or
+ * `none` when the process is not inside a checkout. A clean SSG build must never
+ * delete the checkout it is building from, whichever directory it runs in, so an
+ * ancestor that cannot be inspected fails the build rather than reading as "no
+ * checkout here".
+ */
+async function enclosingCheckoutRoot(start: string): Promise<CheckoutProbe> {
+  let current = path.resolve(start);
+  for (;;) {
+    const probe = await probeEntry(path.join(current, '.git'));
+    if (probe.kind === 'present') {
+      return { kind: 'found', root: current };
+    }
+    if (probe.kind === 'uninspectable') {
+      return { kind: 'uninspectable', path: current };
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return { kind: 'none' };
+    }
+    current = parent;
+  }
+}
+
+type NestedCheckoutScan =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'found'; readonly root: string }
+  | { readonly kind: 'uninspectable'; readonly path: string };
+
+/**
+ * The shallowest Git checkout below `root`. A candidate that contains a
+ * checkout deletes it, so the whole candidate tree is inspected rather than
+ * only its own `.git` entry. Symlinks are not followed, so the walk cannot leave
+ * the tree it is about to delete, and a directory that cannot be read is
+ * reported instead of being assumed clean.
+ */
+async function scanForNestedCheckout(
+  root: string,
+): Promise<NestedCheckoutScan> {
+  const pending: string[] = [root];
+  for (;;) {
+    const directory = pending.shift();
+    if (directory === undefined) {
+      return { kind: 'none' };
+    }
+    const probe = await probeEntry(path.join(directory, '.git'));
+    if (probe.kind === 'present') {
+      return { kind: 'found', root: directory };
+    }
+    if (probe.kind === 'uninspectable') {
+      return { kind: 'uninspectable', path: directory };
+    }
+    let entries: Dirent[];
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch {
+      return { kind: 'uninspectable', path: directory };
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        pending.push(path.join(directory, entry.name));
+      }
+    }
+  }
+}
+
+/**
+ * Fail closed unless `outDir` is a build destination a clean build may delete.
+ *
+ * The target is resolved, and its real target when it already exists, before
+ * anything is removed: neither form may be the filesystem root, the home
+ * directory, the working directory, an ancestor of the working directory, a Git
+ * checkout root, or a directory that contains the home directory, the working
+ * directory or a Git checkout, and the target may not be a symlink or a
+ * non-directory. A home directory that cannot be named, and a `.git` inspection
+ * that cannot be completed, refuse the build too: neither is evidence that the
+ * destination is bounded.
+ */
+async function assertSafeSsgOutDir(rawOutDir: unknown): Promise<string> {
+  const configured =
+    typeof rawOutDir === 'string' ? rawOutDir : String(rawOutDir);
+  if (typeof rawOutDir !== 'string' || rawOutDir.trim() === '') {
+    throw new SsgUnsafeOutDirError(configured, SSG_OUT_DIR_REFUSALS.empty);
+  }
+  const resolved = path.resolve(rawOutDir);
+  const candidates = await pathForms(resolved);
+  const workingDirectory = path.resolve(process.cwd());
+  const workingDirectoryForms = await pathForms(workingDirectory);
+
+  const refuse = (reason: string): never => {
+    throw new SsgUnsafeOutDirError(configured, reason, resolved);
+  };
+
+  const homeResolution = protectedHomeDirectories();
+  if ('reason' in homeResolution) {
+    throw new SsgUnsafeOutDirError(configured, homeResolution.reason, resolved);
+  }
+  const homeForms = (
+    await Promise.all(homeResolution.homes.map((home) => pathForms(home)))
+  ).flat();
+  const checkoutProbe = await enclosingCheckoutRoot(workingDirectory);
+  if (checkoutProbe.kind === 'uninspectable') {
+    refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${checkoutProbe.path}`);
+  }
+  const checkoutForms =
+    checkoutProbe.kind === 'found' ? await pathForms(checkoutProbe.root) : [];
+
+  for (const candidate of candidates) {
+    if (candidate === path.parse(candidate).root) {
+      refuse(SSG_OUT_DIR_REFUSALS.root);
+    }
+  }
+  for (const candidate of candidates) {
+    if (homeForms.includes(candidate)) {
+      refuse(SSG_OUT_DIR_REFUSALS.home);
+    }
+  }
+  for (const candidate of candidates) {
+    if (workingDirectoryForms.includes(candidate)) {
+      refuse(SSG_OUT_DIR_REFUSALS.workingDirectory);
+    }
+  }
+  for (const candidate of candidates) {
+    for (const protectedPath of workingDirectoryForms) {
+      if (isStrictAncestorOf(candidate, protectedPath)) {
+        refuse(SSG_OUT_DIR_REFUSALS.ancestor);
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    for (const protectedPath of homeForms) {
+      if (isStrictAncestorOf(candidate, protectedPath)) {
+        refuse(SSG_OUT_DIR_REFUSALS.homeAncestor);
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    for (const protectedPath of checkoutForms) {
+      if (candidate === protectedPath) {
+        refuse(SSG_OUT_DIR_REFUSALS.checkout);
+      }
+      if (isStrictAncestorOf(candidate, protectedPath)) {
+        refuse(SSG_OUT_DIR_REFUSALS.checkoutAncestor);
+      }
+    }
+  }
+
+  const statsProbe = await probeEntry(resolved);
+  if (statsProbe.kind === 'uninspectable') {
+    refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${resolved}`);
+  }
+  if (statsProbe.kind === 'present') {
+    const stats = statsProbe.entry;
+    if (stats.isSymbolicLink()) {
+      refuse(SSG_OUT_DIR_REFUSALS.symlink);
+    }
+    if (!stats.isDirectory()) {
+      refuse(SSG_OUT_DIR_REFUSALS.notDirectory);
+    }
+    const checkoutEntry = await probeEntry(path.join(resolved, '.git'));
+    if (checkoutEntry.kind === 'uninspectable') {
+      refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${resolved}`);
+    }
+    if (checkoutEntry.kind === 'present') {
+      refuse(SSG_OUT_DIR_REFUSALS.checkout);
+    }
+    const scan = await scanForNestedCheckout(resolved);
+    if (scan.kind === 'uninspectable') {
+      refuse(`${SSG_OUT_DIR_REFUSALS.uninspectable}: ${scan.path}`);
+    }
+    if (scan.kind === 'found') {
+      refuse(`${SSG_OUT_DIR_REFUSALS.checkoutAncestor}: ${scan.root}`);
+    }
+  }
+  return resolved;
+}
+
 const DEFAULT_ASSET_MANIFEST_PATH = '.vite/manifest.json';
 const SSG_MANIFEST_FILE = '.facetheory/ssg-manifest.json';
 const DEFAULT_404_HTML = renderHTMLDocument({
@@ -146,9 +481,11 @@ const DEFAULT_404_HTML = renderHTMLDocument({
 export async function buildSsgSite(
   options: BuildSsgSiteOptions,
 ): Promise<BuildSsgSiteResult> {
-  const outDir = path.resolve(options.outDir);
   const incremental = options.incremental ?? false;
   const clean = incremental ? false : (options.clean ?? true);
+  const outDir = clean
+    ? await assertSafeSsgOutDir(options.outDir)
+    : path.resolve(options.outDir);
   const trailingSlash = options.trailingSlash ?? 'always';
   const write404Fallback = options.write404Fallback ?? true;
   const emitHydrationData = options.emitHydrationData ?? false;
@@ -817,7 +1154,9 @@ function assertSafeSsgOutputPath(
     relativeToOutDir.startsWith(`..${path.sep}`) ||
     path.isAbsolute(relativeToOutDir)
   ) {
-    throw new Error(`SSG output path "${relativePath}" escapes outDir "${outDir}"`);
+    throw new Error(
+      `SSG output path "${relativePath}" escapes outDir "${outDir}"`,
+    );
   }
 }
 

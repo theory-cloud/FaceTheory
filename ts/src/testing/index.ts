@@ -730,6 +730,13 @@ function assertNoInlineHeadOrBodyTags(
 // Mirrors the strict-CSP core exemption: an inline script is accepted only as
 // non-executable `application/ld+json` data placed directly in <head>, carrying
 // a nonce (the expected one when provided) and a body that parses as JSON.
+//
+// The `type` reading is the core's, and it is exact: the attribute value this
+// harness sees has already been parsed, so character references are resolved, and
+// the value is then compared for equality — untrimmed, with no MIME parameter
+// reading — against the one spelling the head primitive emits. Comparing a MIME
+// essence here would make the harness accept a document the core validator
+// refuses, and the harness exists to state the core's rule.
 function isNonceCarriedHeadJsonLdScript(
   doc: Document,
   script: HTMLScriptElement,
@@ -738,11 +745,8 @@ function isNonceCarriedHeadJsonLdScript(
   if (script.parentElement !== doc.head) return false;
   if (script.hasAttribute('src')) return false;
 
-  const mediaType = String(script.getAttribute('type') ?? '')
-    .split(';', 1)[0]
-    ?.trim()
-    .toLowerCase();
-  if (mediaType !== 'application/ld+json') return false;
+  const type = String(script.getAttribute('type') ?? '').toLowerCase();
+  if (type !== 'application/ld+json') return false;
 
   const nonce = script.nonce || script.getAttribute('nonce') || '';
   if (!nonce) return false;

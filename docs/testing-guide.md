@@ -31,12 +31,36 @@ Equivalent root wrappers after dependencies are installed:
 ```bash
 make ts-typecheck
 make ts-test
+make examples-lint
 ```
+
+### What each command actually does
+
+The TypeScript unit suite imports the built package, so every command that runs
+it builds first. That ordering is inside the scripts, and stating it here keeps
+a result from being attributed to a command that did not produce it:
+
+| Command | Expands to |
+| --- | --- |
+| `npm run build` | `tsc -p tsconfig.build.json` plus the Svelte source copy |
+| `npm run typecheck` | `npm run build` **and then** `tsc -p tsconfig.json --noEmit` |
+| `npm test` | `npm run build` **and then** `npm run test:unit` |
+| `npm run check` | `npm run lint`, `npm run typecheck` (so a build), `npm run verify:examples:readmes`, `npm run test:unit` |
+| `scripts/verify-ts-suite.sh` | the governed gate: typecheck, lint, format check, example READMEs, docs export map, `npm test`, coverage, engines floor, Lambda runtime deprecations |
+
+`npm run check` is a superset umbrella, not a no-build gate: because `typecheck`
+runs the build, the unit count it prints is post-build, and it is the same count
+`npm test` produces on its own. The governed evidence profiles execute
+`scripts/verify-ts-suite.sh`, so a recorded unit result is attributed to that
+command rather than to the umbrella.
 
 Expected result:
 
 - Type checking completes with no errors.
 - The unit suite passes.
+- `examples-lint` reports `PASS (5 invariants)`: no unauthenticated mutation, no
+  ungated public test seam, no middleware-skipping route, no hardcoded
+  authorized guard, and no wildcard-bound example server.
 
 ## Test Your Faces With `@theory-cloud/facetheory/testing`
 

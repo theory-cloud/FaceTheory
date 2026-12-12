@@ -25,7 +25,7 @@ Optional:
 Use the CLI from the pinned GitHub Release tarball to create an adapter-specific starter before hand-writing any hydration code:
 
 ```bash
-export FACETHEORY_VERSION=5.3.1 # x-release-please-version
+export FACETHEORY_VERSION=6.0.0-rc # x-release-please-version
 npx --package \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz" \
   facetheory create my-app --adapter react
@@ -57,7 +57,7 @@ Use the exact GitHub release asset so your application stays pinned to the publi
 ### Step 1: Install FaceTheory
 
 ```bash
-export FACETHEORY_VERSION=5.3.1 # x-release-please-version
+export FACETHEORY_VERSION=6.0.0-rc # x-release-please-version
 npm install --save-exact \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz"
 ```
@@ -83,13 +83,25 @@ These are only required if your application uses the corresponding integration s
 
 ```bash
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.7.0/theory-cloud-apptheory-7.7.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz
 
 npm install --save-exact \
-  https://github.com/theory-cloud/TableTheory/releases/download/v7.0.1/theory-cloud-tabletheory-ts-7.0.1.tgz
+  https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz
 ```
 
 Use AppTheory when you want its Lambda Function URL runtime as the AWS entrypoint. Use TableTheory when you want the documented production ISR metadata store adapter.
+
+To use the CDK stack in the deployment shape below, install the CDK companion and **both** of its peers. `@theory-cloud/apptheory-cdk` `v7.8.0` declares `aws-cdk-lib` as an **exact** peer (`2.278.0`) and `constructs` as `^10.8.1`, so a different `aws-cdk-lib` is refused by the resolver rather than warned about:
+
+```bash
+npm install --save-exact \
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-cdk-7.8.0.tgz
+
+npm install --save-exact aws-cdk-lib@2.278.0
+npm install --save-exact constructs@^10.8.1
+```
+
+The starters `facetheory create` generates carry the same three pins, so a generated project installs without an `ERESOLVE` peer conflict.
 
 ## Build A Minimal App
 
@@ -388,6 +400,21 @@ mounts the FaceApp for application routes. The server render uses
 `src/app.tsx` is reflected by refreshing the page without a manual rebuild. In
 production, keep using the build + manifest path:
 
+Two defaults of the published dev server are part of its contract, so a local loop
+cannot be turned into an accidental listener or an unbounded buffer:
+
+- **It binds loopback.** `listen()` without a host binds `127.0.0.1`, and the
+  `facetheory-dev` CLI's `--host` defaults to the same interface. Pass an explicit
+  host (`--host 0.0.0.0`, or `listen({ host })`) to expose the server beyond this
+  machine; nothing does that implicitly.
+- **It caps the request body at 1 MiB.** A larger body — declared or streamed — is
+  refused with `413 Payload Too Large` and `connection: close`, and the rest of the
+  body is drained rather than buffered. Raise the limit by handling the request in
+  your own server, not by relying on the dev loop.
+
+`facetheory-dev --help` states both defaults, and a test binds that help text and
+these docs to the constants the server is built from.
+
 ```bash
 cd ts
 npm run example:vite:ssr:build
@@ -640,7 +667,7 @@ Important ISR default:
 
 ## Reference Bundle
 
-The `v5.3.1` GitHub release includes the matching `facetheory-reference-${FACETHEORY_VERSION}.tar.gz` bundle. It contains: <!-- x-release-please-version -->
+The `v6.0.0-rc` GitHub release includes the matching `facetheory-reference-${FACETHEORY_VERSION}.tar.gz` bundle. It contains: <!-- x-release-please-version -->
 
 - `docs/` canonical consumer and operator docs
 - `ts/examples/` runnable React, Vue, Svelte, and SSG examples
@@ -671,8 +698,8 @@ It installs the released runner pinned in `scripts/local/examples-local.json`;
 the same install can be run on its own:
 
 ```bash
-GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.7.0/bin" \
-  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.7.0
+GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.8.0/bin" \
+  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.8.0
 make examples-local
 ```
 

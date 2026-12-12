@@ -1,4 +1,14 @@
 #!/usr/bin/env bash
+# Shell contract: Bash 3.2 or newer — the `#!/usr/bin/env bash` a macOS host
+# resolves to `/bin/bash` 3.2.57, and this is the alignment check a contributor,
+# an agent and CI all run before opening or updating a staging PR, so it has to
+# run in every one of those shells.
+#
+# The floor is deliberate and enforced: no `mapfile`/`readarray`, no associative
+# arrays, no `${var^^}`/`${var,,}`, and no array append with `+=`. The release-only
+# scripts beside this one are Bash 4+ by convention, which is why a tagged-VERSION
+# read written with `mapfile` here could look consistent and still fail on the
+# host that runs it. `scripts/test-verify-version-alignment.sh` pins the floor.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -213,13 +223,21 @@ PY
 
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   expected_tag="v${expected_version}"
-  mapfile -t vtags < <(git tag --points-at HEAD | grep -E '^v' || true)
-  for vtag in "${vtags[@]}"; do
+  # `mapfile` is Bash 4, and this script runs on the Bash 3.2 a macOS host
+  # resolves, where it failed with `mapfile: command not found` and exit 127 —
+  # no verdict line, and nothing about the tag check it never reached. Reading the
+  # tag list with a portable loop keeps every check reachable in every supported
+  # shell. The `|| true` keeps a tagless checkout from tripping `pipefail` through
+  # `grep`'s 1, and an empty line is skipped rather than compared.
+  while IFS= read -r vtag; do
+    if [[ -z "${vtag}" ]]; then
+      continue
+    fi
     if [[ "${vtag}" != "${expected_tag}" ]]; then
       echo "version-alignment: FAIL (tag ${vtag} != ${expected_tag})"
       exit 1
     fi
-  done
+  done < <(git tag --points-at HEAD | grep -E '^v' || true)
 fi
 
 echo "version-alignment: PASS (${expected_version})"

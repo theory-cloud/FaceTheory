@@ -16,7 +16,7 @@
     "default": {
       "description": "Producing host for the portable source proofs and the local journey: the repository Go pin, Node 24 and the host Python on darwin/arm64. Not a Linux floor claim.",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.15",
         "platform": {
@@ -29,8 +29,13 @@
       "description": "Node 22 runtime floor for the TypeScript suite and package on Linux, produced in the digest-pinned official Node 22 arm64 image under linux/arm64. Produced on the Factory host's colima container runtime under linux/arm64, which is this host's native guest architecture. The historical GitHub runner was linux/x64; that architecture is not reproducible here, because user-mode x86_64 emulation crashes Go-built binaries (esbuild aborts with 'found bad pointer in Go heap'), so the record states the architecture that really ran instead of claiming x64. The Node-major floor is the claim these profiles carry. The image carries no Go toolchain; the go field records the repository pin and is not a compared dimension for these gates.",
       "image": "node@sha256:f796bda8a91392fe7b5c974ff42abaa5cc801eb6987dca967f1db8be493e0ee3",
       "containerPlatform": "linux/arm64",
+      "isolation": {
+        "networkEgress": "nat",
+        "networkName": "facetheory-evidence-egress",
+        "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
+      },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "22",
         "python": "3.11",
         "platform": {
@@ -43,8 +48,13 @@
       "description": "Node 24 runtime floor for the TypeScript suite, the package and the release-asset build on Linux, produced in the digest-pinned official Node 24 arm64 image under linux/arm64. Produced on the Factory host's colima container runtime under linux/arm64, which is this host's native guest architecture. The historical GitHub runner was linux/x64; that architecture is not reproducible here, because user-mode x86_64 emulation crashes Go-built binaries (esbuild aborts with 'found bad pointer in Go heap'), so the record states the architecture that really ran instead of claiming x64. The Node-major floor is the claim these profiles carry. The image carries no Go toolchain; the go field records the repository pin and is not a compared dimension for these gates.",
       "image": "node@sha256:9e7ec64106f43779ecb669cb299cce07a033ac6c41603c1039dea7b51119e550",
       "containerPlatform": "linux/arm64",
+      "isolation": {
+        "networkEgress": "nat",
+        "networkName": "facetheory-evidence-egress",
+        "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
+      },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.11",
         "platform": {
@@ -57,8 +67,13 @@
       "description": "Node 26 runtime line for the TypeScript suite, the package and the clean-consumer install on Linux, produced in the digest-pinned official Node 26 arm64 image under linux/arm64. Node 26 is the newest tested line, not a floor: engines.node stays >=22, so this profile proves the newest supported line runs rather than declaring a new minimum. Produced on the Factory host's colima container runtime under linux/arm64, which is this host's native guest architecture. The historical GitHub runner was linux/x64; that architecture is not reproducible here, because user-mode x86_64 emulation crashes Go-built binaries (esbuild aborts with 'found bad pointer in Go heap'), so the record states the architecture that really ran instead of claiming x64. The image carries no Go toolchain; the go field records the repository pin and is not a compared dimension for these gates.",
       "image": "node@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255",
       "containerPlatform": "linux/arm64",
+      "isolation": {
+        "networkEgress": "nat",
+        "networkName": "facetheory-evidence-egress",
+        "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
+      },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "26",
         "python": "3.11",
         "platform": {
@@ -71,8 +86,13 @@
       "description": "Linux run as UID 0 for the subtree destination claim, produced in the digest-pinned official Node 24 arm64 image under linux/arm64, where the container's default user is root. This is the leg CI performed with sudo -n and is why the subtree claim needs no privileged step on any runner. Produced on the Factory host's colima container runtime under linux/arm64, which is this host's native guest architecture. The historical GitHub runner was linux/x64; that architecture is not reproducible here, because user-mode x86_64 emulation crashes Go-built binaries (esbuild aborts with 'found bad pointer in Go heap'), so the record states the architecture that really ran instead of claiming x64. The Node-major floor is the claim these profiles carry.",
       "image": "node@sha256:9e7ec64106f43779ecb669cb299cce07a033ac6c41603c1039dea7b51119e550",
       "containerPlatform": "linux/arm64",
+      "isolation": {
+        "networkEgress": "nat",
+        "networkName": "facetheory-evidence-egress",
+        "rationale": "The gate commands install dependencies (npm ci) and fetch the repository's pinned toolchains, so no-egress is not truthful for them: they declare 'nat', and the collector reads the named network back from the daemon and refuses anything that is not the declared shape (a user-defined bridge rather than the daemon default, not internal, no host binding, masquerading not disabled, one subnet, no peer but this container). That property set pins the shape the declaration names; it does not restrict destinations. NAT is destination-unrestricted: masquerading is on, so the container reaches whatever the host routes, including the bridge gateway address. This profile is therefore non-attested local source evidence, and schema, policy and ENFORCED_EGRESS_MODES refuse it for attestation. What contains the authority of a gate command here is the credential scrub (no host home, no host socket, no ambient cloud credential) and the remaining topology controls, not reachability. A profile whose commands need no network should declare networkEgress 'none' instead, and one that must be contained should declare 'restricted' and name an --internal network."
+      },
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.11",
         "platform": {

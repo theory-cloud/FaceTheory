@@ -1,6 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -17,9 +25,94 @@ export class RunError extends Error {
 export const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 export const HTTP_TIMEOUT_MS = 20 * 1000;
 
+function defaultCacheHome() {
+  return path.join(os.homedir(), '.cache');
+}
+
+/**
+ * The harness's private cache directory under `XDG_CACHE_HOME`.
+ *
+ * `teardown` deletes `logs-<checkout>` below this root recursively, so the root
+ * has to be an absolute, physical path before anything is derived from it. An
+ * unset, blank or relative `XDG_CACHE_HOME` would make every derived state file,
+ * log directory and bundle directory resolve against the process working
+ * directory, and a recursive cleanup would then delete unowned state there.
+ * Blank falls back to the documented `~/.cache` default; a relative value is
+ * refused instead of silently resolving somewhere unowned.
+ */
 export function cacheRoot() {
-  const base = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache');
-  return path.join(base, 'facetheory-examples-local');
+  const configured = process.env.XDG_CACHE_HOME;
+  let base;
+  if (configured === undefined || configured.trim() === '') {
+    base = defaultCacheHome();
+  } else if (!path.isAbsolute(configured)) {
+    throw new RunError(
+      `XDG_CACHE_HOME must be an absolute path (received ${JSON.stringify(configured)}); ` +
+        'unset it to use the ~/.cache default rather than a path relative to the working directory',
+    );
+  } else {
+    base = configured;
+  }
+  return path.join(path.resolve(base), 'facetheory-examples-local');
+}
+
+/**
+ * Refuse a removal target that is not a strict descendant of an owned root.
+ *
+ * Cleanup below deletes harness state recursively. The target must resolve
+ * inside `root`, must not be the root itself, must not be a symlink, and must
+ * not be the home directory, the filesystem root or the working directory. A
+ * refusal is thrown as a `RunError` with the resolved target so a caller cannot
+ * mistake a skipped cleanup for a completed one.
+ */
+export function assertRemovalTarget(target, root, { label = 'removal target' } = {}) {
+  if (typeof target !== 'string' || target.trim() === '') {
+    throw new RunError(`${label} is empty`);
+  }
+  if (!path.isAbsolute(target)) {
+    throw new RunError(`${label} is not absolute: ${target}`);
+  }
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(target);
+  if (resolvedTarget === resolvedRoot) {
+    throw new RunError(`${label} must not be the owned root itself: ${resolvedTarget}`);
+  }
+  const relative = path.relative(resolvedRoot, resolvedTarget);
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new RunError(
+      `${label} is not a strict descendant of ${resolvedRoot}: ${resolvedTarget}`,
+    );
+  }
+  const protectedPaths = [path.parse(resolvedTarget).root, os.homedir(), process.cwd()];
+  for (const protectedPath of protectedPaths) {
+    if (resolvedTarget === path.resolve(protectedPath)) {
+      throw new RunError(`${label} resolves to a protected path: ${resolvedTarget}`);
+    }
+  }
+  let stats = null;
+  try {
+    stats = lstatSync(resolvedTarget);
+  } catch {
+    stats = null;
+  }
+  if (stats?.isSymbolicLink()) {
+    throw new RunError(`${label} is a symlink: ${resolvedTarget}`);
+  }
+  return resolvedTarget;
+}
+
+/** Remove harness state recursively, but only below an owned root. */
+export function removeOwnedTree(target, root, options = {}) {
+  const resolved = assertRemovalTarget(target, root, options);
+  rmSync(resolved, { recursive: true, force: true });
+  return resolved;
+}
+
+/** Remove one harness-owned file, but only below an owned root. */
+export function removeOwnedFile(target, root, options = {}) {
+  const resolved = assertRemovalTarget(target, root, options);
+  rmSync(resolved, { force: true });
+  return resolved;
 }
 
 export function checkoutId(root) {
@@ -63,7 +156,9 @@ export function acquireLock(root) {
   writeJson(file, { pid: process.pid, startedAt: new Date().toISOString(), root });
   return () => {
     const current = readJson(file, null);
-    if (current?.pid === process.pid) rmSync(file, { force: true });
+    if (current?.pid === process.pid) {
+      removeOwnedFile(file, cacheRoot(), { label: 'harness lock file' });
+    }
   };
 }
 
@@ -100,7 +195,7 @@ export function clearProcess(root, pid) {
   const state = readJson(file, { checkout: path.resolve(root), processes: [] });
   state.processes = (state.processes ?? []).filter((item) => item.pid !== pid);
   if (state.processes.length === 0) {
-    rmSync(file, { force: true });
+    removeOwnedFile(file, cacheRoot(), { label: 'harness state file' });
   } else {
     writeJson(file, state);
   }
@@ -163,11 +258,15 @@ export async function stopRecordedProcesses(root) {
     killProcessGroup(entry.pid, 'SIGTERM');
     results.push({ pid: entry.pid, row: entry.row, stopped: true, reason: 'stopped' });
   }
-  rmSync(file, { force: true });
-  rmSync(logDirectory(root), { recursive: true, force: true });
+  removeOwnedFile(file, cacheRoot(), { label: 'harness state file' });
+  removeOwnedTree(logDirectory(root), cacheRoot(), {
+    label: 'harness log directory',
+  });
   const lock = readJson(lockFile(root), null);
   if (lock === null || !Number.isInteger(lock.pid) || !isProcessAlive(lock.pid)) {
-    rmSync(lockFile(root), { force: true });
+    removeOwnedFile(lockFile(root), cacheRoot(), {
+      label: 'harness lock file',
+    });
   }
   for (const prefix of prefixes) {
     try {
@@ -231,6 +330,17 @@ export function assertLocalAwsEndpoints(env) {
   }
 }
 
+/**
+ * Run a command to completion.
+ *
+ * The command and its arguments are separate values, and `shell: false` states
+ * that so the separation cannot be lost to a refactor: no shell parses an
+ * argument, so an argument carrying `;`, `$(...)`, backticks, quotes, globs or
+ * spaces reaches the child as the one literal argument the caller passed. The
+ * option is Node's documented default; writing it here makes the invariant a
+ * property of this call site instead of an assumption about the runtime, which
+ * is what `scripts/local/test-examples-local.mjs` then holds it to.
+ */
 export async function runCommand({ command, args = [], cwd, env, timeoutMs = DEFAULT_TIMEOUT_MS, label }) {
   return await new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -238,6 +348,7 @@ export async function runCommand({ command, args = [], cwd, env, timeoutMs = DEF
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
+      shell: false,
     });
     let stdout = '';
     let stderr = '';
@@ -366,8 +477,157 @@ export function waitForChildExit(child, timeoutMs) {
   });
 }
 
+/**
+ * The container daemon this process uses, selected once per process by the
+ * released `apptheory-local docker-profile` the manifest pins, and applied to
+ * the child environment of every docker and apptheory-local process.
+ *
+ * Selection is per command, never global: the harness never runs
+ * `docker context use`, `colima start` or `colima stop`, so the host's own
+ * `~/.docker/config.json` and every colima profile stay exactly as the operator
+ * left them. Which daemon a proof runs on must not be decided by whatever
+ * context happens to be current, by an ambient DOCKER_CONTEXT, or by a stale
+ * DOCKER_TLS_VERIFY / DOCKER_CERT_PATH left over from a different workload:
+ * DOCKER_HOST is set explicitly and those three variables are removed from
+ * every child environment instead of inherited.
+ */
+export const DOCKER_SELECTION_VARIABLES = [
+  'DOCKER_CONTEXT',
+  'DOCKER_TLS_VERIFY',
+  'DOCKER_CERT_PATH',
+];
+const DOCKER_PROFILE_SCHEMA = 'apptheory_local_docker_profile.v1';
+
+let selectedDockerProfile = null;
+
+/**
+ * Validate the runner's selection document. It is the single input that decides
+ * which daemon every docker command reaches, so a missing, malformed or
+ * architecture-mismatched document is refused rather than defaulted: a silent
+ * default is how a proof ends up on a daemon it never claimed.
+ */
+export function parseDockerProfile(stdout) {
+  let document;
+  try {
+    document = JSON.parse(String(stdout));
+  } catch (error) {
+    throw new RunError(
+      `apptheory-local docker-profile did not print JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (document?.schema !== DOCKER_PROFILE_SCHEMA) {
+    throw new RunError(
+      `apptheory-local docker-profile printed schema ${String(document?.schema)}; this harness requires ${DOCKER_PROFILE_SCHEMA}`,
+    );
+  }
+  const endpoint = document.endpoint;
+  if (typeof endpoint !== 'string' || !/^(unix|tcp|npipe):\/\//.test(endpoint)) {
+    throw new RunError(
+      `apptheory-local docker-profile selected no usable endpoint (${String(endpoint)}); refusing to run docker commands against an unnamed daemon`,
+    );
+  }
+  for (const field of ['hostArch', 'requiredArch', 'serverArch', 'mode', 'source']) {
+    if (typeof document[field] !== 'string' || document[field] === '') {
+      throw new RunError(
+        `apptheory-local docker-profile printed no ${field}; the selection must state the architecture and mode it chose`,
+      );
+    }
+  }
+  if (document.serverArch !== document.requiredArch) {
+    throw new RunError(
+      `apptheory-local docker-profile selected ${endpoint} serving ${document.serverArch}, but this proof needs ${document.requiredArch}`,
+    );
+  }
+  return {
+    endpoint,
+    hostArch: document.hostArch,
+    requiredArch: document.requiredArch,
+    serverArch: document.serverArch,
+    mode: document.mode,
+    source: document.source,
+  };
+}
+
+/**
+ * Ask the pinned runner for its selection. Nothing here picks a daemon itself:
+ * the discovery, the architecture rule and the refusal to override an explicit
+ * ambient DOCKER_CONTEXT all live in the released runner, so this harness and
+ * every other Theory Cloud consumer make the same decision the same way.
+ */
+export function loadDockerProfile(binary, { arch, run = spawnSync } = {}) {
+  const args = ['docker-profile'];
+  if (arch) args.push('--arch', arch);
+  args.push('--format', 'json');
+  const result = run(binary, args, { encoding: 'utf8' });
+  if (result.error || result.status !== 0) {
+    throw new RunError(
+      `apptheory-local docker-profile failed: ${
+        (result.stderr || result.stdout || (result.error && result.error.message) || 'no output').trim()
+      }`,
+    );
+  }
+  return parseDockerProfile(result.stdout);
+}
+
+export function selectDockerProfile(profile) {
+  selectedDockerProfile = profile;
+  return profile;
+}
+
+export function currentDockerProfile() {
+  return selectedDockerProfile;
+}
+
+export function describeDockerProfile(profile) {
+  return `${profile.endpoint} (server ${profile.serverArch}, required ${profile.requiredArch}, mode ${profile.mode}, source ${profile.source})`;
+}
+
+/**
+ * The environment every docker and apptheory-local child receives: the selected
+ * endpoint named explicitly, and the three steering variables removed. Deleting
+ * them is not cosmetic -- a DOCKER_CONTEXT or a DOCKER_TLS_VERIFY that survives
+ * into the child overrides or breaks DOCKER_HOST, which is exactly how a
+ * command silently reaches a different daemon than the one that was selected.
+ */
+export function dockerChildEnv(profile, base = process.env) {
+  const env = { ...base, DOCKER_HOST: profile.endpoint };
+  for (const name of DOCKER_SELECTION_VARIABLES) delete env[name];
+  return env;
+}
+
+export function dockerEnv(base = process.env) {
+  if (!selectedDockerProfile) {
+    throw new RunError(
+      'the container daemon selection has not been made; call ensureDockerSelection() before any docker command',
+    );
+  }
+  return dockerChildEnv(selectedDockerProfile, base);
+}
+
+/**
+ * The environment an apptheory-local child receives.
+ *
+ * Not `dockerChildEnv`: the runner makes its *own* per-command selection and it
+ * is the only layer that knows which architecture each invocation needs. The
+ * evidence profiles here are linux/arm64, while the official Lambda Node image
+ * the handler rows run in is linux/amd64, so an endpoint chosen for the former
+ * is wrong for the latter -- forcing one produced
+ * "serves arm64, but this proof needs amd64" and refused to start the row.
+ *
+ * What the harness owns is the other half: no inherited DOCKER_HOST,
+ * DOCKER_CONTEXT, DOCKER_TLS_VERIFY or DOCKER_CERT_PATH may steer the runner
+ * away from the daemon it selects for itself. So they are all removed rather
+ * than replaced, and the runner's own refusal is what decides.
+ */
+export function runnerChildEnv(base = process.env) {
+  const env = { ...base };
+  delete env.DOCKER_HOST;
+  for (const name of DOCKER_SELECTION_VARIABLES) delete env[name];
+  return env;
+}
+
 function dockerNames(args) {
-  const result = spawnSync('docker', args, { encoding: 'utf8' });
+  const result = spawnSync('docker', args, { encoding: 'utf8', env: dockerEnv() });
   if (result.status !== 0) return null;
   return (result.stdout ?? '')
     .split('\n')
@@ -419,11 +679,11 @@ export async function cleanupDockerPrefix(prefix, { timeoutMs = 20_000 } = {}) {
   }
   const removed = [];
   for (const name of leftovers.containers) {
-    spawnSync('docker', ['rm', '-f', name], { encoding: 'utf8' });
+    spawnSync('docker', ['rm', '-f', name], { encoding: 'utf8', env: dockerEnv() });
     removed.push(name);
   }
   for (const name of leftovers.networks) {
-    spawnSync('docker', ['network', 'rm', name], { encoding: 'utf8' });
+    spawnSync('docker', ['network', 'rm', name], { encoding: 'utf8', env: dockerEnv() });
     removed.push(name);
   }
   const remaining = dockerLeftovers(prefix);
@@ -438,12 +698,13 @@ export async function cleanupDockerPrefix(prefix, { timeoutMs = 20_000 } = {}) {
 export function assertDockerAvailable() {
   const result = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
     encoding: 'utf8',
+    env: dockerEnv(),
   });
   if (result.status !== 0) {
     throw new RunError(
-      `Docker is required for the AppTheory local runner but its daemon is not reachable: ${
-        (result.stderr || result.stdout || '').trim() || 'docker version failed'
-      }`,
+      `Docker is required for the AppTheory local runner but its daemon is not reachable at ${
+        selectedDockerProfile ? selectedDockerProfile.endpoint : '(no daemon selected)'
+      }: ${(result.stderr || result.stdout || '').trim() || 'docker version failed'}`,
     );
   }
 }
@@ -454,6 +715,87 @@ function logTail(logPath, maxBytes = 8000) {
     return content.slice(-maxBytes);
   } catch {
     return '';
+  }
+}
+
+/**
+ * The start of a row log, or '' when it does not exist yet.
+ *
+ * Startup lines — the URL a server listened on, the example-only session cookies
+ * a row presents — are written once, before the first request, so they live at
+ * the *front* of the log. Reading the tail there is wrong twice: the tail can lag
+ * the write, and a long row would push those lines out of the window entirely.
+ */
+function logHead(logPath, maxBytes = 64 * 1024) {
+  try {
+    return readFileSync(logPath, 'utf8').slice(0, maxBytes);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The last *complete* line in `log` that starts with `prefix`, or null.
+ *
+ * `log` is read while the child is still writing to it, so its last line may be
+ * half a line: `example operator session cookie: facetheory_…` truncated
+ * mid-value still starts with the prefix and still contains `=`, which is why a
+ * partial read must not be answered — a truncated cookie is a wrong cookie, not a
+ * missing one. Only a line the writer finished with a newline counts.
+ */
+function findCompleteLogLine(log, prefix) {
+  const lines = log.split(String.fromCharCode(10));
+  // `split` always yields a final element: '' when the log ends with a newline,
+  // otherwise the writer's in-flight line. Either way it is not a finished line.
+  lines.pop();
+  let found = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.startsWith(prefix)) found = line;
+  }
+  return found;
+}
+
+/**
+ * Waits for a row to report a startup log line, and returns the complete line.
+ *
+ * `waitForPort` answers a socket question: the process is accepting connections.
+ * It does not answer the question a row that reads a credential from the log is
+ * asking — *has the line been printed and flushed to the file?* — because the
+ * example prints its cookies inside the `listen` callback, after the socket is
+ * already accepting, through a pipe and a write stream that are both asynchronous.
+ * Reading at that moment is a race the row loses occasionally and irreproducibly
+ * (6 of 30 spawns on the tree that reported it once), which is a harness defect,
+ * not an example defect: the line always arrives, just not yet.
+ *
+ * So the row synchronizes on the condition it actually needs, with a deadline. A
+ * line that never arrives is still a failure, and a child that exits first fails
+ * fast with its log instead of waiting out the deadline.
+ */
+export async function waitForLogLine({
+  logPath,
+  child,
+  prefix,
+  timeoutMs = 10_000,
+  pollMs = 20,
+}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const line = findCompleteLogLine(logHead(logPath), prefix);
+    if (line !== null) return line;
+    if (child && child.exitCode !== null) {
+      throw new RunError(
+        `the runner exited (code ${child.exitCode}) before the runner log reported "${prefix}"`,
+        logTail(logPath),
+      );
+    }
+    if (Date.now() >= deadline) {
+      throw new RunError(
+        `the runner log does not report "${prefix}" within ${timeoutMs}ms`,
+        logTail(logPath),
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 

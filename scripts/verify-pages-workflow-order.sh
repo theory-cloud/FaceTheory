@@ -83,6 +83,10 @@ def field(text, name):
     return match.group(1).strip() if match else None
 
 
+# The branches this repository protects. A verifier sourced from anything else
+# -- including a constant but unprotected feature branch -- is candidate content.
+PROTECTED_REF_REFS = ("refs/heads/main", "refs/heads/premain", "refs/heads/staging")
+
 verify_indexes = [i for i, text in enumerate(step_texts) if verifier_name in text]
 verify_index = verify_indexes[0] if len(verify_indexes) == 1 else None
 if len(verify_indexes) != 1:
@@ -100,9 +104,11 @@ if verify_index is not None:
             "(that executes the unverified run tree's own copy)"
         )
 
-    # A. a preceding checkout sources the verifier from a constant protected ref.
-    # `refs/heads/main` is the current binding; any constant refs/heads/* ref
-    # (never github.sha, never an event/input expression) is accepted.
+    # A. a preceding checkout sources the verifier from a protected ref, by name.
+    # "Constant, not event-derived" is not the same claim as "protected": a
+    # feature branch is constant too, and a candidate can write one. So the ref
+    # must be one of the branches the repository treats as protected, listed
+    # here rather than pattern-matched.
     trusted_predecessor = None
     for i in range(verify_index):
         text = step_texts[i]
@@ -111,7 +117,7 @@ if verify_index is not None:
         ref = field(text, "ref")
         path = field(text, "path")
         persist = field(text, "persist-credentials")
-        if not ref or not re.match(r"^refs/heads/[A-Za-z0-9._/-]+$", ref):
+        if not ref or ref not in PROTECTED_REF_REFS:
             continue
         if not path or path in {".", "./"}:
             continue
@@ -124,8 +130,8 @@ if verify_index is not None:
     if trusted_predecessor is None:
         errors.append(
             "provenance verifier has no preceding checkout sourcing it from a "
-            "constant protected branch ref into the path it invokes "
-            "(fresh-runner failure)"
+            f"protected branch ref ({', '.join(PROTECTED_REF_REFS)}) into the path "
+            "it invokes; a constant but unprotected branch is candidate content"
         )
 
     # C. a later checkout supplies the immutable run SHA as the build tree.
@@ -179,7 +185,7 @@ else:
         ref = field(text, "ref")
         path = field(text, "path")
         persist = field(text, "persist-credentials")
-        if not ref or not re.match(r"^refs/heads/[A-Za-z0-9._/-]+$", ref):
+        if not ref or ref not in PROTECTED_REF_REFS:
             continue
         if not path or path in {".", "./"}:
             continue

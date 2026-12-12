@@ -109,7 +109,7 @@ jobs:
           printf '%s\n' "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       - name: Assume stage-scoped theorycloud publish role
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
@@ -119,9 +119,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          # The staging root is the runner's own temp directory, in a
+          # dedicated subdirectory: a shared /tmp can collide with another job
+          # on the same host, and the sync prunes with --delete.
           bash scripts/sync_theorycloud_facetheory_subtree.sh \
             --stage "${THEORYCLOUD_STAGE}" \
-            --output /tmp/facetheory-theorycloud
+            --output "${RUNNER_TEMP}/facetheory-theorycloud/subtree"
 
       - name: Trigger shared theorycloud publish
         env:

@@ -7,13 +7,13 @@ SSG renders HTML at build time. Output is written to disk, uploaded to S3, and s
 ## Declaring an SSG Face
 
 ```typescript
-import { createFaceApp, type FaceModule } from '@theory-cloud/facetheory';
+import { createFaceApp, type FaceModule } from "@theory-cloud/facetheory";
 
 const faces: FaceModule[] = [
   {
-    route: '/about',
-    mode: 'ssg',
-    render: async () => ({ html: '<h1>About FaceTheory</h1>' }),
+    route: "/about",
+    mode: "ssg",
+    render: async () => ({ html: "<h1>About FaceTheory</h1>" }),
   },
 ];
 
@@ -41,13 +41,13 @@ Use `generateStaticParams` for parameterized routes:
 `buildSsgSite` walks every SSG Face, expands `generateStaticParams`, calls each `render`, and writes the output:
 
 ```typescript
-import { buildSsgSite } from '@theory-cloud/facetheory';
-import { faces } from './app.js';
+import { buildSsgSite } from "@theory-cloud/facetheory";
+import { faces } from "./app.js";
 
 await buildSsgSite({
-  canonicalOrigin: 'https://www.example.com',
+  canonicalOrigin: "https://www.example.com",
   faces,
-  outDir: './dist-static',
+  outDir: "./dist-static",
 });
 ```
 
@@ -65,7 +65,7 @@ SSG builds are serial by default (`concurrency: 1`) to preserve the historical b
 ```typescript
 await buildSsgSite({
   faces,
-  outDir: './dist-static',
+  outDir: "./dist-static",
   concurrency: 4,
 });
 ```
@@ -78,6 +78,18 @@ npm run ssg -- --entry ./ssg.config.ts --out ./dist-static --concurrency 4
 
 When one route fails, FaceTheory continues rendering the remaining planned routes. Successful pages and the manifest for those pages are still written, then the build reports the failed routes and exits non-zero (or `buildSsgSite` rejects with `SsgBuildFailedError` for programmatic callers).
 
+## Unsafe output directories
+
+A clean build removes the output directory recursively, so the destination has to be a bounded build root. Before deleting anything, `buildSsgSite()` refuses an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a directory that contains the home directory or the process working directory, a directory that contains a Git checkout (including a checkout nested below the destination), a symlink, or an existing non-directory path. The refusal rejects with `SsgUnsafeOutDirError`, and the repository CLI reports it and exits non-zero:
+
+```text
+refusing to clean the SSG output directory "." (resolved to "/Users/me/app"): the process working directory cannot be an SSG output directory
+```
+
+Point `outDir` (or `--out`) at a dedicated build directory such as `./dist-static`, which holds no home directory and no checkout of its own. The check applies to a clean build only; an incremental build never deletes, so it is unaffected.
+
+Two conditions refuse the build instead of guessing. A home directory that cannot be named is not proof that the destination is bounded: `HOME` set to an empty value is refused, and the account's home directory from the account database is protected alongside the configured one, so a build started with a redirected `HOME` still cannot delete the account home. Likewise a `.git` entry that cannot be inspected — an unreadable directory rather than an `ENOENT`/`ENOTDIR` absence — refuses the build, because a checkout the walk cannot see is not evidence of a clean destination.
+
 ## Incremental builds
 
 Full clean output remains the default: `buildSsgSite` removes the output directory before writing so removed routes or stale assets do not linger.
@@ -87,7 +99,7 @@ Use incremental builds when a local or CI cache already holds the previous SSG o
 ```typescript
 await buildSsgSite({
   faces,
-  outDir: './dist-static',
+  outDir: "./dist-static",
   incremental: true,
 });
 ```

@@ -55,6 +55,13 @@ VERIFY_GATE = "scripts/evidence/verify-gate.sh"
 STAGING = "staging"
 RELEASE_BRANCH = "premain"
 MAIN_BRANCH = "main"
+# No job uses `pull_request_target`. The event runs a workflow definition taken
+# from the base ref against content the candidate supplies; FaceTheory's one
+# consumer of it (an execution-attestation producer) was removed for consistency
+# with the rest of the Theory Cloud stack, and the absence is asserted below so
+# it cannot quietly return.
+PULL_REQUEST_EVENT = "github.event_name == 'pull_request'"
+PROTECTED_TARGET_EVENT = "github.event_name == 'pull_request_target'"
 RELEASE_PLEASE_PREMAIN = "release-please--branches--premain"
 RELEASE_PLEASE_MAIN = "release-please--branches--main"
 
@@ -189,6 +196,19 @@ def job_field(body, field):
     if match is None:
         return None
     value = match.group(1).strip()
+    # A folded or literal block scalar (`if: >-` followed by indented lines) is
+    # how a multi-conjunct condition is written. Reading only the marker would
+    # compare `'>-'` and so report every such condition as absent; the scalar is
+    # unfolded here the way YAML folds it, lines joined by a single space.
+    if value in (">", ">-", ">+", "|", "|-", "|+"):
+        collected = []
+        for line in body[match.end() + 1 :].splitlines():
+            if line.strip() == "":
+                continue
+            if len(line) - len(line.lstrip(" ")) <= 4:
+                break
+            collected.append(line.strip())
+        value = " ".join(collected)
     if value.startswith("${{") and value.endswith("}}"):
         value = value[3:-2].strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
@@ -303,6 +323,27 @@ if registry is not None:
                     )
                 if not declaration.get("containerPlatform"):
                     fail(f"{REGISTRY_PATH}: Linux proof profile {profile!r} must declare containerPlatform")
+                # The collector refuses an undeclared egress policy, so the
+                # registry cannot add a container-bound profile whose network is
+                # left to whatever the host happens to provide.
+                isolation = declaration.get("isolation") or {}
+                egress = isolation.get("networkEgress")
+                if egress not in ("none", "restricted", "nat"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} must declare "
+                        "isolation.networkEgress as 'none', 'restricted' or 'nat'; no default is "
+                        "assumed"
+                    )
+                if egress in ("restricted", "nat") and not isolation.get("networkName"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares {egress} "
+                        "egress without isolation.networkName, so its network is not encoded"
+                    )
+                if egress == "none" and isolation.get("networkName"):
+                    fail(
+                        f"{REGISTRY_PATH}: Linux proof profile {profile!r} declares no egress "
+                        "and names a network; the two declarations contradict each other"
+                    )
 
 # --- workflows -------------------------------------------------------------
 workflow_paths = sorted(str(path) for path in Path(".github/workflows").glob("*.y*ml"))
@@ -340,21 +381,50 @@ else:
     if rubric_body is None:
         fail(f"{CI_PATH}: missing the 'rubric' verify job")
     else:
+        # The condition must *be* the staging scope, not merely contain it: a
+        # trailing `&& <always false>` conjunct, a widened disjunct or a negation
+        # all contain the staging comparison while disabling the only job that
+        # verifies evidence. Equality is the only pin that discriminates, so
+        # scripts/check-rubric-contract.py owns the exact comparison for this
+        # guard and for the rubric verifier alike.
         condition = (job_field(rubric_body, "if") or "")
-        if f"github.event.pull_request.base.ref == '{STAGING}'" not in condition:
+        expected_condition = (
+            f"{PULL_REQUEST_EVENT} && github.event.pull_request.base.ref == '{STAGING}'"
+        )
+        if condition != expected_condition:
             fail(
-                f"{CI_PATH}: the 'rubric' job must be scoped to pull requests targeting {STAGING!r}; "
+                f"{CI_PATH}: the 'rubric' job condition must be exactly "
+                f"{expected_condition!r} (pull requests targeting {STAGING!r}); "
                 f"got if: {condition!r}"
             )
-        for release_base in (RELEASE_BRANCH, MAIN_BRANCH):
-            if f"'{release_base}'" in condition:
-                fail(f"{CI_PATH}: the 'rubric' job must not run on {release_base!r} pull requests")
         runs = "\n".join(run_bodies(rubric_body))
         if VERIFY_ALL not in runs and VERIFY_GATE not in runs:
             fail(
                 f"{CI_PATH}: the 'rubric' job must run {VERIFY_ALL} (or {VERIFY_GATE}); "
                 "it verifies the record and executes nothing"
             )
+        # One checkout of the candidate, and no second tree. The evidence job runs
+        # in the shape AppTheory and TableTheory run: the candidate's own verifier
+        # over the candidate's own records, with review as the tampering control.
+        # The step list, the pinned action, the ceiling and the verify-only pin are
+        # parsed by scripts/check-rubric-contract.py; what belongs here is the
+        # absence of the split-root lane this repository removed, because a job that
+        # reintroduced it would still name a staging ref and a relocated policy.
+        for remnant, why in (
+            (
+                f"ref: refs/heads/{STAGING}",
+                f"a protected {STAGING!r} checkout for the verifier",
+            ),
+            ("path: .trusted-verifier-policy", "a relocated policy tree"),
+            ("trusted-verifier", "a trusted verifier home"),
+            ("git merge-base --is-ancestor", "a policy ancestry proof"),
+        ):
+            if remnant in rubric_body:
+                fail(
+                    f"{CI_PATH}: the 'rubric' job must not carry {remnant!r} "
+                    f"({why}); it verifies the candidate's own records in one checkout, "
+                    "and the tampering control is review of the change"
+                )
         for provisioning in ("actions/setup-node", "actions/setup-go", "npm ci", "actions/upload-artifact"):
             if provisioning in rubric_body:
                 fail(
@@ -368,11 +438,14 @@ else:
     else:
         if "scripts/verify-version-alignment.sh" not in alignment:
             fail(f"{CI_PATH}: 'Version alignment' must run scripts/verify-version-alignment.sh")
-        condition = job_field(alignment, "if")
-        if condition:
+        # Exactly the event gate, so the job still reports on every pull request
+        # and does not also run on `pull_request_target`. A branch scope here
+        # would narrow it; any other conjunct would disable it.
+        condition = job_field(alignment, "if") or ""
+        if condition != PULL_REQUEST_EVENT:
             fail(
-                f"{CI_PATH}: 'Version alignment' must report on every pull request; it currently carries "
-                f"if: {condition!r}"
+                f"{CI_PATH}: 'Version alignment' must report on every pull request and carry "
+                f"exactly if: {PULL_REQUEST_EVENT!r}; it currently carries if: {condition!r}"
             )
 
     train = ci["jobs"].get("release-train-promotion")
@@ -395,6 +468,52 @@ else:
             fail(
                 f"{CI_PATH}: release-hygiene job {required_job!r} must keep its branch scope; "
                 f"got if: {condition!r}"
+            )
+        # The branch scope is necessary and not sufficient: without the event
+        # conjunct the job also runs on `pull_request_target`, where the default
+        # checkout is the base ref, so its context would report green having
+        # reviewed the protected tree instead of the candidate.
+        if PULL_REQUEST_EVENT not in condition:
+            fail(
+                f"{CI_PATH}: release-hygiene job {required_job!r} must stay on the "
+                f"`pull_request` event; got if: {condition!r}"
+            )
+
+    # --- the base-ref event belongs to no job -----------------------------
+    #
+    # `pull_request_target` is gone. It was in the trigger list for one job, the
+    # protected attestation producer, which is the only kind of job that needs an
+    # event whose workflow definition comes from the base ref. Every remaining
+    # check runs on `pull_request`, where the code that judges a candidate is the
+    # code the candidate's review looked at.
+    #
+    # An absence is only real if something refuses its return, so both halves are
+    # asserted: the trigger is not declared, and no job names the event. Without
+    # this, the next well-meaning producer re-adds a base-ref trigger and nothing
+    # says a word.
+    if "pull_request_target" in ci["events"]:
+        fail(
+            f"{CI_PATH}: must not declare a `pull_request_target` trigger; no job needs the "
+            "base-ref event any more, and reintroducing it means a workflow definition the "
+            "candidate does not control judging a candidate it does"
+        )
+    if ci["event_branches"].get("pull_request_target"):
+        fail(
+            f"{CI_PATH}: declares a `pull_request_target` branch scope "
+            f"{ci['event_branches']['pull_request_target']}; the event itself is not allowed"
+        )
+    for job_id, body in ci["jobs"].items():
+        condition = job_field(body, "if") or ""
+        if PROTECTED_TARGET_EVENT in condition:
+            fail(
+                f"{CI_PATH}: job {job_id!r} names `pull_request_target`, which no job may use; "
+                "on that event the default checkout is the base ref, so the job would verify the "
+                "protected tree and still report its own context for the candidate"
+            )
+        if PULL_REQUEST_EVENT not in condition:
+            fail(
+                f"{CI_PATH}: job {job_id!r} does not name the `pull_request` event, so it would "
+                f"also run on any base-ref event; got if: {condition!r}"
             )
 
 # --- REL-1: promotion hygiene ---------------------------------------------

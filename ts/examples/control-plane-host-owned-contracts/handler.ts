@@ -6,6 +6,8 @@ import {
 import type { FaceApp, FaceContext } from '@theory-cloud/facetheory';
 import type { OperatorGuardStatus } from '@theory-cloud/facetheory/stitch-admin';
 
+// examples-lint-allow-file: no-hardcoded-authorized-guard - this example exists to demonstrate the host-owned contract: the host auth resolver is the stub, and the gate below it already refuses anything that resolver does not accept.
+
 interface HostResolvedControlPlaneAuth {
   readonly guard: OperatorGuardStatus;
   readonly tenantId: string;

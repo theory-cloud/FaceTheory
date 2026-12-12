@@ -10,13 +10,26 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
+# There is no `pull_request_target` trigger. That event runs a workflow
+# definition taken from the base ref against content the candidate supplies,
+# which is exactly what an execution-attestation producer needs and exactly what
+# nothing else does. FaceTheory's attestation lane was removed for consistency
+# with the rest of the Theory Cloud stack (operator ruling, 2026-12-11); every
+# remaining job runs on `pull_request`, where the code that judges a candidate
+# is the code the candidate's own review looked at.
+
 permissions:
   contents: read
 
 jobs:
   release-train-promotion:
     name: Release train promotion gate
+    # `pull_request` only, like every job here: on `pull_request_target` the
+    # default checkout is the base ref, so a gate would verify the protected tree
+    # instead of the candidate while still reporting its required context green.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout trusted release gate code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,9 +76,14 @@ jobs:
               ;;
           esac
 
+          # A missing verifier is not a pass. This job's only source of truth is
+          # the protected staging checkout above, so "absent" means the protected
+          # ref lost its verifier -- a blocker, not a bootstrap allowance.
+          # Reporting green here is exactly how a required context can be
+          # satisfied while nothing was checked.
           if [[ ! -x scripts/verify-release-train-promotion.sh ]]; then
-            echo "release-train-promotion: SKIP (trusted staging verifier is not present yet; bootstrap PR only)"
-            exit 0
+            echo "release-train-promotion: FAIL (the protected staging checkout carries no scripts/verify-release-train-promotion.sh; refusing to report green for a gate that did not run)" >&2
+            exit 1
           fi
 
           scripts/verify-release-train-promotion.sh \
@@ -79,8 +97,9 @@ jobs:
 
   prerelease-readiness:
     name: Prerelease readiness (staging -> premain)
-    if: github.event.pull_request.base.ref == 'premain' && github.event.pull_request.head.ref == 'staging'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'premain' && github.event.pull_request.head.ref == 'staging'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,8 +111,9 @@ jobs:
 
   release-readiness:
     name: Release readiness (PR -> main)
-    if: github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,8 +125,9 @@ jobs:
 
   staging-readiness:
     name: Release readiness (PR -> staging)
-    if: github.event.pull_request.base.ref == 'staging'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,25 +139,45 @@ jobs:
 
   version-alignment:
     name: Version alignment
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify versions match VERSION
         run: scripts/verify-version-alignment.sh
 
   rubric:
-    # One verify job for the whole gate set. It verifies the committed evidence
-    # record for every gate and every tracked proof profile; it provisions no
-    # toolchain and executes no gate. A missing, stale or failed record fails
-    # here with the exact local collection command.
+    # One verify job for the whole gate set, over one checkout: the candidate
+    # verifies its own committed records with the verifier it carries, and the
+    # tampering control is review - the paired adversary and sanity passes on the
+    # pull request - not a second tree. This is the shape AppTheory and TableTheory
+    # run (operator ruling: "Code review, not cryptographic bookkeeping"; "we want
+    # a consistent model across all of our systems ... this drift from that is what
+    # we cannot allow").
+    #
+    # The R3 split-root lane this replaces judged candidate records against the
+    # protected `staging` lane's gate registry, so a candidate that legitimately
+    # changed the declared environment - a Go patch pin, say - was measured against
+    # the older lane's declaration and reported red while its own records were
+    # honest. A verifier cannot be asked to compare a tree against a different
+    # tree's policy and still be a check on this tree.
+    #
+    # It verifies the committed evidence record for every gate and every tracked
+    # proof profile; it provisions no toolchain and executes no gate. A missing,
+    # stale or failed record fails here with the exact local collection command.
     #
     # The `rubric` gate keeps a `**` input scope, so an edit to any tool, guard,
     # workflow, doc or record stales it. That is what keeps a tooling edit from
     # escaping the record.
-    name: rubric
-    if: github.event.pull_request.base.ref == 'staging'
+    name: Rubric evidence
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify the recorded evidence for every gate and proof profile
         run: bash scripts/evidence/verify-all.sh

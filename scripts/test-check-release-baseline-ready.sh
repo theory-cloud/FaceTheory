@@ -29,9 +29,13 @@ setup_remote_with_tag() {
 }
 
 setup_work() {
+  # The label is part of the directory: keying only on the version made four
+  # cases share one fixture, so the case labelled as a distinct control was a
+  # byte-identical repeat of the draft case above it.
   local base_dir="$1"
-  local version="${2:-1.2.3}"
-  local work_dir="${base_dir}/work-${version}"
+  local label="${2:?setup_work needs a case label}"
+  local version="${3:-1.2.3}"
+  local work_dir="${base_dir}/work-${label}-${version}"
 
   mkdir -p "${work_dir}"
   cat > "${work_dir}/.release-please-manifest.json" <<JSON
@@ -102,7 +106,7 @@ trap 'rm -rf "${tmpdir}"' EXIT
 
 remote_dir="$(setup_remote_with_tag "${tmpdir}")"
 
-published_work="$(setup_work "${tmpdir}" "1.2.3")"
+published_work="$(setup_work "${tmpdir}" "published" "1.2.3")"
 published_bin="${tmpdir}/published-bin"
 write_fake_gh "${published_bin}" "v1.2.3" "false" "api"
 published_out="$(
@@ -115,7 +119,7 @@ published_out="$(
 printf '%s\n' "${published_out}" | grep -Fq 'release-baseline-ready: PASS' ||
   fail "published tag/release baseline did not pass"
 
-draft_work="$(setup_work "${tmpdir}" "1.2.3")"
+draft_work="$(setup_work "${tmpdir}" "draft" "1.2.3")"
 draft_bin="${tmpdir}/draft-bin"
 write_fake_gh "${draft_bin}" "v1.2.3" "true" "api"
 draft_out="$(
@@ -131,20 +135,28 @@ if printf '%s\n' "${draft_out}" | grep -Fq 'release-baseline-ready: PASS'; then
   fail "draft release baseline unexpectedly passed"
 fi
 
-untagged_draft_work="$(setup_work "${tmpdir}" "1.2.3")"
-untagged_draft_bin="${tmpdir}/untagged-draft-bin"
-write_fake_gh "${untagged_draft_bin}" "v1.2.3" "true" "api"
-untagged_draft_out="$(
-  REPO_ROOT="${untagged_draft_work}" \
+# A baseline with neither a tag nor a release must fail, and must say which half
+# is missing. This is the control the fake `gh` already supported (`empty` mode)
+# and that no case exercised: the case this replaces was labelled as discovering
+# a draft through the releases list, but it used the same fixture, the same fake
+# mode and the same assertion as the draft case above it.
+unreleased_work="$(setup_work "${tmpdir}" "unreleased" "1.2.5")"
+unreleased_bin="${tmpdir}/unreleased-bin"
+write_fake_gh "${unreleased_bin}" "v1.2.5" "false" "empty"
+unreleased_out="$(
+  REPO_ROOT="${unreleased_work}" \
   GIT_REMOTE="${remote_dir}" \
-  GH_BIN="${untagged_draft_bin}/gh" \
+  GH_BIN="${unreleased_bin}/gh" \
   GITHUB_REPOSITORY="theory-cloud/FaceTheory" \
-  bash "${script_path}"
+  bash "${script_path}" 2>&1 || true
 )"
-printf '%s\n' "${untagged_draft_out}" | grep -Fq 'release=draft' ||
-  fail "untagged draft discovered only through releases list was not rejected as draft"
+if printf '%s\n' "${unreleased_out}" | grep -Fq 'release-baseline-ready: PASS'; then
+  fail "a version with neither a tag nor a release unexpectedly passed"
+fi
+printf '%s\n' "${unreleased_out}" | grep -Fq 'tag=false' ||
+  fail "an unreleased baseline did not report the missing tag"
 
-fallback_work="$(setup_work "${tmpdir}" "1.2.3")"
+fallback_work="$(setup_work "${tmpdir}" "fallback" "1.2.3")"
 fallback_bin="${tmpdir}/fallback-bin"
 write_fake_gh "${fallback_bin}" "v1.2.3" "false" "view"
 fallback_out="$(
@@ -157,7 +169,7 @@ fallback_out="$(
 printf '%s\n' "${fallback_out}" | grep -Fq 'release-baseline-ready: PASS' ||
   fail "release view fallback baseline did not pass"
 
-missing_tag_work="$(setup_work "${tmpdir}" "1.2.4")"
+missing_tag_work="$(setup_work "${tmpdir}" "missing_tag" "1.2.4")"
 missing_bin="${tmpdir}/missing-bin"
 write_fake_gh "${missing_bin}" "v1.2.4" "false" "api"
 missing_out="$(

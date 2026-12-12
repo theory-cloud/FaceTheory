@@ -7,7 +7,13 @@ import {
   type HtmlStore,
   type ViteManifest,
 } from '@theory-cloud/facetheory';
+
 import { createVueFace, h } from '@theory-cloud/facetheory/vue';
+
+import {
+  EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET,
+  exampleHydrationVariant,
+} from '../../example-hydration-session.js';
 
 import { App } from './app.js';
 import logoUrl from './logo.svg';
@@ -61,8 +67,8 @@ export function createViteStrictCspVueExampleApp(
   return createFaceApp({
     ssrHydrationSidecars: {
       htmlStore: options.htmlStore ?? new InMemoryHtmlStore(),
-      signingSecret:
-        'vite-strict-csp-vue-example-local-ssr-sidecar-signing-secret',
+      signingSecret: EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET,
+      requestVariant: exampleHydrationVariant,
     },
     faces: [
       createVueFace<StrictCspVueExampleData>({

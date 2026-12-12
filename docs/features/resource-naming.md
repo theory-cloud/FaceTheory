@@ -279,23 +279,30 @@ So the stop condition is about the buckets:
 
 #### Where a restored object survives the deploy
 
-Each stack deploys assets into the same buckets that hold the site's content, and one
-of those deployments prunes. `prune: false` only writes, so an object the deployment
-did not put there survives unless its key is one the deployment ships. `prune: true`
-deletes every object under the deployment's prefix that its source does not contain.
+Each stack deploys assets into the same buckets that hold the site's content, and a
+deployment prunes exactly when it is the only writer of the prefix it targets.
+`prune: false` only writes, so an object the deployment did not put there survives
+unless its key is one the deployment ships. `prune: true` deletes every object under
+the deployment's prefix that its source does not contain, which is what retires the
+content of a page the build no longer produces.
 
 | Bucket | Prefix | Deployment | `prune` | A foreign object at that prefix |
 | --- | --- | --- | --- | --- |
 | site assets (both stacks) | `assets/` | `AssetsDeploymentImmutable` | **`true`** | **deleted by the next deployment**, whatever its key |
 | site assets (both stacks) | bucket root | `AssetsDeploymentManifest` | `false` | kept, unless its key is one the deployment ships (`.vite/manifest.json`) |
-| site assets (SSR) | bucket root | `AssetsDeploymentSsgData` | `false` | kept, unless its key is one the deployment ships (the SSG hydration data) |
-| site assets (SSG+ISR) | `_facetheory/data/` | `AssetsDeploymentSsgSidecars` | `false` | kept, unless its key is one the deployment ships |
+| site assets (SSR) | `_facetheory/data/` | `AssetsDeploymentSsgData` | **`true`** | **deleted by the next deployment**: this deployment is the only writer of the prefix, so it retires the hydration data of a page that is gone |
+| site assets (SSG+ISR) | `_facetheory/data/` | `AssetsDeploymentSsgSidecars` | **`true`** | **deleted by the next deployment**, for the same single-writer reason |
 | ISR html store (SSG+ISR) | `isr/` | `AssetsDeploymentSsg` | `false` | kept, unless its key is one the deployment ships or the ISR runtime writes |
 
+Two deployments prune, each inside a prefix no other deployment writes, and the
+hydration-data prefix is one of them: a retired page's `/_facetheory/data/<page>.json`
+stops being fetchable at the next deploy. The shared bucket root and the `isr/` prefix
+the runtime also writes never prune.
+
 `test/unit/bucket-deployment-pruning.test.ts` in each stack pins that table against
-the synthesized templates — the immutable `assets/` deployment is the only one with
-`prune: true`, and it stays that way — so a change that starts pruning a prefix this
-page calls safe fails the suite.
+the synthesized templates, including the single-writer precondition, so a change that
+starts pruning a shared prefix — or that adds a second writer inside a pruned one —
+fails the suite.
 
 What that means for a restore:
 

@@ -129,13 +129,17 @@ ci=".github/workflows/ci.yml"
 # shape fail here rather than only in review.
 
 require_contains "${ci}" "  rubric:" "CI must define the rubric verify job"
-require_contains "${ci}" "    name: rubric" "the rubric verify job must keep the required context name"
-require_contains "${ci}" "    if: github.event.pull_request.base.ref == 'staging'" \
-  "the rubric verify job must be scoped to pull requests targeting staging"
-require_contains "${ci}" "run: bash scripts/evidence/verify-all.sh" \
-  "the rubric job must verify the recorded evidence"
-require_not_contains "${ci}" "run: bash gov-infra/verifiers/gov-verify-rubric.sh" \
-  "the rubric must not execute in CI"
+# The required context name describes the evidence being verified: the job
+# checks the recorded rubric evidence and executes no gate. The job *id* stays
+# `rubric`, because the ruleset and the evidence registry are keyed by the id;
+# only the reported context name moved.
+require_contains "${ci}" "    name: Rubric evidence" "the rubric verify job must keep the required context name"
+# The rubric job's *plan* - which steps exist, which single command they execute,
+# that the checkout is one pinned checkout of the candidate, that the ceiling is
+# ten minutes and that nothing is provisioned - is parsed and compared by
+# scripts/check-rubric-contract.py below. It used to be asserted here with
+# `grep -Fq` needles, and `ADV-680-R0-1` showed what that is worth: keeping every
+# needle inside a `#` comment passed all of them.
 require_not_contains "${ci}" "run: scripts/verify-ts-pack.sh" "the pack gate must not execute in CI"
 require_not_contains "${ci}" "run: scripts/verify-deterministic-builds.sh" \
   "deterministic builds must not execute in CI"
@@ -160,8 +164,6 @@ require_contains "${ci}" "scripts/verify-release-readiness.sh origin/staging HEA
   "PR -> staging readiness must check the pull request's own commits"
 
 registry="scripts/evidence/validation-gates.json"
-require_contains "${registry}" '"make",' \
-  "the rubric gate must record the repository's one rubric entry point"
 if ! python3 - "${registry}" <<'PY'
 import json
 import sys
@@ -312,44 +314,61 @@ require_contains \
   '"ts/src/create-templates/index.ts",' \
   "deprecated runtime gate must scan ts/src/create-templates/index.ts"
 
+# A negative assertion over a path nobody can read passes: `grep` exits 2 for a
+# missing file, which an `if` reads as "clean". Each release path is therefore
+# proven present before it is proven clean, and the check matches an *invocation*
+# rather than a mention, so a comment explaining why the command is not used does
+# not turn this red for the wrong reason.
+require_release_path_present() {
+  local path="$1"
+  [[ -f "${path}" ]] || fail "release path ${path} is missing, so its release-path assertions would pass for the wrong reason"
+}
+
+require_no_rubric_invocation() {
+  local path="$1"
+  python3 - "${path}" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+invocation = re.compile(
+    r"^\s*(?:-\s+)?(?:run:\s*)?(?:bash\s+|sh\s+|\./)?"
+    r"(?:make\s+rubric|gov-infra/verifiers/gov-verify-rubric\.sh)\b"
+)
+problems = []
+for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    if line.lstrip().startswith("#"):
+        continue
+    if invocation.match(line):
+        problems.append(f"{path}:{lineno}: {line.strip()}")
+if problems:
+    print("release path invokes the rubric:", *problems, sep="\n- ", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
 for release_path in \
   ".github/workflows/prerelease.yml" \
   ".github/workflows/release.yml" \
   "scripts/build-release-assets.sh" \
   "scripts/render-release-notes.sh"; do
-  require_not_contains "${release_path}" "make rubric" "full rubric must not run in release build/publish paths"
-  require_not_contains "${release_path}" "gov-infra/verifiers/gov-verify-rubric.sh" "full rubric must not run in release build/publish paths"
+  require_release_path_present "${release_path}"
+  require_no_rubric_invocation "${release_path}" ||
+    fail "${release_path}: full rubric must not run in release build/publish paths"
   require_not_contains "${release_path}" "Verify deterministic builds" "deterministic builds must not be a release build/publish path"
   require_not_contains "${release_path}" "scripts/verify-deterministic-builds.sh" "release build/publish paths must not run deterministic builds"
 done
 
-python3 - <<'PY'
-import re
-from pathlib import Path
-
-makefile = Path("Makefile").read_text(encoding="utf-8").splitlines()
-recipe = []
-inside = False
-for line in makefile:
-    if re.match(r"^rubric:\s*", line):
-        inside = True
-        continue
-    if inside and line and not line.startswith(("\t", " ")) and re.match(r"^[A-Za-z0-9_.-]+:\s*", line):
-        break
-    if inside:
-        recipe.append(line)
-
-recipe_text = "\n".join(recipe)
-if "bash gov-infra/verifiers/gov-verify-rubric.sh" not in recipe_text:
-    raise SystemExit("ci-rubric: FAIL (Makefile rubric target must call the gov-infra verifier)")
-
-verifier = Path("gov-infra/verifiers/gov-verify-rubric.sh")
-if not verifier.is_file():
-    raise SystemExit("ci-rubric: FAIL (missing gov-infra verifier)")
-
-if re.search(r"(^|[^A-Za-z0-9_-])make\s+rubric([^A-Za-z0-9_-]|$)", verifier.read_text(encoding="utf-8")):
-    raise SystemExit("ci-rubric: FAIL (gov-infra verifier must not call make rubric)")
-PY
+# The rubric command contract (recorded argv, Makefile recipe, evidence-job
+# condition, protected policy source) is parsed and compared with the reviewed
+# plan by one module, not grepped for a needle that any `make` invocation
+# satisfies. Its own self-test proves each substitution is refused, so the pin
+# cannot pass for the wrong reason either.
+python3 scripts/check-rubric-contract.py guard ||
+  fail "the rubric command contract is not the reviewed plan"
+python3 scripts/check-rubric-contract.py self-test ||
+  fail "the rubric command contract's own controls are not proving refusals"
 
 require_contains ".github/workflows/prerelease.yml" "scripts/verify-release-publish-postcondition.sh prerelease" \
   "prerelease publisher must fail closed on release-please no-op after generated RC release PR merges"

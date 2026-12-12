@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
   type S3Client,
@@ -115,6 +116,16 @@ export function createAwsSdkS3HtmlStoreClient(
       return {
         ...(out.ETag !== undefined ? { etag: out.ETag ?? null } : {}),
       };
+    },
+    deleteObject: async (input) => {
+      // S3 DeleteObject is idempotent: an absent key is success, so retiring an
+      // already-retired generation is not an error.
+      await options.s3.send(
+        new DeleteObjectCommand({
+          Bucket: input.bucket,
+          Key: input.key,
+        }),
+      );
     },
   };
 }

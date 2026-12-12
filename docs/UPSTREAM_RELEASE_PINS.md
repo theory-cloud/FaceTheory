@@ -7,15 +7,60 @@ This file records the currently pinned versions and the exact install strings we
 
 ## Pins
 
-- AppTheory (TypeScript): `v7.7.0`
-- AppTheory (CDK): `v7.7.0`
-- TableTheory (TypeScript): `v7.0.1`
-- Go toolchain (`.go-version`): `1.27.4` — the floor the pinned AppTheory release declares in its `go.mod`
+- AppTheory (TypeScript): `v7.8.0`
+- AppTheory (CDK): `v7.8.0`
+- TableTheory (TypeScript): `v7.1.0`
+- Go toolchain (`.go-version`): `1.27.5` — the `toolchain` line the pinned AppTheory release declares in its `go.mod`
 
 These are resolved at use time, not remembered: read `gh api repos/theory-cloud/<repo>/releases/latest`,
 require `"immutable": true`, pin the exact tag, take the asset names from that tag, and verify each
 asset against the release's own `SHA256SUMS.txt` (AppTheory) or `tabletheory-SHA256SUMS.txt`
 (TableTheory) before recording the integrity.
+
+## 7.8.0 / 7.1.0 Minor Compatibility Impact
+
+This is the release wave's FaceTheory leg: Go `1.27.4` -> `1.27.5`, AppTheory `v7.7.0` -> `v7.8.0`, TableTheory
+`v7.0.1` -> `v7.1.0`. Both releases are immutable GitHub Releases and every asset was downloaded and hashed before
+pinning (see §Release Asset SHA-256).
+
+- AppTheory `v7.8.0`: published `2026-12-12T03:47:58Z` from `main` `0c6a5d629e1fa427002f6c2fa9bf1ec5bf71c524`
+  (`object.type = commit`, so the tag names the commit directly). `immutable: true`, not a draft, not a prerelease.
+  Both `package.json` files report `7.8.0`.
+- TableTheory `v7.1.0`: published `2026-12-11T10:19:18Z` from `main` `71f417ccd511bb4b3a06605cdb5052db55e0151b`
+  (again a direct commit ref). `immutable: true`, not a draft, not a prerelease. `package.json` reports `7.1.0`.
+
+### The Go floor moves, and `.go-version` follows it
+
+The pinned AppTheory `go.mod` declares `go 1.27` with `toolchain go1.27.5`, and TableTheory `v7.1.0` declares the same
+pair. `.go-version` therefore moves to `1.27.5`: pinning `1.27.4` against a module that asks for `toolchain go1.27.5`
+invites a toolchain download mid-build on any machine running `GOTOOLCHAIN=auto`, which is exactly the silent
+toolchain switch a pin exists to prevent. Every `go` field in `scripts/evidence/validation-gates.json` moves with it.
+
+### The AWS SDK floor moves in this release
+
+Unlike the `v7.5.0` through `v7.7.0` moves, this one is not confined to `@theory-cloud` pin nodes.
+`@theory-cloud/apptheory` `v7.8.0` raises its `@aws-sdk/*` floor from `^3.1177.0` to `^3.1186.0`, so the three
+lockfiles legitimately re-resolve the AWS SDK and `@smithy/*` closure. That is the one place a reviewer should expect
+churn beyond the three pinned nodes (40 package nodes in each infrastructure lockfile), and it is a consequence of the
+pin rather than drift: `npm ls @theory-cloud/apptheory` reports `7.8.0` in every project.
+
+`@theory-cloud/apptheory-cdk` `v7.8.0` keeps its exact `aws-cdk-lib` peer at `2.278.0` and `constructs` at `^10.8.1`,
+so the bundled toolchain is unchanged and the `overrides` entries stay as they are.
+
+### `apptheory-local` gained `docker-profile`
+
+`v7.8.0` adds `apptheory-local docker-profile [--arch arch] [--docker-host endpoint] [--format json|env]`, which
+prints the container daemon a proof should use (`apptheory_local_docker_profile.v1`). `v7.7.0` has no such subcommand;
+`scripts/local/examples-local.json` therefore moves to `v7.8.0` and FaceTheory's local harness, its by-hand ISR helper
+and `scripts/evidence/collect-in-container.sh` all take their daemon from that one command instead of from whatever
+context happens to be current.
+
+### No source adaptation was required
+
+Both `infra/apptheory-ssr-site` and `infra/apptheory-ssg-isr-site` were re-installed from their committed lockfiles
+(`npm ci --ignore-scripts`) and re-tested (`npm test`): 31 and 33 assertions pass with **no snapshot change**, so the
+synthesized templates are byte-identical across the move. The `ts` package rebuilds, all 434 packages install from the
+lockfile, and `npm ls` resolves one `7.8.0` runtime, one `7.8.0` CDK package and one deduped `7.1.0` TableTheory.
 
 ## 7.7.0 Patch Compatibility Impact
 
@@ -413,7 +458,8 @@ editable. The `ts`, `ts-pack` and `examples-local` records prove the combination
 `constructs ^10.8.1`), so all three manifests and the `@theory-cloud/apptheory-cdk` override move to `2.277.0`. That
 peer move carries `aws-cdk-lib`'s own bundled toolchain with it: `@aws-cdk/cloud-assembly-schema` `55.6.0`,
 `@aws/cloudformation-validate` `1.14.0`, `semver` `7.8.6` and the bundled `brace-expansion` `5.0.13`. The bundled
-`minimatch` stays `10.2.6`, so the scoped supply-chain exception below still applies unchanged.
+`minimatch` stays `10.2.6`, so the scoped supply-chain exception for `GHSA-g3hv-75wg-m249` applied unchanged at that
+pin (it is retired today — see §Known Audit Exceptions).
 
 The Go floor does not move: `github.com/theory-cloud/apptheory/v7` at `v7.4.0` declares `go 1.27.4`, exactly what
 `.go-version` already pins, so the local runner install and `verify-go-version-pin.sh` are unaffected.
@@ -581,14 +627,24 @@ Each hash below is the SHA-256 of the downloaded GitHub Release asset, cross-che
 AppTheory `SHA256SUMS.txt` (runtime + CDK) and TableTheory `tabletheory-SHA256SUMS.txt` (all matched; a mismatch is a
 release-asset integrity stop condition).
 
-- AppTheory runtime tarball: `ae92bd62a75c1174eec22253028297d502330b398080a022af99dff83eb81563`
-- AppTheory CDK tarball: `c3176bd1e7bc7e66ff5a7d95eda2ea3644aeceffd20523217f83acd1e80b2c7f`
-- TableTheory TypeScript tarball: `83135c716834e50d5c98d27f9c599f48842e69393e6daec95332ea5e0fbd18fd`
+The current pins — AppTheory `v7.8.0` (runtime 597189 bytes, CDK 1007570 bytes) and TableTheory `v7.1.0`
+(237538 bytes). Each SHA-256 also equals the `digest` GitHub reports for the immutable release asset:
+
+- AppTheory runtime tarball: `d7eb6d95936526f271cc347d5cbdcf8a8e5e44b177633bc97ec5f2fc4f17b12a`
+- AppTheory CDK tarball: `35ef52a7513a5428ad289d9c3a266b12a2de99f77462dc118549ffeeb83f2cb3`
+- TableTheory TypeScript tarball: `583e57427014228c2da2c9decb9101af3721da36358eb88304e1f6bfc330efd0`
 
 The matching SHA-512 lockfile integrities are
-`sha512-xWFGwdW9krxL/51Uk0oX0buIIIMsKz9b/Ro46zbDfgXZC9APX7fJS9iLLqht2A+aLFBCs80xfBwGmQjc1G86kA==`,
-`sha512-aEw5FV/MlazEysCyuRJpzbkpVC0grPhf9er2tPlZ9vRP3mclX0w2AYN+myanC6w30UC8tJptPb7QTFKlV/jG3A==`
-and `sha512-ZsYOK5k8L9h4prLMRsznpkLPbGt3lnUj1t2V4wtMgMUPOLafHv0sx6k6z1++8fbq5OzBg2SOApNj3H4JayLJSw==`.
+`sha512-/3AqDw3Mp4iefkGnD1RBuh9rEgq9s6Gh3Xf/pFZRmcKpsOZPZQFPqY7eAb44dilBDP+7pNYT1OLCHU0uTibE6A==`,
+`sha512-QoTaQgfyS9okWw63uXGAJ5guoYsFSc+H5ioQfW11jFrp0/lhkqMXaPGXQqJaFCp4s+0hJvATfVqLN0q9jys3TQ==`
+and `sha512-NJNJDoFsUu4AY1yXCXWp8DNoBdeZACAgutnz7G5nRh9ykKKSA/IgpMWYUdHt8WY5wWa/0ffgPQSKdWd50nI1yw==`.
+All three match byte-for-byte in `ts/package-lock.json`, `infra/apptheory-ssr-site/package-lock.json` and
+`infra/apptheory-ssg-isr-site/package-lock.json`.
+
+The previous pins, kept for reference: AppTheory `v7.7.0` runtime
+`ae92bd62a75c1174eec22253028297d502330b398080a022af99dff83eb81563`, CDK
+`c3176bd1e7bc7e66ff5a7d95eda2ea3644aeceffd20523217f83acd1e80b2c7f`, and TableTheory `v7.0.1`
+`83135c716834e50d5c98d27f9c599f48842e69393e6daec95332ea5e0fbd18fd`.
 
 ## Known Audit Exceptions
 
@@ -598,27 +654,87 @@ The gov-infra supply-chain allowlist (`gov-infra/planning/facetheory-supply-chai
 advisory set, package, installed version, node path, project list, and UTC expiry; the gate fails on anything outside
 those gates and ignores the entry once it expires. A parent package that npm reports only because an allowed dependency
 is vulnerable (an entry whose `via` lists dependency names rather than advisories) inherits the allowance only when
-every dependency it names is itself allowed and it carries no advisory of its own.
+every dependency it names is itself allowed and it carries no advisory of its own. An expired entry is ignored by the
+verifier, so it is deleted in the change that records its retirement: an inert line in the allowlist still reads as
+live cover to the next reviewer.
 
 ### Active exceptions
 
-- **`picomatch` 2.3.2 and 4.0.7 under `ts/`** — `GHSA-fc5q-39xc-vjpf` (ReDoS through single-branch repeated
-  extglobs), which affects every `picomatch <= 4.0.7` and carries **no patched release**: `4.0.7` is the newest
-  published `picomatch`, so nothing installable clears it. The finding is build/lint/test-time only — `@rollup/pluginutils`
-  (through `rollup-plugin-svelte`) and `vite`/`tinyglobby` are dev dependencies, the published package has no runtime
-  dependencies, and no infra project resolves `picomatch` at all. Two scoped entries name exactly the three `ts/` nodes
-  at their installed versions, for `ts/` only, and expire 2026-12-01. Operator-ruled 2026-11-17 as a scoped, expiring
-  exception (the same ruling AppTheory records for its lint chain); nothing wider is claimed. Removal condition: retire
-  both entries when a stable `picomatch >= 4.0.8` is published, or when `ts/` no longer resolves `picomatch <= 4.0.7`.
+- **bundled `minimatch` 11.0.9 in `aws-cdk-lib@2.278.0`** — `GHSA-3924-r96c-gp9w` (prototype-key bypass of the shared
+  matcher cache, affected range `>=11.0.6 <=11.0.9`). The only affected copy is
+  `node_modules/aws-cdk-lib/node_modules/minimatch`, which ships **inside** the AWS-published `aws-cdk-lib` tarball:
+  the lock node carries `inBundle: true`, so no override and no `npm update` reaches it, and `2.278.0` is both the
+  newest `aws-cdk-lib` and the exact peer `@theory-cloud/apptheory-cdk` `v7.7.0` declares. One scoped entry in
+  `gov-infra/planning/facetheory-supply-chain-allowlist.txt` names that advisory, package, version, single node path
+  and all three audited projects, and lists **no** other copy: the non-bundled `minimatch` nodes resolve `11.0.10`,
+  which is outside the affected range. The entry was operator-ruled 2026-12-06 for
+  `wave_t2_fa_fw_20261206` / M3 (`m3-ghsa-3924-operator-decision.md`) and **expires 2026-12-14**. Until then
+  `scripts/verify-npm-audit.sh` reports `ALLOW (ts) minimatch via GHSA-3924-r96c-gp9w [scoped exception, expires
+  2026-12-14]` and passes on all three projects; the two parent findings npm derives from it (`aws-cdk-lib`, then
+  `@theory-cloud/apptheory-cdk`) carry no advisory of their own and inherit only through the verifier's transitive
+  rule while the entry is live. The entry self-expires rather than being renewed by hand, so SEC-1 goes red again on
+  2026-12-14 unless a shipped `aws-cdk-lib` bundles `minimatch >= 11.0.10`. That date is the mandatory recheck; it is
+  not extended here and it is not dismissed.
 
 ### Non-bundled remediation
 
 Non-bundled copies are not eligible for an exception and are resolved by upgrade instead. The same advisory batch
-(2026-10-30) also published `GHSA-3g3m-2fjr-6pw4` against `glob` (patched `14.0.2`), so `ts/package.json` overrides
-`minimatch` to `11.0.9` and `glob` to `14.0.3`; `ts/package-lock.json` resolves every non-bundled `minimatch` to
-`11.0.9` and `glob` to `14.0.3`. No bundled node needs an exception after the `aws-cdk-lib@2.278.0` move.
+(2026-10-30) also published `GHSA-3g3m-2fjr-6pw4` against `glob` (patched `14.0.2`). A later advisory batch moved both
+overrides to the patched releases: `ts/package.json` overrides `minimatch` to `11.0.12` (`GHSA-3924-r96c-gp9w` affects
+`11.0.6`-`11.0.9`, first patched `11.0.10`, and `11.0.12` is the newest published release) and `glob` to `14.0.8`
+(`GHSA-qxr8-q827-836c` and `GHSA-c6wh-w8c3-cv3g` affect `<= 14.0.5`), and `ts/package-lock.json` resolves every
+non-bundled `minimatch` to `11.0.12` and `glob` to `14.0.8`. The same refresh
+resolves `cross-spawn` to `7.1.2` (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh` and `GHSA-w3gc-668g-rf8f`; every copy
+below `7.1.1` is affected) and `@typescript-eslint/*` to `8.74.0` inside the existing ranges, which also clears the
+`eslint`, `@eslint/config-array`, `c8` and `test-exclude` entries npm reports only because one of their dependencies
+was vulnerable.
+
+One bundled node is **not** cleared by that refresh. `aws-cdk-lib` `2.278.0` ships
+`node_modules/aws-cdk-lib/node_modules/minimatch` `11.0.9` inside its own published tarball, so
+`GHSA-3924-r96c-gp9w` still applies to that copy in all three audited projects. `2.278.0` is both the newest
+`aws-cdk-lib` release and the exact peer `@theory-cloud/apptheory-cdk` `v7.7.0` declares, and npm overrides do not
+reach bundled content, so the copy cannot be upgraded from this repository. An operator ruled a scoped,
+self-expiring exception for exactly this advisory, package, version and node path on 2026-12-06; it is the entry in
+§Active exceptions and it expires 2026-12-14. While it is live `scripts/verify-npm-audit.sh` passes on all three
+projects; from 2026-12-14 the gate fails again unless a shipped `aws-cdk-lib` bundles a fixed `minimatch`.
+
+#### Rechecked 2026-12-09: the fixed release is published, the bundled copy still cannot move
+
+`minimatch` `11.0.10` (2026-11-30), `11.0.11` (2026-12-07) and `11.0.12` (2026-12-08) are published, and
+`ts/` now resolves its own copy to `11.0.12`. That does not reach the bundled node, and the reason is a property of
+npm rather than of this repository:
+
+- `aws-cdk-lib` `2.278.0` (published 2026-11-20, still the newest on the registry and the newest
+  `aws/aws-cdk` release) lists `minimatch` in `bundleDependencies` and ships `11.0.9` inside the tarball. It was
+  published eleven days before the first fixed release existed, so no repack could contain one.
+- A `minimatch` `overrides` entry — project-wide, or nested under `aws-cdk-lib` for both `aws-cdk-lib` `2.278.0`
+  and a direct `minimatch` dependency — leaves the nested copy at `11.0.9`; the installed file comes out of the
+  tarball. That was measured in a scratch project against the real `aws-cdk-lib` `2.278.0`, twice, with two
+  override shapes.
+- The only copy that can move is the one no project uses at runtime: the non-bundled `node_modules/minimatch`.
+
+So the three audited lockfiles cannot be moved to the fixed release together: `ts/package-lock.json` moves its
+non-bundled copy, and the two `infra/` lockfiles have no non-bundled copy at all — their only `minimatch` is the
+bundled node. Closing Dependabot alerts #117-#119 through dependency state therefore needs an `aws-cdk-lib` release
+that bundles `>= 11.0.10`; until one exists the scoped exception is the only cover, and it is not extended.
+
+`ts/test/unit/repro_the_3776_minimatch_cache_poisoning.test.ts` makes that state executable: it asserts the repository
+copy is on the fixed release and that own `__proto__` options cannot alter a later default match (with an ordinary
+matching control beside it), documents the same poisoning on the bundled copy, and **fails by name** when the bundled
+copy starts resisting it — which is the signal to delete the scoped entry.
 
 ### Recently cleared
+
+- **`picomatch` 2.3.2 and 4.0.7 under `ts/`** — `GHSA-fc5q-39xc-vjpf` (ReDoS through single-branch repeated
+  extglobs), reported against every `picomatch <= 4.0.7`. The finding was build/lint/test-time only
+  (`@rollup/pluginutils` through `rollup-plugin-svelte`, and `vite`/`tinyglobby` are dev dependencies; the published
+  package has no runtime dependencies and no infra project resolves `picomatch`), and it was covered by two scoped
+  entries for exactly the three `ts/` nodes, operator-ruled 2026-11-17. Both entries expired **2026-12-01** and were
+  left in place past that date, where the verifier ignores an expired entry: they were inert, and a reader could
+  still mistake them for live cover. On 2026-12-08 they were deleted after re-running the gate without them —
+  `npm audit --package-lock-only` in `ts` no longer reports `picomatch` at all, so `scripts/verify-npm-audit.sh`
+  passes on all three projects with no entry for this advisory. This is a retirement of dead entries, not a
+  dismissal or a widening: if the advisory is reported again the gate fails closed, because nothing covers it.
 
 - **bundled `minimatch` 10.2.6 in `aws-cdk-lib@2.277.0`** — `GHSA-g3hv-75wg-m249` (DoS via globparts amplification),
   fixed in `minimatch@11.0.1`. The exception existed because the copy at
@@ -632,11 +748,11 @@ Non-bundled copies are not eligible for an exception and are resolved by upgrade
 - **bundled `brace-expansion` 5.0.9** — retired by the AppTheory v6 CDK pin move and kept retired here. The exception's
   documented removal condition ("must be rechecked when `aws-cdk-lib` bundles a fixed `brace-expansion` (>= 5.0.12)") is
   met: `aws-cdk-lib@2.273.0`, the exact peer of `@theory-cloud/apptheory-cdk` `v6.4.0`, bundles `brace-expansion@5.0.12`
-  at `node_modules/aws-cdk-lib/node_modules/brace-expansion` in all three projects, and the current
-  `aws-cdk-lib@2.277.0` pin bundles `5.0.13`; the three advisories (`GHSA-q2hr-2g5m-vwhr`,
-  `GHSA-qhr7-859c-m2p7`, `GHSA-6j4f-fj2g-mc7p`) are fixed at 5.0.10 / 5.0.11 / 5.0.12. The scoped allowlist entry was
-  removed rather than re-granted; it expired 2026-11-02, and removal happened first because the condition it named was
-  actually satisfied.
+  at `node_modules/aws-cdk-lib/node_modules/brace-expansion` in all three projects, and every `aws-cdk-lib` pin since
+  `2.277.0` bundles at least `5.0.13` — the current `2.278.0` pin included; the three advisories
+  (`GHSA-q2hr-2g5m-vwhr`, `GHSA-qhr7-859c-m2p7`, `GHSA-6j4f-fj2g-mc7p`) are fixed at 5.0.10 / 5.0.11 / 5.0.12. The
+  scoped allowlist entry was removed rather than re-granted; it expired 2026-11-02, and removal happened first
+  because the condition it named was actually satisfied.
 - **top-level `brace-expansion`** — non-bundled dependency paths resolve to fixed `brace-expansion@5.0.12`.
 
 ## Infra Lockfile Note

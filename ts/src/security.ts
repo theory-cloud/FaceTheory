@@ -1,9 +1,13 @@
 import { randomBytes } from 'node:crypto';
 
 import {
+  decodeHtmlAttributeValue,
+  equalsAsciiCaseInsensitive,
   findInlineEventAttribute,
   hasHtmlAttribute,
-  isHtmlWhitespace,
+  hasInlineScriptBody,
+  htmlStartsWithAsciiCaseInsensitive,
+  isHtmlEndTagBoundary,
   readHtmlAttributeValue,
   scanHtmlStartTags,
   type HtmlStartTag,
@@ -250,11 +254,10 @@ function validateNoInlineScriptElements(
   expectedNonce: string | null,
 ): void {
   const normalizedExpectedNonce = normalizeCspNonce(expectedNonce);
-  // One validation pass shares a single tag-end resolver, a single document
-  // head boundary, and a monotone script-end cursor so script-heavy or
-  // malformed documents are validated in near-linear time.
+  // One validation pass shares a single tag-end resolver and a single document
+  // head boundary, so script-heavy or malformed documents are validated in
+  // near-linear time.
   const hasTagEnd = createHtmlTagEndResolver(html);
-  const findScriptEnd = createScriptEndTagFinder(html, hasTagEnd);
   let headBounds: HtmlRange | null | undefined;
   const isInsideHead = (tagStart: number): boolean => {
     if (headBounds === undefined) {
@@ -266,33 +269,27 @@ function validateNoInlineScriptElements(
       tagStart < headBounds.end
     );
   };
-  const scriptStartTags: Array<{
-    allowInlineBody: boolean;
-    tag: HtmlStartTag;
-  }> = [];
 
   for (const startTag of scanHtmlStartTags(html)) {
     const tagName = startTag.tagName.toLowerCase();
     if (tagName !== SCRIPT_TAG_NAME) continue;
 
-    const allowInlineBody = isNonceCarriedHeadJsonLdScript(
-      startTag,
-      normalizedExpectedNonce,
-      isInsideHead,
-    );
-    scriptStartTags.push({ allowInlineBody, tag: startTag });
+    // A script element whose content an external resource supersedes is not
+    // inline executable code, and refusing it refused a legitimate document: an
+    // HTML `<script src="…">fallback</script>` never runs its body. Which
+    // attribute makes the element external depends on the namespace it is
+    // inserted in — `src` for HTML, `href`/`xlink:href` for SVG, where `src` is
+    // not an attribute and `<svg><script src="…">code</script>` runs `code` — and
+    // a self-closed foreign element has no body at all. What the scan still
+    // refuses is the code that does run: a script element whose own content is the
+    // script, other than the nonce-carried head JSON-LD data block.
+    if (!hasInlineScriptBody(startTag)) continue;
 
-    if (!hasHtmlAttribute(startTag.attrs, 'src') && !allowInlineBody) {
-      throw new Error('FaceTheory strict CSP rejects inline script tags in document');
+    if (isNonceCarriedHeadJsonLdScript(startTag, normalizedExpectedNonce, isInsideHead)) {
+      continue;
     }
-  }
 
-  for (const { allowInlineBody, tag: startTag } of scriptStartTags) {
-    const bodyEnd = findScriptEnd(startTag.end);
-    const body = html.slice(startTag.end, bodyEnd);
-    if (!allowInlineBody && body.trim().length > 0) {
-      throw new Error('FaceTheory strict CSP rejects inline script tags in document');
-    }
+    throw new Error('FaceTheory strict CSP rejects inline script tags in document');
   }
 }
 
@@ -328,78 +325,6 @@ function validateNoUnsafeAttributes(
 }
 
 
-
-function createScriptEndTagFinder(
-  html: string,
-  hasTagEnd: (start: number) => boolean,
-): (bodyStart: number) => number {
-  // Script bodies are resolved in document order. The first parser-valid end
-  // tag at or after `bodyStart` is also the answer for any later body start
-  // that does not pass it, so the forward scan never revisits a region.
-  let cachedFrom = -1;
-  let cachedEnd = -1;
-  return (bodyStart) => {
-    if (cachedFrom !== -1 && bodyStart >= cachedFrom && bodyStart <= cachedEnd) {
-      return cachedEnd;
-    }
-    cachedFrom = bodyStart;
-    cachedEnd = findScriptEndTagStart(html, bodyStart, hasTagEnd);
-    return cachedEnd;
-  };
-}
-
-function findScriptEndTagStart(
-  html: string,
-  bodyStart: number,
-  hasTagEnd: (start: number) => boolean,
-): number {
-  let cursor = bodyStart;
-  while (cursor < html.length) {
-    const closeStart = html.indexOf('</', cursor);
-    if (closeStart === -1) return html.length;
-
-    const nameStart = closeStart + 2;
-    const nameEnd = nameStart + SCRIPT_TAG_NAME.length;
-    if (
-      htmlStartsWithAsciiCaseInsensitive(html, nameStart, SCRIPT_TAG_NAME) &&
-      isScriptEndTagBoundary(html, nameEnd) &&
-      hasTagEnd(nameEnd)
-    ) {
-      return closeStart;
-    }
-
-    cursor = closeStart + 2;
-  }
-  return html.length;
-}
-
-function htmlStartsWithAsciiCaseInsensitive(
-  html: string,
-  start: number,
-  expected: string,
-): boolean {
-  if (start + expected.length > html.length) return false;
-
-  for (let offset = 0; offset < expected.length; offset += 1) {
-    const actualCode = html.charCodeAt(start + offset);
-    const expectedCode = expected.charCodeAt(offset);
-    if (toAsciiLowercaseCode(actualCode) !== expectedCode) return false;
-  }
-  return true;
-}
-
-function isScriptEndTagBoundary(html: string, index: number): boolean {
-  return isHtmlTagCloseBoundary(html, index);
-}
-
-function isHtmlTagCloseBoundary(html: string, index: number): boolean {
-  if (index >= html.length) return false;
-
-  const code = html.charCodeAt(index);
-  // HTML end tags are recognized when the name is followed by whitespace, `/`,
-  // or `>`; `=`/`-` remain text.
-  return code === 47 || code === 62 || isHtmlWhitespace(code);
-}
 
 /**
  * Returns whether a quote-aware scan starting at an index reaches an unquoted
@@ -489,18 +414,49 @@ function isNonceCarriedHeadJsonLdScript(
 ): boolean {
   if (hasHtmlAttribute(startTag.attrs, 'src')) return false;
 
-  const type = readHtmlAttributeValue(startTag.attrs, 'type');
-  if (normalizeScriptType(type) !== 'application/ld+json') return false;
+  if (!isJsonLdScriptType(readHtmlAttributeValue(startTag.attrs, 'type'))) return false;
 
   const nonce = readHtmlAttributeValue(startTag.attrs, 'nonce');
-  if (!nonce) return false;
-  if (expectedNonce && nonce !== expectedNonce) return false;
+  if (nonce === null) return false;
+  // The nonce a user agent compares is the *parsed* attribute value, so a
+  // character reference is resolved first: `nonce="a&#47;b"` is the nonce `a/b`,
+  // which a policy naming `a/b` grants and a browser therefore runs. Comparing the
+  // raw markup refused that head script and refused a legitimate document.
+  // Decoding does not loosen the comparison: the decoded value is still matched
+  // exactly, untrimmed, and case-sensitively against the request nonce, so a
+  // value that decodes to anything the policy does not name stays refused.
+  const decodedNonce = decodeHtmlAttributeValue(nonce);
+  if (!decodedNonce) return false;
+  if (expectedNonce && decodedNonce !== expectedNonce) return false;
   return isInsideHead(startTag.start);
 }
 
-function normalizeScriptType(value: string | null): string {
-  const [mediaType = ''] = String(value ?? '').split(';', 1);
-  return mediaType.trim().toLowerCase();
+/**
+ * The one script `type` the inline-script rule allows, and the reading it gets.
+ *
+ * The allowance exists for FaceTheory's own nonce-carried `<head>` JSON-LD data
+ * block, which the head primitive emits with exactly this `type`, so the
+ * comparison is that spelling and no other: the *parsed* attribute value — a
+ * browser resolves character references before any script step reads `type`, so
+ * `type="application/ld&#43;json"` is `application/ld+json` and is the data block
+ * the exemption is for — compared case-insensitively, untrimmed, and for
+ * equality.
+ *
+ * Everything the comparison could otherwise let through stays out: no trim, so a
+ * padded value is a different value; no prefix or suffix match, so a type that
+ * merely starts with this one is not it; and no MIME parameter reading, so
+ * `application/ld+json; charset=utf-8` is not the spelling FaceTheory emits. That
+ * last bound is a deliberate over-strictness: such a data block carries no
+ * executable content, and a caller that writes one is refused and can drop the
+ * parameter. The alternative — reading `type` as a MIME essence here — would make
+ * the exemption depend on parameter parsing, which is a wider allowance than the
+ * primitive needs.
+ */
+const JSON_LD_SCRIPT_TYPE = 'application/ld+json';
+
+function isJsonLdScriptType(rawType: string | null): boolean {
+  if (rawType === null) return false;
+  return equalsAsciiCaseInsensitive(decodeHtmlAttributeValue(rawType), JSON_LD_SCRIPT_TYPE);
 }
 
 interface HtmlRange {
@@ -541,7 +497,9 @@ function findClosingTagStart(
     const nameEnd = nameStart + tagName.length;
     if (
       htmlStartsWithAsciiCaseInsensitive(html, nameStart, tagName) &&
-      isHtmlTagCloseBoundary(html, nameEnd) &&
+      // The tag-name boundary the tokenizer recognizes, so this scan and the
+      // start-tag scan agree on where `</head>` ends the element.
+      isHtmlEndTagBoundary(html.charCodeAt(nameEnd)) &&
       hasTagEnd(nameEnd)
     ) {
       return closeStart;
@@ -549,11 +507,4 @@ function findClosingTagStart(
     cursor = closeStart + 2;
   }
   return -1;
-}
-
-
-
-function toAsciiLowercaseCode(code: number): number {
-  if (code >= 65 && code <= 90) return code + 32;
-  return code;
 }
