@@ -499,6 +499,23 @@ reset
 insert_line .github/workflows/ci.yml "on:" "  push:"
 expect_rubric_fail "ci-rubric: ci.yml regained a push trigger"
 
+# --- the removed base-ref event -------------------------------------------
+# The attestation producer that needed `pull_request_target` is gone, so the
+# trigger must stay gone. These two controls are the reason its absence is a
+# property rather than a memory: one re-declares the trigger, the other steers a
+# job onto it, and both have to be refused.
+reset
+insert_line .github/workflows/ci.yml "  pull_request:" "  pull_request_target:"
+expect_fail_with "ci.yml regained a pull_request_target trigger" \
+  "must not declare a \`pull_request_target\` trigger"
+
+reset
+replace_line .github/workflows/ci.yml \
+  "    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'" \
+  "    if: github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'staging'"
+expect_fail_with "a ci.yml job was steered onto the removed base-ref event" \
+  "names \`pull_request_target\`, which no job may use"
+
 # --- restored baseline ----------------------------------------------------
 reset
 expect_pass "restored baseline"

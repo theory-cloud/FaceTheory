@@ -129,7 +129,11 @@ ci=".github/workflows/ci.yml"
 # shape fail here rather than only in review.
 
 require_contains "${ci}" "  rubric:" "CI must define the rubric verify job"
-require_contains "${ci}" "    name: rubric" "the rubric verify job must keep the required context name"
+# The required context name describes the evidence being verified: the job
+# checks the recorded rubric evidence and executes no gate. The job *id* stays
+# `rubric`, because the ruleset and the evidence registry are keyed by the id;
+# only the reported context name moved.
+require_contains "${ci}" "    name: Rubric evidence" "the rubric verify job must keep the required context name"
 # The rubric job's *plan* - which steps exist, which commands they execute, where
 # the verifier comes from, that the policy is an ancestor, that the verifier can be
 # pointed at a candidate root, and that no spelling of the candidate's own verifier

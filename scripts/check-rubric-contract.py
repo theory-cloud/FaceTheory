@@ -2280,7 +2280,7 @@ def _canonical_ci() -> str:
         "    steps:\n"
         "      - run: echo other\n"
         f"  {RUBRIC_JOB_ID}:\n"
-        "    name: rubric\n"
+        "    name: Rubric evidence\n"
         f"    if: {EXPECTED_CONDITION}\n"
         "    runs-on: ubuntu-latest\n"
         "    steps:\n"
@@ -2420,7 +2420,7 @@ def self_test() -> int:
     hostile_h7 = (
         canonical_ci.split(f"  {RUBRIC_JOB_ID}:\n")[0]
         + f"  {RUBRIC_JOB_ID}:\n"
-        + "    name: rubric\n"
+        + "    name: Rubric evidence\n"
         + f"    if: {EXPECTED_CONDITION}\n"
         + "    runs-on: ubuntu-latest\n"
         + "    steps:\n"
@@ -3017,7 +3017,7 @@ def self_test() -> int:
         ("node -e reading", "node -e 'console.log(1)'"),
         (
             "python3 script unrelated to the verifier",
-            "python3 scripts/gov-attestation/run_readback.py --repo o/r --run-id 1",
+            "python3 scripts/evidence/validation_evidence.py --help",
         ),
         ("dd writing outside the home", "dd if=/dev/zero of=/tmp/probe.bin bs=1 count=1"),
     ):

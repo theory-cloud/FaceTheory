@@ -55,12 +55,13 @@ VERIFY_GATE = "scripts/evidence/verify-gate.sh"
 STAGING = "staging"
 RELEASE_BRANCH = "premain"
 MAIN_BRANCH = "main"
-# `pull_request_target` exists for exactly one job: the protected producer,
-# because it is the one candidate-binding event whose workflow definition comes
-# from the base ref. Every other job in ci.yml must stay on `pull_request`.
+# No job uses `pull_request_target`. The event runs a workflow definition taken
+# from the base ref against content the candidate supplies; FaceTheory's one
+# consumer of it (an execution-attestation producer) was removed for consistency
+# with the rest of the Theory Cloud stack, and the absence is asserted below so
+# it cannot quietly return.
 PULL_REQUEST_EVENT = "github.event_name == 'pull_request'"
 PROTECTED_TARGET_EVENT = "github.event_name == 'pull_request_target'"
-PROTECTED_JOB = "evidence-attestation-protected"
 RELEASE_PLEASE_PREMAIN = "release-please--branches--premain"
 RELEASE_PLEASE_MAIN = "release-please--branches--main"
 
@@ -483,95 +484,41 @@ else:
                 f"`pull_request` event; got if: {condition!r}"
             )
 
-    # --- the target event belongs to exactly one job ----------------------
+    # --- the base-ref event belongs to no job -----------------------------
     #
-    # `pull_request_target` is in the trigger list for one job: the protected
-    # producer, which needs the event whose workflow definition comes from the
-    # base ref. It is safe only while that stays true. On this event
-    # `actions/checkout` defaults to the *base* ref, so any other job that also
-    # ran there would verify the protected tree and still report its own context
-    # name green for the candidate - a required check satisfied by evidence about
-    # a different tree. Every job that is not the protected producer must
-    # therefore name the `pull_request` event in its condition, and the protected
-    # job must name the target event and not the plain one.
-    target_branches = ci["event_branches"].get("pull_request_target") or []
-    if "pull_request_target" not in ci["events"]:
+    # `pull_request_target` is gone. It was in the trigger list for one job, the
+    # protected attestation producer, which is the only kind of job that needs an
+    # event whose workflow definition comes from the base ref. Every remaining
+    # check runs on `pull_request`, where the code that judges a candidate is the
+    # code the candidate's review looked at.
+    #
+    # An absence is only real if something refuses its return, so both halves are
+    # asserted: the trigger is not declared, and no job names the event. Without
+    # this, the next well-meaning producer re-adds a base-ref trigger and nothing
+    # says a word.
+    if "pull_request_target" in ci["events"]:
         fail(
-            f"{CI_PATH}: the protected producer {PROTECTED_JOB!r} needs the "
-            "`pull_request_target` trigger; without it the job the encoded policy names "
-            "can never run, which is the gap this migration exists to close"
+            f"{CI_PATH}: must not declare a `pull_request_target` trigger; no job needs the "
+            "base-ref event any more, and reintroducing it means a workflow definition the "
+            "candidate does not control judging a candidate it does"
         )
-    if sorted(target_branches) != [STAGING]:
+    if ci["event_branches"].get("pull_request_target"):
         fail(
-            f"{CI_PATH}: `pull_request_target` must be branch-scoped to {STAGING!r} alone, "
-            f"because the protected producer attests pull requests into it; got {target_branches}"
+            f"{CI_PATH}: declares a `pull_request_target` branch scope "
+            f"{ci['event_branches']['pull_request_target']}; the event itself is not allowed"
         )
-    protecting = []
     for job_id, body in ci["jobs"].items():
         condition = job_field(body, "if") or ""
-        if job_id == PROTECTED_JOB:
-            if PROTECTED_TARGET_EVENT not in condition:
-                fail(
-                    f"{CI_PATH}: the protected producer {PROTECTED_JOB!r} must run on "
-                    f"`pull_request_target`; got if: {condition!r}"
-                )
-            if PULL_REQUEST_EVENT in condition:
-                fail(
-                    f"{CI_PATH}: the protected producer {PROTECTED_JOB!r} must not also run on "
-                    f"`pull_request`, where the candidate's own copy of the job would be the code "
-                    f"that judges the candidate; got if: {condition!r}"
-                )
-            protecting.append(job_id)
-            continue
         if PROTECTED_TARGET_EVENT in condition:
             fail(
-                f"{CI_PATH}: job {job_id!r} runs on `pull_request_target`, which belongs to the "
-                f"protected producer alone; on that event it would verify the base ref and still "
-                f"report its context for the candidate"
+                f"{CI_PATH}: job {job_id!r} names `pull_request_target`, which no job may use; "
+                "on that event the default checkout is the base ref, so the job would verify the "
+                "protected tree and still report its own context for the candidate"
             )
         if PULL_REQUEST_EVENT not in condition:
             fail(
                 f"{CI_PATH}: job {job_id!r} does not name the `pull_request` event, so it would "
-                f"also run on `pull_request_target`; got if: {condition!r}"
-            )
-    if protecting != [PROTECTED_JOB]:
-        fail(
-            f"{CI_PATH}: exactly one job may run on `pull_request_target`; got {protecting}"
-        )
-    # The candidate is fetched as objects and never checked out. That is the
-    # difference between an attestation about a candidate's real source and the
-    # pattern `actions/untrusted-checkout` warns about, so the two halves are
-    # pinned together: the fetch is required (an attestation that never sees the
-    # candidate is not about the candidate) and a checkout naming the candidate is
-    # refused. Removing the fetch to silence the warning would leave a producer
-    # that certifies a tree it never read.
-    protected_body = ci["jobs"].get(PROTECTED_JOB) or ""
-    if protected_body:
-        # A bare `refs/pull/` anywhere would also be satisfied by the ref *name* the
-        # lane passes to the producer, so the fetch is required as a fetch: a real
-        # `git fetch` carrying the pull request head. Without it the producer would
-        # certify a candidate whose objects it never read.
-        if not re.search(r"git\s+fetch[^\n]*refs/pull/", protected_body):
-            fail(
-                f"{CI_PATH}: the protected producer must fetch the pull request head it "
-                "attests with `git fetch ... refs/pull/<number>/head`; naming the ref without "
-                "fetching it means the candidate's objects are not in the checkout"
-            )
-        for match in re.finditer(r"^\s*ref:\s*(.+?)\s*$", protected_body, re.MULTILINE):
-            value = match.group(1)
-            if "refs/pull/" in value or "pull_request.head" in value:
-                fail(
-                    f"{CI_PATH}: the protected producer must not check the candidate out "
-                    f"(found ref: {value!r}); fetch it as objects and read it with git cat-file, "
-                    "or candidate content lands next to a token"
-                )
-        checkouts = protected_body.count("actions/checkout")
-        credentials = protected_body.count("persist-credentials: false")
-        if checkouts == 0 or checkouts != credentials:
-            fail(
-                f"{CI_PATH}: every checkout in the protected producer must set "
-                f"persist-credentials: false; got {checkouts} checkout(s) and {credentials} "
-                "such setting(s)"
+                f"also run on any base-ref event; got if: {condition!r}"
             )
 
 # --- REL-1: promotion hygiene ---------------------------------------------

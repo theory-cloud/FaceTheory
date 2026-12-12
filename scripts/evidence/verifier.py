@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verifier identity and protected-ref ancestry for the FaceTheory evidence lane.
 
-Two questions decide whether an attestation may be trusted, and neither of them
-is answered by the document itself:
+Two questions decide whether a verification may be trusted, and neither of them
+is answered by the evidence record itself:
 
 1. *Which verifier code judged this candidate?* It has to be a checkout that is
    **not** the candidate. A pull request can edit the verifier, the gate
@@ -39,34 +39,24 @@ VERIFIER_SURFACE = (
     "scripts/evidence/verify-gate.sh",
     "scripts/evidence/validation_evidence.py",
     "scripts/evidence/validation-gates.json",
-    "scripts/gov-attestation/attestation.py",
-    "scripts/gov-attestation/consumer.py",
+    "scripts/evidence/isolation.py",
+    "scripts/evidence/verifier.py",
 )
 
 # The pinned surface: every path whose bytes decide what a passing run means.
 #
-# `VERIFIER_SURFACE` is the verifier itself. A merge-eligible attestation needs
-# more than that: the trust policy, the contract schema, the containment profile
-# and isolation harness, the producer and readback that issue the document, the
-# command plan the lane executes, the lane scripts, and the workflow that runs
-# them. If a candidate changes any of those, the candidate supplies the code that
-# judges it, so its own run cannot be the evidence that authorizes its merge -
-# it is review-only by construction, which is what `pinned_surface_errors`
-# reports. A strict superset of `VERIFIER_SURFACE`, because the surface grows as
-# the lane does, and a pin that silently stops covering a new file is worse than
-# no pin at all.
+# `VERIFIER_SURFACE` is the verifier itself. A passing evidence run needs more
+# than that: the split-root entry point that decides which tree judges which, and
+# the containment readback that decides whether a collector container was the
+# declared containment. If a candidate changes any of those, the candidate
+# supplies the code that judges it, so its own run cannot be the evidence that
+# authorizes its merge - it is review-only by construction, which is what
+# `pinned_surface_errors` reports. A strict superset of `VERIFIER_SURFACE`,
+# because the surface grows as the verification does, and a pin that silently
+# stops covering a new file is worse than no pin at all.
 PINNED_PATHS = VERIFIER_SURFACE + (
-    "scripts/gov-attestation/attestation-policy.json",
-    "scripts/gov-attestation/attestation.schema.json",
-    "scripts/gov-attestation/isolation-profile.json",
-    "scripts/gov-attestation/isolation.py",
-    "scripts/gov-attestation/producer.py",
-    "scripts/gov-attestation/run-protected-lane.sh",
-    "scripts/gov-attestation/run-review-only-lane.sh",
-    "scripts/gov-attestation/run_readback.py",
-    "scripts/gov-attestation/verifier.py",
-    "scripts/gov-attestation/plan/review-only.json",
-    "scripts/verify-attestation.sh",
+    "scripts/evidence/verify-split-root.sh",
+    "scripts/evidence/container_readback.py",
     ".github/workflows/ci.yml",
 )
 

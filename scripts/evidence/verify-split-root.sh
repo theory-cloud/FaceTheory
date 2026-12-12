@@ -102,7 +102,7 @@ fi
 verify_all="${policy_root}/scripts/evidence/verify-all.sh"
 verify_gate="${policy_root}/scripts/evidence/verify-gate.sh"
 registry="${policy_root}/scripts/evidence/validation-gates.json"
-verifier_module="${policy_root}/scripts/gov-attestation/verifier.py"
+verifier_module="${policy_root}/scripts/evidence/verifier.py"
 
 for required in "${verify_all}" "${verify_gate}" "${registry}" "${verifier_module}"; do
   if [[ ! -f "${required}" ]]; then

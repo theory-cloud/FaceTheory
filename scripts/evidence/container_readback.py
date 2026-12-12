@@ -7,8 +7,8 @@ from the flags the collector passed: a flag the daemon ignored, a device it adde
 a host namespace that stayed shared, or a network that is merely *named* like the
 encoded one are all refusals before a single gate command runs.
 
-The property set is the one `scripts/gov-attestation/isolation.py` enforces for the
-execution-attestation lane, imported rather than restated. `ADV-680-R1-2` found the
+The property set is the one `scripts/evidence/isolation.py` enforces, imported
+rather than restated. `ADV-680-R1-2` found the
 two readbacks disagreeing: the collector accepted a non-internal NAT bridge that
 carried the encoded name, a `--device`, an `--add-host` entry and host PID/IPC
 sharing, while the attestation lane refused all four. One implementation, two
@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "gov-attestation"))
+sys.path.insert(0, str(HERE))
 
 import isolation  # noqa: E402
 

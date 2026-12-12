@@ -387,7 +387,6 @@ def ambient_env_names(env: dict[str, str]) -> list[str]:
 # profile that says what must be *proved*, and `network_egress` in the evidence is
 # derived from the facts a run observed.
 
-PROFILE_PATH = "scripts/gov-attestation/isolation-profile.json"
 PROFILE_KEYS = {
     "profileVersion",
     "id",
@@ -576,7 +575,15 @@ class ContainmentProfile:
 
 def load_containment_profile(path: Path | None = None) -> ContainmentProfile:
     """Load and refuse a containment profile the producer cannot prove."""
-    location = Path(path) if path is not None else Path(PROFILE_PATH)
+    if path is None:
+        # The lane's bundled profile was removed with the lane. A caller that
+        # wants a profile compared names the file it means; there is no default
+        # left to silently load.
+        raise IsolationError(
+            "containment-profile-invalid",
+            "load_containment_profile needs an explicit profile path",
+        )
+    location = Path(path)
     try:
         raw = json.loads(location.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:

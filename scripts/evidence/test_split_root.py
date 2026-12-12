@@ -34,6 +34,8 @@ EVIDENCE_SCRIPTS = (
     "verify-all.sh",
     "verify-gate.sh",
     "verify-split-root.sh",
+    "verifier.py",
+    "isolation.py",
 )
 
 GIT_ENV = {
@@ -77,17 +79,10 @@ class ToyRepo:
         (root / "evidence").mkdir(parents=True, exist_ok=True)
         for name in EVIDENCE_SCRIPTS:
             shutil.copy2(HERE.parent / "evidence" / name, scripts / name)
-        # The trust policy, contract schema and consumer travel with the verifier:
-        # a policy root without them cannot be the verifier at all, and the
-        # identity readback digests them.
-        policy_dir = root / "scripts" / "gov-attestation"
-        policy_dir.mkdir(parents=True, exist_ok=True)
-        for source in sorted(HERE.glob("*.py")):
-            if source.name.startswith("test_"):
-                continue
-            shutil.copy2(source, policy_dir / source.name)
-        for source in sorted(HERE.glob("*.json")):
-            shutil.copy2(source, policy_dir / source.name)
+        # The verifier identity module travels with the evidence scripts: a
+        # policy root without it cannot act as the verifier, and the identity
+        # readback digests it. There is no separate trust-policy directory any
+        # more - the attestation lane that needed one was removed.
         self.registry_path = scripts / "validation-gates.json"
         self.registry_path.write_text(json.dumps(self.registry(), indent=2) + "\n", encoding="utf-8")
         (root / "README.md").write_text("split-root control tree\n", encoding="utf-8")

@@ -1,5 +1,25 @@
 # Execution attestation (isolated execution and protected producer)
 
+> **Superseded (2026-12-12): the lane this page describes was removed.**
+>
+> FaceTheory no longer ships an execution-attestation lane: the
+> `pull_request_target` trigger, the `evidence-attestation-review-only` and
+> `evidence-attestation-protected` jobs, `scripts/gov-attestation/` and
+> `scripts/verify-attestation.sh` are gone, and
+> `scripts/verify-ci-trigger-parity.sh` now refuses a `pull_request_target`
+> trigger or any job naming that event.
+>
+> The removal follows the operator ruling of 2026-12-11 — "1 remove it for
+> consistency" — because every other Theory Cloud repository runs its checks on
+> `pull_request` alone. The lane's two inputs that *were* load-bearing for
+> evidence verification did not go with it: `isolation.py` and `verifier.py` now
+> live in `scripts/evidence/`, where `container_readback.py` and
+> `verify-split-root.sh` keep using them. Nothing about rubric evidence
+> verification was removed or weakened.
+>
+> What follows is the page as it stood, kept as the dated record of why the lane
+> was built and what it proved. It no longer describes state in this repository.
+
 FaceTheory adopts the Factory contract
 `contracts/gov-evidence/execution-attestation/v0.1` for the evidence it binds to
 execution. This page describes the mechanism FaceTheory ships, and precisely how
