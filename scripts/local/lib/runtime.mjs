@@ -604,6 +604,28 @@ export function dockerEnv(base = process.env) {
   return dockerChildEnv(selectedDockerProfile, base);
 }
 
+/**
+ * The environment an apptheory-local child receives.
+ *
+ * Not `dockerChildEnv`: the runner makes its *own* per-command selection and it
+ * is the only layer that knows which architecture each invocation needs. The
+ * evidence profiles here are linux/arm64, while the official Lambda Node image
+ * the handler rows run in is linux/amd64, so an endpoint chosen for the former
+ * is wrong for the latter -- forcing one produced
+ * "serves arm64, but this proof needs amd64" and refused to start the row.
+ *
+ * What the harness owns is the other half: no inherited DOCKER_HOST,
+ * DOCKER_CONTEXT, DOCKER_TLS_VERIFY or DOCKER_CERT_PATH may steer the runner
+ * away from the daemon it selects for itself. So they are all removed rather
+ * than replaced, and the runner's own refusal is what decides.
+ */
+export function runnerChildEnv(base = process.env) {
+  const env = { ...base };
+  delete env.DOCKER_HOST;
+  for (const name of DOCKER_SELECTION_VARIABLES) delete env[name];
+  return env;
+}
+
 function dockerNames(args) {
   const result = spawnSync('docker', args, { encoding: 'utf8', env: dockerEnv() });
   if (result.status !== 0) return null;

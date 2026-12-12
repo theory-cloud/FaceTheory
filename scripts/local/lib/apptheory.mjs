@@ -12,12 +12,12 @@ import {
   clearProcess,
   currentDockerProfile,
   describeDockerProfile,
-  dockerChildEnv,
   httpRequest,
   loadDockerProfile,
   readLog,
   removeOwnedTree,
   runCommand,
+  runnerChildEnv,
   selectDockerProfile,
   startRecordedProcess,
   stopProcess,
@@ -198,13 +198,13 @@ export async function ensureDockerSelection({ root, manifest }) {
 }
 
 /**
- * The environment an apptheory-local child receives. The runner shells out to
- * docker itself, so it must inherit the selected endpoint and must not inherit
- * the steering variables that would override it.
+ * The environment an apptheory-local child receives: no steering variable of
+ * any kind, including DOCKER_HOST. The runner selects the daemon itself, per
+ * command, because it is the layer that knows whether an invocation needs the
+ * arm64 evidence daemon or the amd64 one the official Lambda images require.
  */
 export function runnerEnv(env) {
-  const profile = currentDockerProfile();
-  return profile ? dockerChildEnv(profile, env) : env;
+  return runnerChildEnv(env);
 }
 
 /**

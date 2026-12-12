@@ -33,6 +33,7 @@ import {
   dockerEnv,
   loadDockerProfile,
   parseDockerProfile,
+  runnerChildEnv,
   selectDockerProfile,
 } from './lib/runtime.mjs';
 
@@ -208,6 +209,26 @@ test('a selection is applied identically for every base environment it is given'
       assert.equal(Object.hasOwn(env, name), false);
     }
   }
+});
+
+test('an apptheory-local child inherits no daemon steering at all', () => {
+  // The runner selects per command, because the architecture depends on what it
+  // is about to run: the evidence profiles are linux/arm64 while the official
+  // Lambda Node images are linux/amd64. Handing it the arm64 evidence endpoint
+  // made it refuse ("serves arm64, but this proof needs amd64"), so the harness
+  // removes every steering variable including DOCKER_HOST and lets the runner
+  // decide. What must never happen is an inherited value deciding for it.
+  const env = runnerChildEnv({
+    ...HOSTILE_ENV,
+    DOCKER_HOST: 'unix:///run/user/501/inherited.sock',
+  });
+  assert.equal(Object.hasOwn(env, 'DOCKER_HOST'), false);
+  for (const name of DOCKER_SELECTION_VARIABLES) {
+    assert.equal(Object.hasOwn(env, name), false);
+  }
+  // The rest of the environment is untouched: this is a scrub, not a rebuild.
+  assert.equal(env.PATH, HOSTILE_ENV.PATH);
+  assert.equal(env.DOCKER_CONFIG, HOSTILE_ENV.DOCKER_CONFIG);
 });
 
 test('the harness never mutates the host docker configuration', () => {
