@@ -54,12 +54,12 @@ harness's `--only`, after those same build and install steps.
 - The two `infra/*` stacks need their own dependencies. `make examples-local`
   installs them with `npm ci --ignore-scripts` when `node_modules` is absent; a
   direct harness invocation fails with a named prerequisite error instead.
-- Go 1.27.4 or newer, to install the released `apptheory-local` for the FT2
+- Go 1.27.5 or newer, to install the released `apptheory-local` for the FT2
   rows. The exact tag is pinned in `scripts/local/examples-local.json`
   (`profile.apptheoryRunner`), and the repository's `.go-version` supplies the
   toolchain.
 - No AppTheory or TableTheory checkout. The harness runs
-  `go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.7.0`
+  `go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.8.0`
   with `GOBIN` pointed at its own cache, verifies the installed command with
   `go version -m`, and fails closed unless it reports the pinned module and
   version. The install path and flags are the ones AppTheory documents in
@@ -236,8 +236,8 @@ For a row whose runner is in `FT2_RUNNERS`, the harness:
 1. reads `profile.apptheoryRunner` from the committed manifest
    (`github.com/theory-cloud/apptheory/v7/cmd/apptheory-local` at the pinned tag);
 2. installs it with
-   `go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.7.0`
-   and `GOBIN=~/.cache/facetheory-examples-local/apptheory-local/v7.7.0/bin`;
+   `go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.8.0`
+   and `GOBIN=~/.cache/facetheory-examples-local/apptheory-local/v7.8.0/bin`;
 3. runs `go version -m` on the installed binary and fails closed unless the
    `path` is the pinned command and the `mod` line is the pinned module at the
    pinned version.
@@ -310,7 +310,7 @@ the SSR function in the Node image, provisions the stack's buckets and bucket
 deployments in s3proxy, and serves the synthesized CloudFront distribution on
 `http://127.0.0.1:8241`, the `serving cloudfront …` listener it reports.
 AppTheory's
-[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.7.0/docs/examples/local-runner.md#declared-ports)
+[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.8.0/docs/examples/local-runner.md#declared-ports)
 fixes that order — a run binds its public surfaces from `--port-base + index`,
 Function URLs before CloudFront distributions — so the `AWS_IAM` Function URL
 takes `8240` and CloudFront the next port. The gateway selects the cache
@@ -352,10 +352,12 @@ viewer protocol enforcement. The stack configures no `CustomErrorResponses`, so
 there is no custom error page to assert; the origin 403 and the handler 404 are
 the behaviours the distribution exposes.
 
-Both the manifest and the SSG data deployments write at the bucket root, so they
-must not prune: a root prune would delete the other deployment's objects. The
-stack sets `prune: false` on those two deployments and the snapshot test pins
-it; the prefix-scoped assets deployment still prunes stale assets.
+The manifest deployment writes the assets bucket root, so it must not prune: a
+root prune would delete the other deployment's objects. The stack sets
+`prune: false` on it and the snapshot test pins that. The SSG hydration data is
+deployed under the `_facetheory/data` prefix it owns alone and does prune, so a
+retired page's data stops being fetchable; the prefix-scoped assets deployment
+prunes stale assets in the same way.
 
 ## The FT3 rows: real local storage
 
@@ -405,16 +407,22 @@ The two ISR rows (`isr-blocking#real-storage`, `react-isr#real-storage`) assert:
 - a real lease acquired through the TableTheory adapter stores `lease_token`,
   `lease_expires_at` and a `ttl` at or after expiry, and releasing it removes the
   item;
+- a request carrying `x-tenant-id` or `x-facetheory-tenant` is refused with
+  `400` before any cache, lease or write (the example is tenant-invariant), and
+  leaves no metadata item or S3 object behind;
 - a lease held by another writer makes the next generation wait and return the
   framework's 500 refusal; after release the route regenerates and hits again;
 - `invalidate()` still throws `IsrInvalidateUnsupportedError` and leaves storage
   untouched.
 
 The three strict-CSP rows (`vite-strict-csp-{react,svelte,vue}#real-storage`)
-use the same S3 store for the SSR hydration sidecar. Each row asserts two page
-renders write two sidecar objects with identical payload bytes, the sidecar URL
-serves the stored bytes with `no-store`, and the S3 object carries the
-`ssr-hydration-sidecar` kind, body digest and expiry metadata. The sidecar store
+use the same S3 store for the SSR hydration sidecar. Each row asserts that the
+sidecar URL serves the stored bytes with `no-store` to the client that received
+the document (replaying the `facetheory_example_hydration_session` cookie) and
+is refused with `404` to a cookieless replay, that two page renders write two
+session-bound sidecar objects with identical payload bytes, and that the S3
+object carries the `ssr-hydration-sidecar` kind, body digest and expiry
+metadata. The sidecar store
 has no metadata or lease model, so these rows write no DynamoDB item and assert
 the shared table stays empty; the harness still constructs the TableTheory store
 from the same environment, and the ISR rows exercise it.
@@ -452,14 +460,14 @@ Install the released runner once (the same path the harness uses; the version
 is pinned in `scripts/local/examples-local.json`):
 
 ```bash
-GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.7.0/bin" \
-  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.7.0
-APPTHEORY_LOCAL="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.7.0/bin/apptheory-local"
+GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.8.0/bin" \
+  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.8.0
+APPTHEORY_LOCAL="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.8.0/bin/apptheory-local"
 go version -m "$APPTHEORY_LOCAL"   # path .../cmd/apptheory-local; mod .../v7 must report the tag scripts/local/examples-local.json pins
 ```
 
 The install command and profile rules are AppTheory's
-[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.7.0/docs/examples/local-runner.md#install-the-command).
+[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.8.0/docs/examples/local-runner.md#install-the-command).
 
 Bundle the example's own entry from `ts/` in a subshell, with `ts/dist` already
 built, so the shell stays at the repository root for the steps that follow:
@@ -510,7 +518,7 @@ curl -i http://127.0.0.1:8241/_facetheory/data/index.json
 prints both listeners: `8240` is the `AWS_IAM` Function URL, which refuses
 unsigned requests, and the CloudFront distribution is the next port (`8241`),
 the order AppTheory's
-[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.7.0/docs/examples/local-runner.md#declared-ports)
+[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.8.0/docs/examples/local-runner.md#declared-ports)
 defines.
 
 ### The SSG+ISR gateway
@@ -543,7 +551,7 @@ buckets, and `make examples-local ONLY='infra/apptheory-ssg-isr-site#local-run'`
 asserts the stored object and item directly. `Ctrl-C` stops the gateway and
 removes its containers and network. `8246` is the `AWS_IAM` Function URL and
 CloudFront is the next port (`8247`), as above and per the
-[`Declared ports`](https://github.com/theory-cloud/AppTheory/blob/v7.7.0/docs/examples/local-runner.md#declared-ports)
+[`Declared ports`](https://github.com/theory-cloud/AppTheory/blob/v7.8.0/docs/examples/local-runner.md#declared-ports)
 order.
 
 ### The Node-served examples

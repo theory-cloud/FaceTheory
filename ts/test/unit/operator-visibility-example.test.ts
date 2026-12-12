@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { createOperatorVisibilityExampleApp } from '../../examples/operator-visibility-react/handler.js';
+import { mintExampleOperatorSession } from '../../examples/example-operator-session.js';
 import type { FaceBody } from '../../src/types.js';
 
 async function collectBody(body: FaceBody): Promise<string> {
@@ -22,11 +23,27 @@ async function collectBody(body: FaceBody): Promise<string> {
   return new TextDecoder().decode(out);
 }
 
-test('operator visibility example renders deterministic SSR markers from load data', async () => {
+test('operator visibility example refuses anonymous callers before it renders', async () => {
   const app = createOperatorVisibilityExampleApp();
 
-  const first = await app.handle({ method: 'GET', path: '/' });
-  const second = await app.handle({ method: 'GET', path: '/' });
+  const anonymous = await app.handle({ method: 'GET', path: '/' });
+  assert.equal(anonymous.status, 401);
+  const anonymousBody = await collectBody(anonymous.body);
+  assert.ok(anonymousBody.includes('data-operator-guard-state="unauthorized"'));
+  assert.ok(!anonymousBody.includes('data-operator-guard-state="authorized"'));
+  assert.ok(!anonymousBody.includes('corr_example_visibility_001'));
+});
+
+test('operator visibility example renders deterministic SSR markers from load data', async () => {
+  const app = createOperatorVisibilityExampleApp();
+  const operator = mintExampleOperatorSession({
+    subject: 'operator_example_001',
+    role: 'operator',
+  });
+  const cookies = { facetheory_example_operator_session: operator.token };
+
+  const first = await app.handle({ method: 'GET', path: '/', cookies });
+  const second = await app.handle({ method: 'GET', path: '/', cookies });
   assert.equal(first.status, 200);
   assert.equal(second.status, 200);
 

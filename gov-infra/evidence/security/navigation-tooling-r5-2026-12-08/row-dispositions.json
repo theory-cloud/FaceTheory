@@ -1,0 +1,301 @@
+{
+  "schemaVersion": "facetheory.security.row-dispositions.v1",
+  "assignment": {
+    "id": "asgn_20261208_ft_navigation_tooling_r5",
+    "linearIssues": [
+      "THE-3833",
+      "THE-3834",
+      "THE-3826",
+      "THE-3839"
+    ],
+    "linearIssue": "THE-3833",
+    "project": "P-THE-127",
+    "milestone": "R2-FT",
+    "branch": "facetheory/navigation-tooling-r5-20261208",
+    "baseSha": "790b3744104429314af9a8c82e0a54750e9b7b80",
+    "baseRef": "origin/staging",
+    "prTarget": "staging",
+    "claimTier": "source-level (tier1_emulation, lab-bound)",
+    "deploymentClaim": false,
+    "exploitClaim": false,
+    "releasePrepared": false
+  },
+  "rework": {
+    "round": 1,
+    "assignment": "asgn_20261208_ft_navigation_tooling_r5_message_repair",
+    "reviewFinding": "FT676-R0-ADV-1",
+    "deliveryCommit": "008bdec35aba733f268cefe3c624b436c52efbee",
+    "deliveryTree": "96daae05784b2d78c9a710aaab18e6b822161508",
+    "reworkCommit": "56724da2d43b1f136a58d1cdaca7fe40ef2e658f",
+    "reworkTree": "3d545b4c1dcd43ece42ef5eec84a92673fe9bde5",
+    "statement": "The delivery commit is preserved as history: this round appends signed commits and rewrites nothing. The finding was independently reproduced on the R0 head and on the base tree before any code changed, and the controls named below fail on the R0 head and pass here."
+  },
+  "rows": [
+    {
+      "row": "THE-3833_parsed_input_versus_raw_bytes",
+      "disposition": "FIXED_IN_MILESTONE",
+      "commits": [
+        "49c2dd5655f01f8a940ae83b5f8393263fa5251d",
+        "56724da2d43b1f136a58d1cdaca7fe40ef2e658f"
+      ],
+      "change": "The navigation document screen reads the markup shape instead of assuming it. faceNavigationCspMarkupShape(html) reports parsed-serialized or fetched-bytes by looking for a character reference an HTML serializer never writes. A value carrying a reference the bounded decoder resolves is decoded before the URL, type and nonce comparisons see it; a reference it cannot resolve produces a contract error naming the parse-then-screen path; a refusal produced by the screen's own rules keeps priority over that error; and input that is not a markup string is a contract error rather than an empty document that reads as nothing to refuse. The reader is exported from @theory-cloud/facetheory/spa.",
+      "failingFirst": {
+        "repro": "ts/test/unit/repro_the_3833_fetched_bytes.test.ts",
+        "tests": 8,
+        "atBase": {
+          "pass": 0,
+          "fail": 8,
+          "cause": "module load fails: faceNavigationCspMarkupShape is not exported at the base tree, so every control in the file fails"
+        },
+        "atFix": {
+          "pass": 8,
+          "fail": 0
+        },
+        "behaviourDelta": {
+          "method": "one probe script over the same markup, run against both trees, calling validateFaceNavigationCspDocument with a policy that blocks inline script, handlers and styles",
+          "acceptedAtBaseRefusedAtFix": [
+            "<a href=\"javascript&#58;alert(1)\"> (decimal reference)",
+            "<a href=\"javascript&#x3a;alert(1)\"> (hex reference)",
+            "<a href=\"javascript&colon;alert(1)\"> (named reference the bounded decoder cannot resolve)",
+            "<form action=\"javascript&#58;alert(1)\"> (encoded formaction)",
+            "<iframe src=\"javascript&#58;alert(1)\"> (encoded iframe src)"
+          ],
+          "acceptedAtBaseRefusedAtFixCount": 5,
+          "refusedAtBoth": [
+            "<a href=\"javascript:alert(1)\"> (literal scheme)"
+          ],
+          "acceptedAtBoth": [
+            "<a href=\"/next?a=1&amp;b=2\"> (serializer output)"
+          ],
+          "nonMarkupInput": "a Document-shaped object was accepted at base and raises the contract error at fix"
+        }
+      },
+      "bounds": [
+        "Decoding is not a parser: the bounded character-reference decoder is unchanged, so the screen resolves what it can and refuses what it cannot rather than answering from a value no parser produced.",
+        "Every #671-#674 control keeps its verdict and its message; the shape error is raised only for a document the screen's own rules would have admitted.",
+        "No URL, type, nonce or foreign-content rule was widened: the change only lets each comparison read the value a parser produces."
+      ],
+      "reworkRound1": {
+        "finding": "FT676-R0-ADV-1",
+        "severity": "blocking (review)",
+        "statement": "validateFaceNavigationCspDocument resolved a fetched-bytes attribute value at the input boundary and then decoded the resolved value a second time inside the two comparisons that read it — the nonce in isInlineExecutableScript and the type in readScriptMediaType. A second pass is not a browser reading, and it moved values in both directions on both consumers.",
+        "reproduction": {
+          "method": "one probe script over the same markup, run against the R0 head source and the base-tree source (git archive ts/src at 790b374), calling validateFaceNavigationCspDocument and validateFaceNavigationCspSnapshot with script-src \"self\" \"nonce-abcd\"",
+          "atR0Head": {
+            "failOpen": [
+              "<script nonce=\"ab&#38;#99;d\"> — a browser reads the nonce ab&#99;d, which the policy does not grant; the screen admitted it after a second pass produced abcd",
+              "<script nonce=\"ab&#x26;#99;d\"> — same, hexadecimal",
+              "<script nonce=\"ab&#38#99;d\"> — same, unterminated numeric reference"
+            ],
+            "overRefusal": [
+              "<script type=\"text&#38;#47;javascript\"> — a browser reads the inert text&#47;javascript; the screen refused it after a second pass produced text/javascript",
+              "<script type=\"text&#38#47;javascript\"> — same, unterminated numeric reference"
+            ],
+            "failOpenCount": 3,
+            "overRefusalCount": 2
+          },
+          "atBaseTree": "correct on all five: the base decoded once, at the comparison, and the boundary decode did not exist yet"
+        },
+        "change": "The boundary owns the one decode and the comparisons read the value it produced. resolveFetchedBytesAttributeValue still resolves a fetched-bytes value exactly once; isInlineExecutableScript compares the nonce it is given and readScriptMediaType reads the type it is given, neither decoding again. The snapshot screen's document/body attributes arrive parsed from the destination parse and are screened unchanged, so the invariant holds on that path too rather than by accident.",
+        "controls": {
+          "repro": "ts/test/unit/repro_the_3833_fetched_bytes.test.ts",
+          "tests": 11,
+          "added": 3,
+          "atR0Head": {
+            "pass": 8,
+            "fail": 3
+          },
+          "atFix": {
+            "pass": 11,
+            "fail": 0
+          },
+          "oracle": "each expected reading is taken from a jsdom parse of the same markup (browserScriptAttribute), not written by hand, and the expected verdict is asserted to follow from that parsed value, so a disagreement with a browser shows up as a failing control",
+          "covered": [
+            "chained decimal, hexadecimal and unterminated ampersands in the nonce, through the document consumer and the snapshot consumer (headHtml, bodyHtml, viewHtml)",
+            "chained decimal, hexadecimal and unterminated ampersands in the type, through the same consumers",
+            "the single-pass encoding of the granted nonce (ab&#99;d) still admitted, so the fix is not \"stop decoding\"",
+            "the single-pass encoding of the executable type (text&#47;javascript) still refused",
+            "the granted nonce literal, and the inert application/ld+json data block, unchanged",
+            "the parsed-and-serialized journey refusing the same chained value, with the raw journey agreeing"
+          ]
+        },
+        "bounds": [
+          "The bounded character-reference decoder is unchanged: this round moved where the single decode happens, not what it resolves. A reference it cannot resolve is still a contract error naming the parse-then-screen path, and a refusal from the screen's own rules still keeps priority over that error.",
+          "No URL, type, nonce or foreign-content rule was widened: every #671-#674 and R5 control keeps its verdict, including the encoded-scheme refusals, the literal-scheme refusal, the executable-type refusal, the JSON-LD head boundary, and the production/harness mirror.",
+          "Decoding a serializer escape (&amp; and the four others a serializer writes) remains deliberate: no compared value contains &, so resolving those could not change a verdict, and leaving them alone keeps the parsed journey reading the value the destination parse produced."
+        ]
+      }
+    },
+    {
+      "row": "THE-3834_head_and_jsonld_boundaries",
+      "disposition": "RETAINED_WITH_CONTROL_AND_ONE_BEHAVIOUR_FIX",
+      "commits": [
+        "9861cc377060992fda22d4bb653c33b55f481677"
+      ],
+      "decisions": [
+        {
+          "id": "R5-D1",
+          "kind": "Retained boundary, documented and pinned",
+          "statement": "The head JSON-LD allowance stays a byte range rather than a tree position, so a nonce-carried application/ld+json inside a <template> in head is admitted. It is harmless: the type is a data block in every engine, and a clone of template content is still a data block. Tree-position precision would have to re-implement template, noscript and foreign-content parsing in a byte scan to buy an admission that grants nothing."
+        },
+        {
+          "id": "R5-D2",
+          "kind": "Retained over-strictness, documented and pinned",
+          "statement": "application/ld+json; charset=utf-8 stays refused. It is inert in a browser; the allowance is the one spelling the head primitive emits, and a MIME essence reading would make an exemption depend on MIME parameter parsing."
+        }
+      ],
+      "change": "The navigation screen's script media type is trimmed with ASCII whitespace (TAB, LF, FF, CR, SPACE) instead of String.prototype.trim, which also strips U+00A0. A MIME parser does not treat U+00A0 as whitespace, so type=\"text/javascript\\u00A0\" was refused as an executable classic script while no engine runs it; it is now read as the data block it is. The parameterised spellings stay refused, and the exact-spelling head allowance is unchanged.",
+      "failingFirst": {
+        "repro": "ts/test/unit/repro_the_3834_head_jsonld_boundaries.test.ts",
+        "tests": 4,
+        "atBase": {
+          "pass": 3,
+          "fail": 1,
+          "failing": [
+            "the media-type trim is ASCII whitespace, not String.trim"
+          ],
+          "retainedDispositions": "the three retained-disposition controls pass at base by design: they pin behaviour this assignment intentionally keeps"
+        },
+        "atFix": {
+          "pass": 4,
+          "fail": 0
+        }
+      },
+      "parserAndBrowserEvidence": {
+        "attributeSerialization": "jsdom and Google Chrome 159.0.8154.59 headless both escape exactly & < > \" and U+00A0 (&amp; &lt; &gt; &quot; &nbsp;) in an attribute value, and leave ' , &#58; and &colon; literal (double-escaped as &amp;#58; / &amp;colon;)",
+        "headTemplateShape": "Chrome: the document holds no script from a template in head, template.content holds one, template.content.parentNode is null, and importing the content and appending it runs nothing",
+        "mediaTypeExecution": "Chrome 159.0.8154.59 headless, one appended inline script per spelling: text/javascript and 'text/javascript ' run; 'text/javascript\\u00A0', '\\u00A0text/javascript', 'text/javascript;charset=utf-8' and 'text/javascript\\u00A0;charset=utf-8' do not",
+        "mirror": "the testing harness and validateStrictCspDocument agree on 12 type spellings, and on a nonce mismatch; the comparison is a control in the repro, not a comment"
+      },
+      "bounds": [
+        "No executable type is admitted by any of these readings: the exhaustive controls refuse a classic script, a module, a parameterised JavaScript type, and an encoded executable type.",
+        "The head allowance is still bounded by the exact spelling, the request nonce, and the <head> byte range."
+      ]
+    },
+    {
+      "row": "THE-3826_version_alignment_shell_contract",
+      "disposition": "FIXED_IN_MILESTONE",
+      "commits": [
+        "37dc71417b338cb27f8a65f07db157597eeaca57"
+      ],
+      "change": "scripts/verify-version-alignment.sh reads tagged VERSION with a portable loop instead of mapfile, and declares the Bash 3.2 floor in its header. scripts/test-verify-version-alignment.sh (make test-verify-version-alignment) is the control: it runs the whole script - tag check included - under every Bash installed on the host in a fixture tree, asserts the source stays inside the floor with comments stripped, and asserts each drift still fails with the message it names (ts/package.json, stable manifest, premain manifest, lockfile, docs install snippet, malformed VERSION, mismatched tag), plus a matching tag and a repaired tree that still pass.",
+      "failingFirst": {
+        "control": "scripts/test-verify-version-alignment.sh",
+        "atBase": {
+          "result": "FAIL",
+          "output": "test-verify-version-alignment: FAIL (aligned fixture under /bin/bash (bash 3) must pass under /bin/bash, but exited 127: scripts/verify-version-alignment.sh: line 216: mapfile: command not found)"
+        },
+        "atFix": {
+          "result": "PASS",
+          "output": "test-verify-version-alignment: PASS (2 bash binaries, 5.3.1)",
+          "binaries": [
+            "/bin/bash 3.2.57",
+            "/opt/homebrew/bin/bash 5.x"
+          ]
+        }
+      },
+      "bounds": [
+        "No version or manifest semantic changed: every check keeps its message and its verdict.",
+        "CI evidence stays truthful: CI runs the script with a Bash 5 shell, where the base and the fix agree; the regression was the macOS shell the script is documented to run in."
+      ]
+    },
+    {
+      "row": "THE-3839_ssr_snapshot_layout_reproducibility",
+      "disposition": "FIXED_IN_MILESTONE",
+      "commits": [
+        "8291295cf52bcd1aae33ed2914776f66f600ae4d"
+      ],
+      "change": "Each infra package's test/support/bundle.ts builds ts/dist once before any test module synthesizes anything, so the layout precondition is enforced instead of assumed; and the two snapshot comparisons mask exactly one value, the SsrFunction Code.S3Key that hashes the locally built bundle, while everything else stays byte-exact. The mask is positively controlled (a sha256-named zip must be there, exactly one key is masked, the CDK-owned bundles and deployment zips stay pinned).",
+      "failingFirst": {
+        "repro": [
+          "infra/apptheory-ssr-site/test/unit/repro_the_3839_ssr_snapshot_layout.test.ts",
+          "infra/apptheory-ssg-isr-site/test/unit/repro_the_3839_ssr_snapshot_layout.test.ts"
+        ],
+        "tests": 4,
+        "atBase": {
+          "pass": 0,
+          "fail": 4,
+          "cause": "module load fails: test/support/bundle.ts does not exist at the base tree; the committed snapshots there also pin a local bundle hash"
+        },
+        "atFix": {
+          "pass": 4,
+          "fail": 0
+        },
+        "independentReconstruction": {
+          "method": "git archive of the base commit into an independent directory, npm ci in ts/ and in the package, no ts/dist, npm test",
+          "apptheory-ssr-site": {
+            "firstRunAtBase": "11 pass / 16 fail, every failure FailedToBundleAsset",
+            "secondRunAtBase": "27 pass / 0 fail (ts/dist built by the previous run's last test)",
+            "firstRunAtFix": "31 pass / 0 fail"
+          },
+          "apptheory-ssg-isr-site": {
+            "firstRunAtBase": "9 pass / 20 fail, every failure FailedToBundleAsset",
+            "firstRunAtFix": "33 pass / 0 fail"
+          }
+        }
+      },
+      "bounds": [
+        "No snapshot verification was deleted: the template comparison is byte-exact for every value except the one key, and that key's presence, shape and uniqueness are asserted.",
+        "No CI is weakened: the suites still synthesize the real stack, still bundle the real handler, and still compare the full template.",
+        "The masked value is a hash of a build output the repository does not commit; nothing about the deployed template is left unverified."
+      ]
+    }
+  ],
+  "dispositions": [
+    {
+      "id": "R5-D3",
+      "kind": "Fail-closed contract, documented",
+      "statement": "The navigation document screen refuses input it cannot read the way a parser would: a character reference outside its bounded decoder, a non-markup value, and an unknown shape all raise a contract error naming the parse-then-screen path. Decoding fetched bytes wholesale was rejected because the decoder is a bounded set rather than a parser, so javascript&colon;... would still have been admitted."
+    },
+    {
+      "id": "R5-D4",
+      "kind": "API addition, additive",
+      "statement": "faceNavigationCspMarkupShape and the FaceNavigationCspMarkupShape type are exported from @theory-cloud/facetheory/spa, so the runtime signal the screen uses is available to callers. No existing export changed shape, so this is not a breaking change."
+    },
+    {
+      "id": "R5-D5",
+      "kind": "Behaviour fix with a stated invariant",
+      "statement": "Every attribute value is decoded exactly once, at the boundary that read it, because once is what a browser performs. The document screen resolves a fetched-bytes value once; the snapshot screen's document/body attributes were already decoded by the destination parse. No comparison decodes a value a second time, and the invariant is pinned by controls in both directions rather than by the absence of a decode."
+    }
+  ],
+  "new_findings_reported": [
+    {
+      "id": "FT676-R0-ADV-1",
+      "severity": "blocking (review finding)",
+      "finding": "Decode fetched-bytes attributes exactly once: the resolved value was decoded again in the nonce and type comparisons, so a chained reference could be walked up one decode at a time — admitting inline script under a nonce the destination granted to a different value, and refusing an inert data block a browser runs nothing in.",
+      "status": "Closed in rework round 1 by 56724da: the boundary owns the single decode, both consumers are covered by repro_THE-3833 chained-reference controls with a jsdom oracle, and the delivery commit 008bdec is untouched."
+    },
+    {
+      "id": "FT-R5-F1",
+      "severity": "design",
+      "finding": "parseFaceNavigationSnapshot is public and does not apply the destination Content-Security-Policy screen; only fetchFaceNavigationSnapshot does. A consumer that fetches and parses itself, then calls applyFaceNavigationSnapshot, gets no screening and no warning. The screen is still correct when it is called, and the shape contract now fails shut, so this is a gap in the composition rather than a bypass of a stated guarantee.",
+      "status": "Open, reported not fixed: closing it needs a decision about whether parse should take a policy, and that changes a public entry point's contract beyond this assignment's rows."
+    },
+    {
+      "id": "FT-R5-F2",
+      "severity": "informational",
+      "finding": "The R4 record states that a browser executes type=\"text/javascript&#59;charset=utf-8\". Google Chrome 159.0.8154.59 headless does not execute any parameterised spelling of a JavaScript media type, including the literal form. The screen keeps the conservative refusal, so nothing executable is admitted either way, but the evidence recorded at R4 overstates what the browser did on this build.",
+      "status": "Open, documentation accuracy: the R5 docs state the refusal as an over-strictness whose reason is the allowance's shape, not as a browser-execution claim."
+    },
+    {
+      "id": "FT-R4-F1",
+      "severity": "design",
+      "finding": "Closed by THE-3833 in this assignment: the document screen now reads the markup shape, decodes what the bounded decoder covers, and refuses what it cannot resolve or cannot read as markup.",
+      "status": "Closed."
+    },
+    {
+      "id": "FT-R4-F2",
+      "severity": "informational",
+      "finding": "The <head> JSON-LD exemption's byte-range boundary is now a decided, documented disposition (R5-D1) with browser evidence and an asserted bound, rather than an open observation.",
+      "status": "Closed as a decision; the behaviour is retained."
+    }
+  ],
+  "unchanged": {
+    "version": "5.3.1, no bump",
+    "release": "no tag, release, asset or changelog change",
+    "alerts": "#117-#119 keep their existing operator exception; nothing here dismisses or re-scopes them",
+    "siblingRepositories": "no AppTheory or TableTheory change; pins untouched",
+    "deployment": "no cloud, AWS, deployment or runtime change",
+    "gateSuppression": "no gate, threshold or exclude was changed"
+  }
+}

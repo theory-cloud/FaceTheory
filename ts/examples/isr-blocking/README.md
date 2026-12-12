@@ -14,6 +14,24 @@ remain the default, so the unit tests are unchanged. The local harness row
 asserts the stored S3 object and DynamoDB item; `docs/examples/local-harness.md`
 shows the by-hand commands.
 
+## Tenant boundary headers
+
+This example is intentionally tenant-invariant: it reads no tenant header, no
+auth header, and no cookie while rendering cached HTML. FaceTheory treats
+`x-tenant-id` and `x-facetheory-tenant` as tenant-boundary signals, and a signal
+that reaches an ISR Face without an explicit trusted `tenantKey` is refused with
+**400 Bad Request** — a deliberate client error, not a 500, because the offending
+input arrived in the request. The refusal happens before any cache interaction,
+so it neither populates nor poisons the cache.
+
+That refusal is a backstop, not a tenancy model. The contract stays the same as
+it was: a tenant-scoped route must configure `tenantKey`, and when it uses
+`tenantKeyFromTrustedHeader` the **edge must strip** the tenant header from
+client requests (the apptheory-cdk constructs do this) so only the edge can set
+it. A client that reaches the origin directly can still assert the header, which
+is why the trusted-header form is documented as an edge-dependent choice rather
+than a general-purpose identity source.
+
 ## Run
 
 From `ts/`, run the smoke-covered handler with the unit suite:

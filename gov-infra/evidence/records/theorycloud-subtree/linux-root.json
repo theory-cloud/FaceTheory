@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-theorycloud-subtree-path.sh"
       ],
-      "durationSeconds": 1.128,
+      "durationSeconds": 1.344,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-30T02:28:11Z",
+      "finishedAt": "2026-12-12T13:01:04Z",
       "id": "theorycloud-subtree-path",
-      "inputsDigest": "sha256:3d5cb35e7b3c0c134602cbb22e9147f7512536ab725516863b2b1e0e1283f6e5",
-      "logDigest": "sha256:30ff0d747d27e2e62a00955316be6a77888daf35f6312068c76fc547c3b066c7",
-      "logRef": "gov-infra/evidence/local/theorycloud-subtree-theorycloud-subtree-path-20261130T022810Z-18.log",
+      "inputsDigest": "sha256:babb15d3dbc36fd39df7734e7b18b1a773c1ab20711b7f9e5d157b836425003c",
+      "logDigest": "sha256:a2680520699fbdf346ac54ece59198d68cfe2f1cbdf452c7a3c401343bde93a7",
+      "logRef": "gov-infra/evidence/local/theorycloud-subtree-theorycloud-subtree-path-20261212T130103Z-19.log",
       "reused": false,
-      "startedAt": "2026-11-30T02:28:10Z"
+      "startedAt": "2026-12-12T13:01:03Z"
     }
   ],
   "consumed": [],
@@ -36,18 +36,18 @@
   },
   "profile": "linux-root",
   "reason": "",
-  "recordedAt": "2026-11-30T02:28:11Z",
+  "recordedAt": "2026-12-12T13:01:04Z",
   "releaseOnly": {
-    "digest": "sha256:b40a12be74bf58dc03d0932ac3bc7d66912f102b54b3c41d7612b16669f1d572",
+    "digest": "sha256:e634e4461cf6ac9a708a0cc1599fe2743c052e85f9a27715f6dff2ebd5d48f9a",
     "fileCount": 16,
-    "normalizedDigest": "sha256:97a0abfe4fbde4915ab0f88db2c13aff4fcc19dd0e7df3515ce28c0f2ac96fdd",
-    "version": "5.3.0"
+    "normalizedDigest": "sha256:d0e94d35b1ab59c09f536cc70df78602bbbd6ed538c191b3dc57f587deee5892",
+    "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:615311fb68a14c21b8ec99b7f3f4eaec3e2acf06677aebe1346ae56f04f9fa65",
-    "fileCount": 187,
+    "digest": "sha256:a42fefffadf41982e69022606d42ae3f3267ce271543046c22ff5257db486bf4",
+    "fileCount": 237,
     "paths": [
       "docs/",
       "Makefile",
@@ -58,8 +58,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:ab269b8936d06e409a4bcb025588815da674372b10eab94d61e3d8afa68a1e3e",
-    "fileCount": 800
+    "digest": "sha256:359778ef04a9cb55b728d49bab9e4cfe363a2da94c06853b3f35d2ab3c0ca7eb",
+    "fileCount": 926
   },
   "verdict": "PASS"
 }

@@ -1,0 +1,455 @@
+{
+  "schema": "facetheory.residual_scan_row_dispositions.v1",
+  "generated_at": "2026-12-08",
+  "assignment_id": "asgn_20261208_ft_residual_r2",
+  "linear_issue": "THE-3777",
+  "project": "P-THE-127",
+  "milestone": "R2-FT",
+  "base_sha": "93b19ba668cdcfe77b7663912df45ae0d25ee480",
+  "roadmap": "docs/163-residual-remediation-roadmap-2026-12-08.md (Factory)",
+  "source_triage": {
+    "path": "gov-infra/evidence/security/examples-remediation-2026-12-06/scan-triage.json",
+    "status": "unchanged; this artifact dispositions the ten rows it queued, it does not rewrite it",
+    "packet_base_sha": "8f85e77cded5520c31f9da3e2f8932a9b030e091",
+    "packet_list_total": 24,
+    "queued_rows": 10
+  },
+  "proof_class": "tier1_emulation_lab_bound_source_candidate",
+  "deployed": false,
+  "disposition_vocabulary": {
+    "FIXED_IN_MILESTONE": "the defect was live at the base and this change set fixes it",
+    "REFUTED_TESTED_SAFE": "the defect was already fixed before the packet's own recorded base and a row-named repro proves the refusal at this tree"
+  },
+  "rows": [
+    {
+      "id": "occ_30dcc3c91a1b103bf10209aa",
+      "short_id": "occ_30dcc3c91a1b",
+      "title": "Unbounded query variants create persistent ISR regeneration and storage fan-out",
+      "criticality": "medium",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "cd761d97328b0cba3823e55ca27e7f7144446b48",
+          "date": "2026-10-18",
+          "subject": "fix(isr): cap query-variant cache keys per route",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_isr_rows.test.ts",
+        "name": "repro_occ_30dcc3c91a1b: the default query-variant budget bounds ISR fan-out",
+        "asserts": "over-budget variants render, come back x-facetheory-isr: bypass and private, no-store, and add no metadata record, lease or HTML object; the admitted variants still cache",
+        "failing_first": "the over-budget variant would otherwise mint a metadata record, a lease and an object-store write per distinct query"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_isr_rows.test.ts",
+      "residual_reported": [
+        "The budget is a per-runtime-instance map, so it resets on cold start and does not bound a fleet; docs/modes/isr.md states the edge rate-limiting pairing.",
+        "The cap fires only when a query surface exists; path-parameter fan-out (distinct paths on one route pattern) is uncapped."
+      ]
+    },
+    {
+      "id": "occ_5f5740211bff8b58162d4196",
+      "short_id": "occ_5f5740211bff",
+      "title": "ISR shares cache entries across HTTP methods and request bodies",
+      "criticality": "medium",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "cb7b93b80d146d9239d5dd4d2debdfc7ff996d4e",
+          "date": "2026-10-18",
+          "subject": "fix(isr): bypass the shared cache for non-GET/HEAD and body-bearing requests",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_isr_rows.test.ts",
+        "name": "repro_occ_5f5740211bff: method- and body-bearing ISR requests never share a cache entry",
+        "asserts": "POST with two distinct bodies, PUT, DELETE and a body-bearing GET all bypass with zero store traffic and an empty metadata snapshot; the first body-less GET is a miss and its repeat a hit",
+        "failing_first": "each non-shareable request would otherwise derive one cache identity and share an entry and its lease"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_isr_rows.test.ts",
+      "conflict_resolution": {
+        "statement": "The accepted repo triage marks this row SCAN_OPEN_QUEUED while FT-SCAN-ISR-POISON and FT-SCAN-ORIGIN-STEERING cite the same scan id as REFUTED_TESTED_SAFE.",
+        "action": "Re-proved from the code and the observed refusal at this tree. The engagement refutation of that scan id is NOT adopted as accepted scan evidence for this row, and the triage row is not deleted or rewritten; this artifact carries the re-proof.",
+        "evidence": "isr.ts isShareableIsrRequest gates before cache-key derivation, metaStore.get, tryAcquireLease and regenerateAndCommit; repro asserts store call counters stay at 0."
+      },
+      "residual_reported": [
+        "facetheory.isr.cache_bypass tags reason from the raw method, so a normalized or padded method is labelled 'method' even when the body was the trigger. Telemetry only.",
+        "HEAD shares the GET cache identity and returns the cached body; no HEAD body-stripping exists. Pre-existing protocol nit, unrelated to this row."
+      ]
+    },
+    {
+      "id": "occ_735978c2b7da2363a37b56ec",
+      "short_id": "occ_735978c2b7da",
+      "title": "Svelte operator panels render executable provenance URLs",
+      "criticality": "medium",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "d449246",
+          "date": "2026-10-18",
+          "subject": "fix(stitch-admin): sanitize Svelte provenance hrefs",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_stitch_rows.test.ts",
+        "name": "repro_occ_735978c2b7da: Svelte operator panels screen provenance hrefs",
+        "asserts": "HealthStatusPanel, VisibilityMatrix and MetadataBadgeGroup emit no javascript: destination for hostile provenance and keep the provenance source as inert text",
+        "failing_first": "neutralising safeMetadataHref makes the test fail; the sanitizer source is byte-identical afterwards"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_stitch_rows.test.ts"
+    },
+    {
+      "id": "occ_b4539d952a2efbb23df0246f",
+      "short_id": "occ_b4539d952a2e",
+      "title": "Vue and Svelte breadcrumb primitives emit unvalidated navigation schemes",
+      "criticality": "medium",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "28b25f4",
+          "date": "2026-10-18",
+          "subject": "fix(stitch-shell): sanitize breadcrumb hrefs",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_stitch_rows.test.ts",
+        "name": "repro_occ_b4539d952a2e: Vue breadcrumb, Vue page frame and Svelte breadcrumb screen destinations",
+        "asserts": "javascript:, data:text/html and vbscript: crumbs render their label as inert text while the safe crumb keeps href=\"/partners\"",
+        "failing_first": "neutralising safeNavHref makes all three tests fail; the sanitizer source is byte-identical afterwards"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_stitch_rows.test.ts"
+    },
+    {
+      "id": "occ_b584bd16bba04e15afcb0f4b",
+      "short_id": "occ_b584bd16bba0",
+      "title": "Superseded ISR hydration sidecar URLs remain readable after regeneration",
+      "criticality": "medium",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "b8200dd944d0157244795eacbf8815a7577bd368",
+          "date": "2026-10-18",
+          "subject": "fix(isr): bind hydration sidecars to the current generation",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_isr_rows.test.ts",
+        "name": "repro_occ_b584bd16bba0: a superseded hydration sidecar pointer is refused",
+        "asserts": "a generation-1 pointer after regeneration is 404 with no-store and no ISR marker; a forged pointer with the correct digest and a different generation suffix is 404; the current pointer serves 200",
+        "failing_first": "a syntax-only check would serve the superseded object"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_isr_rows.test.ts",
+      "residual_reported": [
+        "Superseded sidecar objects are never deleted (HtmlStore has no delete). Not routable; storage residue whose operator remedy is the S3 lifecycle policy documented in docs/OPERATIONS.md.",
+        "Under stale-if-error an edge may serve generation-N HTML while N+1 is committed; the embedded sidecar URL then 404s and the client throws rather than degrading. No data leak, but a coherence edge worth naming."
+      ]
+    },
+    {
+      "id": "occ_cba85e4d334e889be664c8ca",
+      "short_id": "occ_cba85e4d334e",
+      "title": "Strict-CSP document validation misses active attributes after quoted greater-than signs",
+      "criticality": "medium",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "1479419",
+          "date": "2026-10-18",
+          "subject": "fix(security): make strict CSP start tag scan quote-aware",
+          "ancestor_of_packet_base": true
+        },
+        {
+          "sha": "d525715",
+          "date": "2026-10-18",
+          "subject": "fix(security): scan start tags through browser attribute states",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_cba85e4d334e_csp_quoted_gt.test.ts",
+        "name": "repro_occ_cba85e4d334e: a quoted greater-than sign cannot hide a later active attribute",
+        "asserts": "quoted '>' hiding a later onclick/style is refused in either order and in upper case, as are a stray quote in an unquoted value, an unbalanced quote before a later live script and the slash-separated attribute form; benign quoted content is accepted",
+        "failing_first": "restoring the pre-fix indexOf('>') scan fails the refusal test while the control still passes"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_cba85e4d334e_csp_quoted_gt.test.ts",
+      "residual_reported": [
+        "The start-tag scan does not skip comments, CDATA, raw-text element bodies or a nonce-carried head JSON-LD body, so a document with markup inside those regions is refused although a browser renders it inert. Over-rejection, not a bypass; a caller-supplied structured head script body can hit it."
+      ]
+    },
+    {
+      "id": "occ_eb7c0120da1191f4d5e78f1b",
+      "short_id": "occ_eb7c0120da11",
+      "title": "SPA navigation discards destination CSP before injecting fetched HTML",
+      "criticality": "medium",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "b678548",
+          "date": "2026-10-18",
+          "subject": "fix(spa): enforce the destination CSP before injecting fetched HTML",
+          "ancestor_of_packet_base": true
+        },
+        {
+          "sha": "bec8e30",
+          "date": "2026-10-18",
+          "subject": "fix(spa): treat script-capable data URLs as executable content",
+          "ancestor_of_packet_base": true
+        },
+        {
+          "sha": "c1343b8",
+          "date": "2026-10-18",
+          "subject": "fix(spa): screen the injected snapshot, not the fetched bytes",
+          "ancestor_of_packet_base": true
+        },
+        {
+          "sha": "8892fce",
+          "date": "2026-10-18",
+          "subject": "fix(spa): parse destination CSP source tokens the way browsers do",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_eb7c0120da11_spa_csp.test.ts",
+        "name": "repro_occ_eb7c0120da11: a destination that breaks its own CSP is refused, not injected",
+        "asserts": "inline handler, javascript: URL, its character-reference encoding, a body style attribute and iframe srcdoc are all refused with no snapshot produced; a compliant destination passes and carries its policy",
+        "failing_first": "skipping validateFaceNavigationCspSnapshot fails two of the three tests"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_eb7c0120da11_spa_csp.test.ts",
+      "residual_reported": [
+        "An inline <script> element in the fetched body passes the snapshot screen even when the destination blocks inline scripts. Inert at the managed sink (innerHTML never executes it; a non-JSON head script is dropped), so not an execution path today, but the screen does not enforce the policy on it.",
+        "An absent or whitespace-only Content-Security-Policy header skips the screen entirely (documented as intentional: an absent policy restricts nothing).",
+        "blob: URLs and head <meta http-equiv=refresh> are not classified by the screen.",
+        "The screen is bound to fetchFaceNavigationSnapshot; parseFaceNavigationSnapshot plus applyFaceNavigationSnapshot used directly performs no CSP screen."
+      ]
+    },
+    {
+      "id": "commit:a6894eebbc188191bdeffdc6a24ec759",
+      "short_id": "commit:a6894eeb",
+      "title": "Disabling pruning leaves retired hydration data public",
+      "criticality": "low",
+      "owner": "THE-3777",
+      "disposition": "FIXED_IN_MILESTONE",
+      "why_live_at_base": "Both stacks deployed the hydration data with prune: false, so a retired page's /_facetheory/data/<page>.json stayed fetchable at the edge for the life of the bucket. The flags were correct when set: the SSR deployment wrote at the shared bucket root, where a prune would have deleted another deployment's objects.",
+      "fix": {
+        "commit": "self",
+        "change": "The SSR stack deploys deploy/ssg/_facetheory/data at the _facetheory/data prefix it owns alone instead of the bucket root (the directory is all deploy/ssg contains, so every key is unchanged), and both stacks prune that prefix. WaitForDistributionInvalidation keeps the edge from serving a deleted key.",
+        "snapshots": "infra/apptheory-ssr-site and infra/apptheory-ssg-isr-site synth snapshots regenerated; only the sidecar deployment prefix/prune/source-hash fields and one Prune flag moved"
+      },
+      "repro": {
+        "test": "infra/apptheory-ssr-site/test/unit/bucket-deployment-pruning.test.ts and infra/apptheory-ssg-isr-site/test/unit/bucket-deployment-pruning.test.ts",
+        "name": "repro_commit_a6894eeb: retired hydration sidecars cannot stay readable",
+        "asserts": "exactly one deployment writes _facetheory/data, that deployment prunes, and every deployment whose prefix spans it does not prune",
+        "failing_first": "before this change the owning deployment had prune: false, so no deploy ever deleted a retired sidecar"
+      },
+      "validation": "cd infra/apptheory-ssr-site && npm test; cd infra/apptheory-ssg-isr-site && npm test",
+      "residual_reported": [
+        "The isr/ html-store prefix still never prunes, by design: the ISR runtime writes live cache entries there and its own TTL retires them. Pruning it would delete live cache state on every deploy."
+      ]
+    },
+    {
+      "id": "occ_6f7c1aed6b0a69b45e09cde9",
+      "short_id": "occ_6f7c1aed6b0a",
+      "title": "Published Vite development server buffers request bodies without a size limit",
+      "criticality": "low",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "fixed_by": [
+        {
+          "sha": "1cffcabf2e5869c4e21442ab61a0a3ff4cb5282d",
+          "date": "2026-10-11",
+          "subject": "fix(dev)!: bind the Vite middleware dev server to loopback by default",
+          "ancestor_of_packet_base": true
+        },
+        {
+          "sha": "731579dc96466fe495b45ee7811fa02a0e02992b",
+          "date": "2026-10-18",
+          "subject": "fix(dev): bound request body buffering in the Vite dev server",
+          "ancestor_of_packet_base": true
+        },
+        {
+          "sha": "fc8d46ef",
+          "date": "2026-10-18",
+          "subject": "fix(dev): close the connection when rejecting oversized bodies",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "ts/test/unit/repro_occ_6f7c1aed_dev_body_cap.test.ts",
+        "name": "repro_occ_6f7c1aed6b0a69b45e09cde9: an oversized body is refused, not buffered",
+        "asserts": "an underspecified listen() binds 127.0.0.1 and reports it; declared and chunked oversized bodies are 413 with connection: close and 'Payload Too Large'; an under-cap body reaches the app",
+        "failing_first": "raising the cap and restoring a wildcard default makes both tests fail, the second by timing out"
+      },
+      "validation": "cd ts && npx tsx test/unit/repro_occ_6f7c1aed_dev_body_cap.test.ts",
+      "residual_reported": [
+        "The 1 MiB ingestion cap and the loopback default are documented only in source and tests, not on the public dev-server surfaces (docs/getting-started.md, docs/api-reference.md, the CLI help)."
+      ]
+    },
+    {
+      "id": "occ_76983edef828ff0e217e3cbf",
+      "short_id": "occ_76983edef828",
+      "title": "Runnable local example servers bind wildcard interfaces while advertising localhost",
+      "criticality": "low",
+      "owner": "THE-3777",
+      "disposition": "REFUTED_TESTED_SAFE for the cited servers; FIXED_IN_MILESTONE for the missing gate",
+      "fixed_by": [
+        {
+          "sha": "b7355971252dc84affdb9fd6c001a65ad91719d4",
+          "date": "2026-10-18",
+          "subject": "fix(examples): bind local example servers to loopback",
+          "ancestor_of_packet_base": true
+        },
+        {
+          "sha": "16e7baf49693e684e67663a148bf85d4e458f15a",
+          "date": "2026-10-18",
+          "subject": "fix(examples): log the listening URL after the socket binds",
+          "ancestor_of_packet_base": true
+        }
+      ],
+      "repro": {
+        "test": "scripts/examples-lint/lint.mjs (no-wildcard-bind) with ts/test/unit/examples-lint.test.ts",
+        "name": "examples-lint: no-wildcard-bind refuses its negative fixture / accepts its positive fixture",
+        "asserts": "all 23 example servers bind a loopback literal; listen(port), a callback in the host position, '0.0.0.0', '::' and process.env.HOST are refused with a positive and a negative fixture",
+        "failing_first": "before the rule the live harness could not see the regression: waitForPort dials 127.0.0.1, which a wildcard-bound server answers identically"
+      },
+      "validation": "node scripts/examples-lint/lint.mjs; cd ts && npx tsx test/unit/examples-lint.test.ts",
+      "scope_note": "The invariant is FaceTheory-local and documented as such: the four invariants shared with AppTheory and TableTheory are untouched."
+    }
+  ],
+  "preserved_process_deviations": [
+    {
+      "id": "ADV-666-04",
+      "source": "factory-receipts/waves/2026-12-06-remediation-wave/m3-ft-review-r2.md",
+      "statement": "An unpushed commit-message amend during M3-FT, with no product defect.",
+      "disposition": "PRESERVED_PROCESS_DEVIATION",
+      "rewrite": false,
+      "note": "Recorded as it happened. This change set does not amend or rebase any commit and does not rewrite the M3-FT record."
+    },
+    {
+      "id": "SAN-666-R2-01",
+      "source": "factory-receipts/waves/2026-12-06-remediation-wave/m3-ft-review-r2.md",
+      "statement": "The same unpushed amend, recorded as a low non-blocking process deviation.",
+      "disposition": "PRESERVED_PROCESS_DEVIATION",
+      "rewrite": false,
+      "note": "Both records stand as written; the deviation is preserved, not re-described."
+    }
+  ],
+  "accepted_limits_recorded": [
+    {
+      "id": "FT668-HOME-RELATIVE",
+      "statement": "Relative-HOME and cwd-descendant behavior of the cleanup harness.",
+      "source": "factory-receipts/2026-12-07/facetheory-668-closeout.md",
+      "disposition": "ACCEPTED_LIMIT"
+    },
+    {
+      "id": "FT668-FOREIGN-SUBDIRS",
+      "statement": "Explicitly named foreign-checkout subdirectories are not pruned.",
+      "source": "factory-receipts/2026-12-07/facetheory-668-closeout.md",
+      "disposition": "ACCEPTED_LIMIT"
+    },
+    {
+      "id": "FT668-EACCES",
+      "statement": "Enclosing-walk EACCES handling is asserted only where a test can construct it.",
+      "source": "factory-receipts/2026-12-07/facetheory-668-closeout.md",
+      "disposition": "ACCEPTED_LIMIT"
+    },
+    {
+      "id": "FT668-NESTED-COST",
+      "statement": "Nested-checkout walk cost is bounded by the harness, not eliminated.",
+      "source": "factory-receipts/2026-12-07/facetheory-668-closeout.md",
+      "disposition": "ACCEPTED_LIMIT"
+    },
+    {
+      "id": "FT668-TOCTOU",
+      "statement": "Scanner and check/delete TOCTOU limits; release and SSG unset/empty-HOME refusal is intentional.",
+      "source": "factory-receipts/2026-12-07/facetheory-668-closeout.md",
+      "disposition": "ACCEPTED_LIMIT"
+    }
+  ],
+  "advisory_exception": {
+    "advisory": "GHSA-3924-r96c-gp9w",
+    "package": "minimatch",
+    "version": "11.0.9",
+    "node": "node_modules/aws-cdk-lib/node_modules/minimatch",
+    "projects": ["ts", "infra/apptheory-ssr-site", "infra/apptheory-ssg-isr-site"],
+    "expires": "2026-12-14",
+    "recheck": "2026-12-14 is a mandatory recheck and is preserved unchanged",
+    "dismissed": false,
+    "widened": false,
+    "renewed": false
+  },
+  "new_findings_reported": [
+    {
+      "id": "FT-R2R2-01",
+      "title": "The SPA snapshot screen does not refuse inline script elements",
+      "severity": "low",
+      "owner": "THE-3777 (P-THE-127)",
+      "evidence": "ts/test/unit/repro_occ_eb7c0120da11_spa_csp.test.ts header; validateFaceNavigationCspSnapshot refuses srcdoc and executable URL attributes but scans no script element",
+      "why_not_fixed_here": "Fixing it changes a documented public contract (docs/modes/spa.md) and needs its own failing-first change plus docs, which is outside the queued row's refutation. Inert at the managed sink today."
+    },
+    {
+      "id": "FT-R2R2-02",
+      "title": "The strict-CSP start-tag scan does not skip comments, CDATA, raw-text bodies or head JSON-LD",
+      "severity": "low",
+      "owner": "THE-3777 (P-THE-127)",
+      "evidence": "scanHtmlStartTags walks every '<alpha' in the document; a comment, CDATA, title/textarea body or nonce-carried head JSON-LD containing markup is refused although a browser renders it inert",
+      "why_not_fixed_here": "Over-rejection, not a bypass, and a corpus-wide change to the shared validator; it needs its own failing-first change."
+    },
+    {
+      "id": "FT-R2R2-03",
+      "title": "The ISR query-variant budget is per instance and path-parameter fan-out is uncapped",
+      "severity": "low",
+      "owner": "THE-3777 (P-THE-127)",
+      "evidence": "isr.ts queryVariantKeysByRoute is an in-process map and the cap gate requires a query surface",
+      "why_not_fixed_here": "Bounding path parameters is a cache-key design decision with consumer impact, outside a repro of the queued query row."
+    },
+    {
+      "id": "FT-R2R2-04",
+      "title": "Superseded ISR hydration sidecar objects are never deleted",
+      "severity": "low",
+      "owner": "THE-3777 (P-THE-127)",
+      "evidence": "HtmlStore exposes no delete; docs/OPERATIONS.md already prescribes an S3 lifecycle policy for the ISR prefix",
+      "why_not_fixed_here": "Storage retention, not a read path; the operator remedy is documented and the change belongs with the ISR store contract."
+    },
+    {
+      "id": "FT-R2R2-05",
+      "title": "stale-if-error can pair generation-N HTML with a superseded sidecar pointer",
+      "severity": "low",
+      "owner": "THE-3777 (P-THE-127)",
+      "evidence": "ISR HTML is emitted with stale-if-error; the sidecar route refuses the superseded pointer and the client throws instead of degrading",
+      "why_not_fixed_here": "Named so the coherence edge is visible; no data leak and no failing-first control exists yet."
+    },
+    {
+      "id": "FT-R2R2-06",
+      "title": "The dev server's ingestion cap and loopback default are undocumented on public surfaces",
+      "severity": "low",
+      "owner": "THE-3777 (P-THE-127)",
+      "evidence": "docs/getting-started.md, docs/api-reference.md and the CLI help describe the dev loop without the 1 MiB cap or the bind default",
+      "why_not_fixed_here": "Documentation-only follow-up; recorded so it is not lost behind the row's refutation."
+    },
+    {
+      "id": "FT-R2R2-07",
+      "title": "ISR bypass metrics tag reason from the raw request method",
+      "severity": "info",
+      "owner": "THE-3777 (P-THE-127)",
+      "evidence": "isr.ts emits the bypass reason from ctx.request.method before normalization",
+      "why_not_fixed_here": "Telemetry-only and untested by any harness; needs a metric assertion before a fix is meaningful."
+    }
+  ],
+  "boundaries": {
+    "no_deployed_claim": true,
+    "no_release_tag_or_asset_change": true,
+    "no_alert_dismissal": true,
+    "no_gate_weakening": true,
+    "no_history_rewrite": true
+  }
+}

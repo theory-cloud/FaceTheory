@@ -9,6 +9,19 @@ manifest, a same-origin module bootstrap, a framework-owned SSR hydration sideca
 `inlineStyles: false`, `rawHead: false`) with `buildStrictCspHeader()`. No inline
 scripts, inline styles, or raw head output are emitted.
 
+The hydration sidecar is bound to a per-visitor session. The node server sets a
+signed `facetheory_example_hydration_session` cookie before the first render and
+passes `requestVariant: exampleHydrationVariant`, so the sidecar token is bound
+to the session that rendered the document: a cookieless replay of the same URL,
+or one carrying a different session, is a variant mismatch answered with `404`.
+That is replay binding, not forgery resistance. The example signing material is
+an explicitly watermarked public constant
+(`EXAMPLE_ONLY_STRICT_CSP_SIDECAR_SIGNING_SECRET`), so a reader of this source
+can mint a session cookie and the matching sidecar token themselves; the
+constant is public because the example must run from a clean checkout. A real
+deployment supplies its own secret from its configuration store, which is what
+turns the same mechanism into a boundary.
+
 The sidecar store defaults to memory. When the stack environment is present
 (`FACETHEORY_ISR_BUCKET` and `FACETHEORY_ISR_PREFIX`, plus
 `FACETHEORY_CACHE_TABLE_NAME` or `APPTHEORY_CACHE_TABLE_NAME`), the same server

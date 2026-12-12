@@ -1,15 +1,29 @@
 import type { FaceAttributes, FaceHydration } from './types.js';
 import {
-  cspInlinePolicyFromHeader,
-  validateFaceNavigationCspSnapshot,
+  ensureFaceNavigationCspScreening,
+  screenFaceNavigationCspContent,
   type FaceCspInlinePolicy,
+  type FaceCspSnapshotContent,
+  type FaceNavigationCspScreening,
 } from './navigation-csp.js';
 
-export type { FaceCspInlinePolicy } from './navigation-csp.js';
+export type {
+  FaceCspInlinePolicy,
+  FaceCspSnapshotContent,
+  FaceNavigationCspMarkupShape,
+  FaceNavigationCspScreening,
+} from './navigation-csp.js';
+export { faceNavigationCspMarkupShape } from './navigation-csp.js';
 
 export const DEFAULT_FACE_VIEW_SELECTOR = '[data-facetheory-view]';
 
 const HYDRATION_DATA_SCRIPT_ID = '__FACETHEORY_DATA__';
+/**
+ * Response statuses that mean "the generation this pointer names is gone" rather
+ * than "this deployment is broken". The browser hydration loader
+ * (`@theory-cloud/facetheory/client`) applies the same rule.
+ */
+const HYDRATION_DATA_UNAVAILABLE_STATUSES: ReadonlySet<number> = new Set([404, 410]);
 const HYDRATION_DATA_LINK_ID = '__FACETHEORY_DATA_URL__';
 const HYDRATION_DATA_LINK_REL = 'facetheory-hydration';
 const NAVIGATION_CACHE_BUST_PARAM = 'facetheory-nav';
@@ -32,9 +46,31 @@ export interface FaceNavigationSnapshot {
    * the snapshot is returned.
    */
   csp?: FaceCspInlinePolicy;
+  /**
+   * The screening verdict this snapshot's content carries.
+   *
+   * `'screened'` means the destination declared a policy (`csp`), it was read, and
+   * this content cleared it. `'no-destination-policy'` means the destination
+   * declared none, so nothing constrains what it serves. Absent means no producer
+   * read a destination response, and `applyFaceNavigationSnapshot` refuses to
+   * inject the snapshot until one does — by parsing with a
+   * `contentSecurityPolicy`, or by declaring the policy at the sink.
+   */
+  cspScreening?: FaceNavigationCspScreening;
 }
 
 export interface SnapshotFaceDocumentOptions {
+  /**
+   * The destination response's `Content-Security-Policy` header value, as the
+   * caller read it, or `null` when the destination declared none.
+   *
+   * Supplying it screens the snapshot and records the verdict on it, so a caller
+   * that parsed a response itself gets the same guarantee as
+   * `fetchFaceNavigationSnapshot`. Omitting it records no verdict, and
+   * `applyFaceNavigationSnapshot` then refuses the snapshot: markup parsed without
+   * a policy has not been screened against anything.
+   */
+  contentSecurityPolicy?: string | null;
   url?: string | URL;
   viewSelector?: string;
 }
@@ -58,6 +94,16 @@ export interface LoadFaceNavigationHydrationDataOptions {
 }
 
 export interface ApplyFaceNavigationSnapshotOptions {
+  /**
+   * The destination response's `Content-Security-Policy` header value, for a
+   * caller that read the response itself and holds an unscreened snapshot.
+   *
+   * Declaring it screens the snapshot at the sink, which is the second way a
+   * snapshot becomes injectable when it was parsed without a policy. An omitted
+   * option is not "no policy" — that is `null` — it leaves the snapshot's own
+   * verdict in charge, and a snapshot with no verdict is refused.
+   */
+  contentSecurityPolicy?: string | null;
   document?: Document;
   syncHead?: boolean;
   viewSelector?: string;
@@ -180,7 +226,7 @@ export function snapshotFaceDocument(
       ? { bootstrapModule, data }
       : null;
 
-  return {
+  const snapshot: FaceNavigationSnapshot = {
     url: resolveSnapshotUrl(doc, options.url),
     title: doc.title || null,
     htmlAttrs: readAttributes(doc.documentElement),
@@ -189,6 +235,33 @@ export function snapshotFaceDocument(
     bodyHtml: doc.body.innerHTML,
     viewHtml: view ? view.innerHTML : null,
     hydration,
+  };
+
+  // The destination policy travels with the parse, so the parse that had it
+  // records the verdict and the parse that did not records none. A caller that
+  // omits the option gets a snapshot `applyFaceNavigationSnapshot` refuses rather
+  // than markup it silently injects unscreened.
+  if (options.contentSecurityPolicy === undefined) return snapshot;
+  const screened = screenFaceNavigationCspContent(
+    faceNavigationSnapshotContent(snapshot),
+    options.contentSecurityPolicy,
+  );
+  return { ...snapshot, ...screened };
+}
+
+/**
+ * The slice of a snapshot an injection writes into the document, which is exactly
+ * what a screen has to clear.
+ */
+function faceNavigationSnapshotContent(
+  snapshot: FaceNavigationSnapshot,
+): FaceCspSnapshotContent {
+  return {
+    htmlAttrs: snapshot.htmlAttrs,
+    bodyAttrs: snapshot.bodyAttrs,
+    headHtml: snapshot.headHtml,
+    bodyHtml: snapshot.bodyHtml,
+    viewHtml: snapshot.viewHtml,
   };
 }
 
@@ -239,6 +312,11 @@ export async function fetchFaceNavigationSnapshot(
   }
 
   const parseOptions: ParseFaceNavigationSnapshotOptions = {
+    // The destination policy is read from the response the caller just received
+    // and handed to the parse, which is the one site that records a verdict:
+    // this composition and a caller that parses a response itself are the same
+    // path, not two.
+    contentSecurityPolicy: response.headers.get('content-security-policy'),
     url: response.url || String(url),
   };
   if (options.viewSelector !== undefined) {
@@ -248,15 +326,8 @@ export async function fetchFaceNavigationSnapshot(
     parseOptions.parser = options.parser;
   }
 
-  const destinationCsp = cspInlinePolicyFromHeader(
-    response.headers.get('content-security-policy'),
-  );
   const html = await response.text();
   const snapshot = parseFaceNavigationSnapshot(html, parseOptions);
-  if (destinationCsp !== null) {
-    validateFaceNavigationCspSnapshot(snapshot, destinationCsp);
-    snapshot.csp = destinationCsp;
-  }
   if (options.loadExternalHydration === false) return snapshot;
 
   const hydrationOptions: LoadFaceNavigationHydrationDataOptions = {};
@@ -297,6 +368,16 @@ export async function loadFaceNavigationHydrationData(
     },
   });
 
+  if (HYDRATION_DATA_UNAVAILABLE_STATUSES.has(response.status)) {
+    // The generation that wrote this pointer was superseded, so an edge serving the
+    // document stale is handing over a page whose own generation the origin no
+    // longer serves. The injected HTML is still one generation's, so the navigation
+    // degrades to "no hydration data" instead of failing: the destination renders
+    // from its own generation and does not hydrate. Nothing from another generation
+    // is ever substituted for it.
+    return { ...snapshot, hydration: null };
+  }
+
   if (!response.ok) {
     throw new Error(
       `FaceTheory hydration data fetch failed (${response.status}) for ${dataUrl.toString()}`,
@@ -334,6 +415,20 @@ export function applyFaceNavigationSnapshot(
 ): void {
   const doc = options.document ?? document;
   const viewSelector = options.viewSelector ?? DEFAULT_FACE_VIEW_SELECTOR;
+
+  // The sink is the trust boundary. Everything below this line revives the
+  // destination's markup live under the shell's policy: `innerHTML` installs
+  // event handlers and `javascript:` URLs, and head synchronization imports the
+  // data blocks a screen admitted. So the destination policy is enforced here,
+  // against the strings this call is about to write, and a snapshot that carries
+  // no verdict is refused instead of injected. The check runs before the first
+  // mutation, so a refusal leaves the document untouched.
+  ensureFaceNavigationCspScreening(faceNavigationSnapshotContent(snapshot), snapshot, {
+    ...(options.contentSecurityPolicy !== undefined
+      ? { contentSecurityPolicy: options.contentSecurityPolicy }
+      : {}),
+    sink: 'applyFaceNavigationSnapshot',
+  });
 
   syncAttributes(doc.documentElement, snapshot.htmlAttrs);
 

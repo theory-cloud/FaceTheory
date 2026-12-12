@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import {
   RunError,
   acquireLock,
   assertDockerAvailable,
+  cacheRoot,
   assertLocalAwsEndpoints,
   cleanEnvironment,
   cleanupDockerPrefix,
@@ -26,6 +27,7 @@ import {
   rawHttpChunks,
   logDirectory,
   readLog,
+  removeOwnedTree,
   runCommand,
   startServer,
   stateFile,
@@ -44,7 +46,9 @@ import {
   cloudFrontControls,
   dockerPrefixFor,
   ensureApptheoryLocal,
+  ensureDockerSelection,
   profilePath,
+  runnerEnv,
 } from './lib/apptheory.mjs';
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -356,9 +360,16 @@ async function main() {
   if (options.installRunner) {
     const runner = await ensureApptheoryLocal(root, manifest);
     console.log(`apptheory-local ${runner.version} verified at ${runner.binary}`);
+    // Report the selection the harness would use, so the install step also
+    // answers 'which daemon will my rows reach' without starting anything.
+    await ensureDockerSelection({ root, manifest });
     return;
   }
   if (options.down) {
+    // Cleanup removes exact-name containers and networks, which needs the same
+    // selected daemon the run used; without one, dockerEnv refuses rather than
+    // letting the removal land on whatever context happens to be current.
+    await ensureDockerSelection({ root, manifest });
     const results = await stopRecordedProcesses(root);
     if (results.length === 0) {
       console.log('examples-local-down: no recorded processes for this checkout');
@@ -410,6 +421,13 @@ async function main() {
     if (selected.length === 0) throw new RunError(`--only row not found: ${options.only}`);
   }
 
+  // Select the container daemon from the pinned runner once, before anything
+  // asks docker a question. Doing it here (and not per row) is what makes every
+  // docker and apptheory-local child in this run reach the same daemon, and it
+  // is a per-command selection: the host's docker context and colima profiles
+  // are never touched.
+  await ensureDockerSelection({ root, manifest });
+
   const ledgerCheck = validateLedger(ledger, rows);
   const errors = [...validation.errors.map((message) => new RunError(message)), ...ledgerCheck.errors.map((message) => new RunError(message))];
   const preflightErrors = await preflight({ root, manifest, rows: selected });
@@ -436,7 +454,7 @@ async function main() {
   }
 
   const releaseLock = acquireLock(root);
-  const env = cleanEnvironment();
+  const env = runnerEnv(cleanEnvironment());
   const results = new Map();
   const failures = [];
   let current = null;
@@ -532,6 +550,10 @@ async function main() {
           request,
           results,
           logPath,
+          // Rows that read a startup credential out of the log synchronize on the
+          // line (see waitForLogLine); the child lets them fail fast when it exits
+          // instead of waiting out the deadline.
+          child,
           apptheory,
           env: rowEnv,
           storage,
@@ -605,7 +627,9 @@ async function main() {
   }
 
   if (failures.length === 0) {
-    rmSync(logDirectory(root), { recursive: true, force: true });
+    removeOwnedTree(logDirectory(root), cacheRoot(), {
+      label: 'harness log directory',
+    });
   }
   printReport({
     rows: selected,

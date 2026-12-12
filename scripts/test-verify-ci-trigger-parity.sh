@@ -134,6 +134,28 @@ else:
 PY
 }
 
+mutate_rubric_job() {
+  python3 - "${root}/.github/workflows/ci.yml" "$1" "$2" <<'MUTATE'
+import re
+import sys
+from pathlib import Path
+
+path, needle, replacement = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+lines = path.read_text(encoding="utf-8").splitlines()
+start = next(i for i, line in enumerate(lines) if line == "  rubric:")
+end = len(lines)
+for index in range(start + 1, len(lines)):
+    if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[index]):
+        end = index
+        break
+block = "\n".join(lines[start:end])
+if needle not in block:
+    raise SystemExit(f"needle {needle!r} not found in the rubric job")
+lines[start:end] = block.replace(needle, replacement, 1).split("\n")
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+MUTATE
+}
+
 replace_job_if() {
   python3 - "${root}/.github/workflows/ci.yml" "$1" "$2" <<'PY'
 import re
@@ -220,7 +242,7 @@ expect_fail "an unlisted push-triggered workflow appeared in the workflow direct
 
 # --- MAI-4: no gate executes in CI ----------------------------------------
 reset
-replace_line .github/workflows/ci.yml "run: bash scripts/evidence/verify-all.sh" \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: bash gov-infra/verifiers/gov-verify-rubric.sh"
 expect_fail "the rubric executed again in CI"
 
@@ -238,7 +260,7 @@ PY
 expect_rubric_fail "ci-rubric: an unreviewed release-notes path entered the class"
 
 reset
-replace_line .github/workflows/ci.yml "run: bash scripts/evidence/verify-all.sh" \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: bash scripts/verify-ts-pack.sh"
 expect_fail "the pack gate executed in CI"
 
@@ -249,8 +271,61 @@ expect_fail "the verify job provisioned a toolchain"
 
 # --- MAI-4: no gate on a release-branch pull request ----------------------
 reset
+python3 - "${root}/scripts/evidence/validation-gates.json" <<'REMOVE_EGRESS'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+registry = json.loads(path.read_text(encoding="utf-8"))
+registry["proofProfiles"]["floor-node22"].pop("isolation", None)
+path.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
+REMOVE_EGRESS
+expect_fail "a container-bound proof profile lost its encoded egress policy"
+
+reset
 replace_job_if rubric "github.event.pull_request.base.ref == 'staging' || github.event.pull_request.base.ref == 'premain'"
 expect_fail "the verify job widened onto a release branch"
+
+# A condition that still *contains* the staging comparison while never being true
+# disables the only evidence-verifying job. Substring presence cannot see that,
+# so the guard compares the whole condition.
+reset
+replace_job_if rubric "github.event.pull_request.base.ref == 'staging' && github.repository == 'x/none'"
+expect_fail "the verify job gained an always-false conjunct"
+
+reset
+replace_job_if rubric "github.event.pull_request.base.ref != 'staging'"
+expect_fail "the verify job inverted its staging scope"
+
+# --- the split-root lane does not come back -------------------------------
+# The evidence job is one checkout of the candidate in the shape AppTheory and
+# TableTheory run, and the tampering control is review of the change. A second
+# tree, a protected-lane verifier or an ancestry proof is the lane FaceTheory
+# removed, so its return is refused by name rather than reported green.
+reset
+mutate_rubric_job "      - name: Verify the recorded evidence for every gate and proof profile" \
+  "      - name: Checkout trusted evidence policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .trusted-verifier-policy
+      - name: Verify the recorded evidence for every gate and proof profile"
+expect_fail "the verify job regained a relocated policy tree"
+
+reset
+mutate_rubric_job "        with:
+          persist-credentials: false" \
+  "        with:
+          ref: refs/heads/staging
+          persist-credentials: false"
+expect_fail "the verify job took its policy from a protected ref again"
+
+reset
+mutate_rubric_job "        run: bash scripts/evidence/verify-all.sh" \
+  "        run: |
+          git merge-base --is-ancestor HEAD HEAD
+          bash scripts/evidence/verify-all.sh"
+expect_fail "the verify job proved policy ancestry again"
 
 # --- REL-1: the head-branch check ----------------------------------------
 reset
@@ -424,18 +499,35 @@ expect_fail "the rubric gate lost its catch-all scope"
 
 # --- the ci-rubric guard --------------------------------------------------
 reset
-replace_line .github/workflows/ci.yml "run: bash scripts/evidence/verify-all.sh" \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: bash gov-infra/verifiers/gov-verify-rubric.sh"
 expect_rubric_fail "ci-rubric: the rubric executed again in CI"
 
 reset
-replace_line .github/workflows/ci.yml "run: bash scripts/evidence/verify-all.sh" \
+replace_line .github/workflows/ci.yml 'run: bash scripts/evidence/verify-all.sh' \
   "run: scripts/verify-deterministic-builds.sh"
 expect_rubric_fail "ci-rubric: deterministic builds executed in CI"
 
 reset
 insert_line .github/workflows/ci.yml "on:" "  push:"
 expect_rubric_fail "ci-rubric: ci.yml regained a push trigger"
+
+# --- the removed base-ref event -------------------------------------------
+# The attestation producer that needed `pull_request_target` is gone, so the
+# trigger must stay gone. These two controls are the reason its absence is a
+# property rather than a memory: one re-declares the trigger, the other steers a
+# job onto it, and both have to be refused.
+reset
+insert_line .github/workflows/ci.yml "  pull_request:" "  pull_request_target:"
+expect_fail_with "ci.yml regained a pull_request_target trigger" \
+  "must not declare a \`pull_request_target\` trigger"
+
+reset
+replace_line .github/workflows/ci.yml \
+  "    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'" \
+  "    if: github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'staging'"
+expect_fail_with "a ci.yml job was steered onto the removed base-ref event" \
+  "names \`pull_request_target\`, which no job may use"
 
 # --- restored baseline ----------------------------------------------------
 reset

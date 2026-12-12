@@ -72,7 +72,7 @@ See [TableTheory integration](../integrations/tabletheory.md) for the import bou
 
 ## Tenant safety (fail-closed)
 
-Blocking ISR is **fail-closed** when known tenant-boundary headers (e.g. `x-tenant-id`, `x-facetheory-tenant`) reach FaceTheory without an explicit, trusted `tenantKey`. A custom `cacheKey` alone does not exempt a tenant-scoped route: FaceTheory composes a framework-owned tenant partition with the consumer's logical key, and refuses before cache/lease/write when the trusted `tenantKey` is missing on a tenant-scoped custom-key route. Tenant-invariant ISR must strip viewer-supplied tenant-like headers at the CloudFront / AppTheory boundary; tenant-varying pages must use SSR or an explicit trusted partition that includes every request-varying dimension affecting the cached HTML.
+Blocking ISR is **fail-closed** when known tenant-boundary headers (e.g. `x-tenant-id`, `x-facetheory-tenant`) reach FaceTheory without an explicit, trusted `tenantKey`. A custom `cacheKey` alone does not exempt a tenant-scoped route: FaceTheory composes a framework-owned tenant partition with the consumer's logical key, and refuses before cache/lease/write when the trusted `tenantKey` is missing on a tenant-scoped custom-key route. The refusal is a `400` client error, not a `500`, and it happens before any cache, lease, or store interaction. Tenant-invariant ISR must strip viewer-supplied tenant-like headers at the CloudFront / AppTheory boundary; tenant-varying pages must use SSR or an explicit trusted partition that includes every request-varying dimension affecting the cached HTML.
 
 See [ISR tenant safety](../features/isr-tenant-safety.md) and [Migration Guide → Adopt ISR tenant fail-closed defaults](../migration-guide.md).
 
@@ -86,19 +86,36 @@ shared cache entry. The response carries `x-facetheory-isr: bypass` and
 response whose method or body the ISR identity does not represent. `GET` and `HEAD`
 without a body keep the existing keys, cache headers, and entries unchanged.
 
-## Query request variants (bounded)
+## Request variants (bounded)
 
-The default cache key partitions by the full query string, so `?page=2` and
-`?page=3` are distinct entries. To keep that partitioning from becoming an
+The default cache key partitions by the full query string and by the path
+parameters, so `?page=2` and `?page=3`, and `/items/1` and `/items/2` on one route
+pattern, are distinct entries. To keep that partitioning from becoming an
 unbounded fan-out of metadata records, leases, and HTML objects, the runtime
-tracks distinct query-bearing cache keys per route pattern and stops persisting
-new variants after `maxQueryVariantsPerRoute` (default `1024`, `0` disables the
-cap). A request past the cap still renders correct fresh output; it just does not
-read, lease, commit, or write a shared entry, and it carries
-`x-facetheory-isr: bypass` with `cache-control: private, no-store`. Keys that
-were admitted before the cap keep their existing entries and headers. Tracking is
-per runtime instance, so a cold start starts a fresh budget; pair the cap with
-edge rate limiting when a deployment needs a hard global bound.
+tracks distinct request variants per route pattern and stops persisting new
+variants after `maxQueryVariantsPerRoute` (default `1024`, `0` disables the cap).
+The option keeps its historical name; what it counts is one *request variant* per
+(route pattern, tenant, path parameters, query), so the two dimensions share one
+budget and a caller cannot multiply the bound by alternating them. The header and
+cookie dimensions are not counted: they are deployment-configured surfaces rather
+than something a caller can walk. A route with neither path parameters nor a
+query has exactly one entry, so it never consumes budget.
+
+A request past the cap still renders correct fresh output; it does not lease,
+commit, or write a shared entry, and it carries `x-facetheory-isr: bypass` with
+`cache-control: private, no-store`. It still *reads*: if the shared metadata store
+already holds a fresh entry for that exact cache key — because another instance
+created the variant — the response is that entry, tagged `hit`, so a cache hit
+does not depend on which instance took the request. The read is fresh-only and
+never leases or commits, so the bound on *created* variants is unchanged, and a
+request-private (guarded) request never reads through it.
+
+Keys that were admitted before the cap keep their existing entries and headers.
+Tracking is per runtime instance, so a cold start starts a fresh budget and the
+cap alone does not bound a fleet; pair it with edge rate limiting when a
+deployment needs a hard global bound. A strictly coherent fleet-wide creation cap
+would need a shared counter, which is a TableTheory model change rather than a
+FaceTheory-local one.
 
 ## Cookie request variants
 
@@ -116,6 +133,28 @@ export const app = createFaceApp({
 ```
 
 With `varyCookies`, only listed cookies partition the default cache key; absent `varyCookies` keeps the all-cookies default. The allowlist must contain at least one cookie name. `varyCookies: []` is rejected at app construction because it would remove cookie partitioning entirely.
+
+## Generation coherence across a stale window
+
+`stale-if-error` lets a shared cache serve a response the origin no longer has. An
+ISR page keeps its own generation embedded in it — the hydration sidecar pointer it
+carries is generation-scoped — so a page served from the stale window names a
+generation the origin has already superseded, and a regeneration retires that
+generation's objects. The consequences are bounded and deliberate:
+
+- a superseded sidecar pointer is answered `404` with `cache-control: no-store` and
+  no ISR marker; its body carries no generation's data, and the current generation
+  serves only its own pair. Content never crosses a generation boundary at the
+  origin.
+- the client degrades rather than breaking: `loadFaceHydrationData` returns no
+  hydration data for a `404`/`410` sidecar, and SPA navigation drops hydration and
+  injects the one generation's HTML it fetched. The page is stale but coherent —
+  never a mix of two generations.
+
+If a deployment needs the stale window to hydrate, lengthen the freshness window
+(smaller `s-maxage`/`stale-if-error` relative to `revalidateSeconds`) rather than
+retaining superseded objects: retaining them would re-expose the previous
+generation's data, which the generation-scoped pointer exists to prevent.
 
 ## Cache-Control and request privacy (fail-closed)
 

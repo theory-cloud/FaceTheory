@@ -1,0 +1,1050 @@
+{
+  "schema": "facetheory.security_scan_triage.v1",
+  "generated_at": "2026-12-07",
+  "assignment_id": "asgn_20261206_ft_m3",
+  "milestone": "M3-FT / THE-3761",
+  "base_sha": "8f85e77cded5520c31f9da3e2f8932a9b030e091",
+  "scan_packet": {
+    "path": "/tmp/factory-theory-cloud-FaceTheory-security-2026-12-06/findings.json",
+    "digest": "sha256:a1a983109fdb5f81a56e7cb921820d9e7d1cb67a3185ac2bb54d0b2608da9e7c",
+    "list_total": 24,
+    "retrieved_at": "2026-12-06T15:10:27.174Z"
+  },
+  "disposition_vocabulary": {
+    "REFUTED_TESTED_SAFE": "the current tree refuses the shape and a test proves it",
+    "SCAN_OPEN_QUEUED": "no verdict this milestone; source evidence recorded, work queued with an owner",
+    "ADVERSARY_LANE": "CI/gate/governance claim owned by the M1-ADV trust-chain milestone; no remediation authorized in M3-FT",
+    "INTENDED_DESIGN": "documented, operator-ruled posture",
+    "FIXED_IN_MILESTONE": "fixed by this PR"
+  },
+  "totals": {
+    "scan_rows": 24,
+    "by_disposition": {
+      "ADVERSARY_LANE": 11,
+      "REFUTED_TESTED_SAFE": 3,
+      "SCAN_OPEN_QUEUED": 10
+    },
+    "by_criticality": {
+      "critical": 1,
+      "informational": 6,
+      "low": 3,
+      "medium": 14
+    }
+  },
+  "preserved_engagement_findings": [
+    {
+      "id": "FT-SCAN-ISR-POISON",
+      "disposition": "REFUTED_TESTED_SAFE",
+      "statement": "ISR cache poisoning is refuted: raw <> never matches a route (404) and %3C passes through undecoded, rendering and caching as inert literal text. The \"paths are never percent-decoded\" contract is the control.",
+      "latent_note": "The example still interpolates ctx.params.slug unescaped into its render (ts/examples/isr-blocking/handler.ts); that is a hazard only if a route ever matches markup, and it is retained as a note, not silently dropped.",
+      "evidence": [
+        "/tmp/red-engagement/T2-FA-LAB-REMEDIATION-PACKET.md (Part 2, section B)"
+      ]
+    },
+    {
+      "id": "FT-SCAN-ORIGIN-STEERING",
+      "disposition": "INTENDED_DESIGN",
+      "statement": "No manifestation: no origin-derived absolute URLs are embedded in the examples or the framework output.",
+      "latent_note": null,
+      "evidence": [
+        "/tmp/red-engagement/T2-FA-LAB-REMEDIATION-PACKET.md (Part 2, section B)"
+      ]
+    }
+  ],
+  "milestone_findings": [
+    {
+      "id": "FT-1",
+      "disposition": "FIXED_IN_MILESTONE",
+      "summary": "lambda-url catch-all echoes escaped text, refuses control characters with 400, and every document carries a restrictive CSP; both streaming variants."
+    },
+    {
+      "id": "FT-2",
+      "disposition": "FIXED_IN_MILESTONE",
+      "summary": "control-plane preset gate verifies an example operator session: 401 anonymous, 403 authenticated viewer, 200 operator, section endpoint identical."
+    },
+    {
+      "id": "FT-3",
+      "disposition": "FIXED_IN_MILESTONE",
+      "summary": "operator-visibility-react decides the guard from the accepted session and returns 401/403/200 instead of always rendering authorized."
+    },
+    {
+      "id": "FT-4",
+      "disposition": "FIXED_IN_MILESTONE",
+      "summary": "strict-CSP sidecar tokens are bound to the rendering session; cookieless and cross-client replays are refused with 404; unusable in-tree secrets are replaced by watermarked example-only constants."
+    },
+    {
+      "id": "FT-5",
+      "disposition": "FIXED_IN_MILESTONE",
+      "summary": "request-triggered ISR tenant-boundary refusals are 400 (IsrTenantBoundaryError); empty trusted tenantKey stays 500; the trusted-header stripping contract is documented."
+    },
+    {
+      "id": "EXAMPLES-LINT-FT",
+      "disposition": "FIXED_IN_MILESTONE",
+      "summary": "four shared invariants enforced by scripts/examples-lint with positive/negative fixtures and a reasoned-annotation exemption."
+    }
+  ],
+  "tier": "tier1_emulation",
+  "findings": [
+    {
+      "id": "commit:20a8bfb4c6b881918f77c2e7714a8244",
+      "short_id": "20a8bfb4c6b88191",
+      "criticality": "critical",
+      "title": "Local evidence collection executes untrusted code on steward hosts",
+      "source_locations": [
+        {
+          "path": "docs/development/validation-evidence.md",
+          "start_line": 3,
+          "end_line": 14
+        },
+        {
+          "path": "docs/development/validation-evidence.md",
+          "start_line": 35,
+          "end_line": 50
+        },
+        {
+          "path": "docs/development/validation-evidence.md",
+          "start_line": 89,
+          "end_line": 91
+        },
+        {
+          "path": "scripts/evidence/collect-all.sh",
+          "start_line": 30,
+          "end_line": 53
+        },
+        {
+          "path": "scripts/evidence/validation-gates.json",
+          "start_line": 225,
+          "end_line": 242
+        },
+        {
+          "path": "scripts/evidence/validation_evidence.py",
+          "start_line": 1217,
+          "end_line": 1256
+        },
+        {
+          "path": "github/workflows/ci.yml",
+          "start_line": 127,
+          "end_line": 142
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Evidence trust-chain finding: the local evidence collector executes candidate-tree scripts on the steward host. Remediation is a CI/governance decision (isolated runner, attestations) that this milestone is explicitly not authorized to touch; M1-ADV owns it.",
+      "evidence": [
+        "docs/160",
+        "docs/161 item 9/ADV-CI-FACETHEORY",
+        "scripts/evidence/collect.sh",
+        "scripts/evidence/collect-all.sh"
+      ],
+      "follow_up": "M1-ADV: isolated trusted runner + authenticated attestations for evidence production."
+    },
+    {
+      "id": "commit:60687a0b81e48191b15f366c267d0781",
+      "short_id": "60687a0b81e48191",
+      "criticality": "medium",
+      "title": "Rubric command pin accepts any make invocation",
+      "source_locations": [
+        {
+          "path": "scripts/verify-ci-rubric-enforced.sh",
+          "start_line": 162,
+          "end_line": 181
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Rubric command-pin guard is a CI gate rule; changing what the guard accepts is a governance change outside this assignment.",
+      "evidence": [
+        "scripts/verify-ci-rubric-enforced.sh:162-181"
+      ],
+      "follow_up": "M1-ADV owns gate-guard hardening."
+    },
+    {
+      "id": "commit:ce1fbbffe3ec81919e5c0e5362c9a34a",
+      "short_id": "ce1fbbffe3ec8191",
+      "criticality": "medium",
+      "title": "False conjunct can disable the required CI evidence gate",
+      "source_locations": [
+        {
+          "path": "scripts/verify-ci-trigger-parity.sh",
+          "start_line": 324,
+          "end_line": 342
+        },
+        {
+          "path": "scripts/verify-ci-rubric-enforced.sh",
+          "start_line": 131,
+          "end_line": 136
+        },
+        {
+          "path": "scripts/test-verify-ci-trigger-parity.sh",
+          "start_line": 208,
+          "end_line": 211
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Job-condition parser removal in the CI trigger-parity guard; governance surface, not a FaceTheory rendering/example surface.",
+      "evidence": [
+        "scripts/verify-ci-trigger-parity.sh:324-342",
+        "scripts/verify-ci-rubric-enforced.sh:131-136"
+      ],
+      "follow_up": "M1-ADV."
+    },
+    {
+      "id": "commit:12915629acfc81918f3625767fafd14c",
+      "short_id": "12915629acfc8191",
+      "criticality": "medium",
+      "title": "Mutable AppTheory branch is executed in pull-request CI",
+      "source_locations": [
+        {
+          "path": "github/workflows/examples-local.yml",
+          "start_line": 30,
+          "end_line": 34
+        },
+        {
+          "path": "scripts/local/lib/manifest.mjs",
+          "start_line": 315,
+          "end_line": 337
+        },
+        {
+          "path": "scripts/local/lib/apptheory.mjs",
+          "start_line": 115,
+          "end_line": 126
+        },
+        {
+          "path": "scripts/local/lib/apptheory.mjs",
+          "start_line": 320,
+          "end_line": 345
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "PR CI builds the mutable AppTheory staging tip; pinning the produced checkout is a CI/workflow decision owned by the governance milestone.",
+      "evidence": [
+        ".github/workflows/examples-local.yml:30-34",
+        "scripts/local/lib/apptheory.mjs:115-126"
+      ],
+      "follow_up": "M1-ADV: require checked-out HEAD == ledger producer commit."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_30dcc3c91a1b103bf10209aa",
+      "short_id": "occ_30dcc3c91a1b",
+      "criticality": "medium",
+      "title": "Unbounded query variants create persistent ISR regeneration and storage fan-out",
+      "source_locations": [
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 600,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 675,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 812,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 934,
+          "end_line": null
+        },
+        {
+          "path": "infra/apptheory-ssg-isr-site/src/ssr-handler.ts",
+          "start_line": 109,
+          "end_line": null
+        },
+        {
+          "path": "infra/apptheory-ssg-isr-site/test/__snapshots__/ssg-isr-site-stack.template.json",
+          "start_line": 1251,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (ISR key variance)",
+      "rationale": "Unverified in this milestone. The default ISR key does include every query name/value (ts/src/isr.ts default key), so a public caller can mint distinct cache identities; bounding that is a cache-key design decision with consumer impact, not an examples fix.",
+      "evidence": [
+        "ts/src/isr.ts:868-892 (defaultIsrCacheKey)"
+      ],
+      "follow_up": "Design pass: bound or normalize query variance in the default ISR key without breaking tenant-invariant semantics."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_43b9dfdef96da2726f3fc8e3",
+      "short_id": "occ_43b9dfdef96d",
+      "criticality": "medium",
+      "title": "Bare Pages dispatch validates an unrelated release tag but deploys the dispatch ref",
+      "source_locations": [
+        {
+          "path": ".github/workflows/pages.yml",
+          "start_line": 80,
+          "end_line": null
+        },
+        {
+          "path": ".github/workflows/pages.yml",
+          "start_line": 147,
+          "end_line": null
+        },
+        {
+          "path": ".github/workflows/pages.yml",
+          "start_line": 174,
+          "end_line": null
+        },
+        {
+          "path": ".github/workflows/pages.yml",
+          "start_line": 185,
+          "end_line": null
+        },
+        {
+          "path": ".github/workflows/pages.yml",
+          "start_line": 262,
+          "end_line": null
+        },
+        {
+          "path": ".github/workflows/pages.yml",
+          "start_line": 267,
+          "end_line": null
+        },
+        {
+          "path": "scripts/verify-pages-deploy-tag.sh",
+          "start_line": 41,
+          "end_line": null
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Pages workflow dispatch ref vs validated tag is CI workflow logic.",
+      "evidence": [
+        ".github/workflows/pages.yml:80,147,174"
+      ],
+      "follow_up": "M1-ADV."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_463ffc74a8b15abded186ebe",
+      "short_id": "occ_463ffc74a8b1",
+      "criticality": "medium",
+      "title": "Public attribute serialization permits attribute-name injection",
+      "source_locations": [
+        {
+          "path": "ts/src/html.ts",
+          "start_line": 33,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/head.ts",
+          "start_line": 692,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/types.ts",
+          "start_line": 32,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/index.ts",
+          "start_line": 54,
+          "end_line": null
+        }
+      ],
+      "disposition": "REFUTED_TESTED_SAFE",
+      "milestone": "M3-FT (no work needed)",
+      "rationale": "Current HEAD validates attribute names before emission: renderAttributes calls assertSafeAttributeName, which rejects anything outside /^[A-Za-z0-9_:.-]+$/, so whitespace/equals/quote delimiters cannot start an extra attribute. A regression test asserts the refusal and the byte-identical ordinary-name path.",
+      "evidence": [
+        "ts/src/html.ts:33-64 (assertSafeAttributeName, renderAttributes)",
+        "ts/test/unit/html.test.ts:37-60",
+        "ts/test/unit/html.test.ts:204-245 (document validator refuses inline handlers/styles)"
+      ],
+      "follow_up": "None."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_5f5740211bff8b58162d4196",
+      "short_id": "occ_5f5740211bff",
+      "criticality": "medium",
+      "title": "ISR shares cache entries across HTTP methods and request bodies",
+      "source_locations": [
+        {
+          "path": "ts/src/lambda-url.ts",
+          "start_line": 95,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/app.ts",
+          "start_line": 452,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/app.ts",
+          "start_line": 489,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 199,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 600,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 812,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (ISR request identity)",
+      "rationale": "Unverified in this milestone. The default ISR identity is path/query/tenant/request-variant based; whether method and body must participate is a contract question (a body-varying ISR Face is arguably a misuse, but the framework does not refuse it).",
+      "evidence": [
+        "ts/src/lambda-url.ts:95",
+        "ts/src/app.ts:452,489",
+        "ts/src/isr.ts:868-892"
+      ],
+      "follow_up": "Decide and enforce: refuse body-bearing methods on ISR Faces, or fold method/body into the ISR identity."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_6fc4635acdf5124093fff3fe",
+      "short_id": "occ_6fc4635acdf5",
+      "criticality": "medium",
+      "title": "Unresolved ISR tenant identities collide with a real tenant named default",
+      "source_locations": [
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 586,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 812,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 1419,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 1514,
+          "end_line": null
+        }
+      ],
+      "disposition": "REFUTED_TESTED_SAFE",
+      "milestone": "M3-FT (no work needed)",
+      "rationale": "An explicit tenantKey that resolves to empty does not fall back to the literal \"default\": the runtime throws rather than composing a shared partition, and unit tests assert the fail-closed status and zero store calls. The unimplemented case is the implicit default tenant (no tenantKey at all), where the route is tenant-invariant by construction and no tenant identity is read.",
+      "evidence": [
+        "ts/src/isr.ts:607-640 (tenant resolution + empty-tenant refusal)",
+        "ts/test/unit/isr.test.ts (explicit tenantKey resolving to null/undefined/\"\"/\"   \" fails closed for the default and custom cache keys)"
+      ],
+      "follow_up": "None in M3; the implicit-default naming collision is only reachable for tenant-invariant routes."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_735978c2b7da2363a37b56ec",
+      "short_id": "occ_735978c2b7da",
+      "criticality": "medium",
+      "title": "Svelte operator panels render executable provenance URLs",
+      "source_locations": [
+        {
+          "path": "ts/src/svelte/stitch-admin/HealthStatusPanel.svelte",
+          "start_line": 116,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/svelte/stitch-admin/HealthStatusPanel.svelte",
+          "start_line": 320,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/svelte/stitch-admin/VisibilityMatrix.svelte",
+          "start_line": 139,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/svelte/stitch-admin/VisibilityMatrix.svelte",
+          "start_line": 351,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/svelte/stitch-admin/VisibilityMatrix.svelte",
+          "start_line": 423,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/svelte/stitch-admin/MetadataBadgeGroup.svelte",
+          "start_line": 123,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (adapter parity)",
+      "rationale": "Unverified in this milestone. If Svelte operator panels bind caller-supplied provenance hrefs directly, they diverge from the safe-navigation policy the React surface applies; deciding whether provenance metadata is trusted-by-contract is a stitch-admin policy question that must land across all three adapters at once.",
+      "evidence": [
+        "ts/src/svelte/stitch-admin/HealthStatusPanel.svelte:116,320",
+        "ts/src/svelte/stitch-admin/VisibilityMatrix.svelte:139",
+        "ts/src/stitch-shell/safe-nav-href.ts"
+      ],
+      "follow_up": "Adapter-parity pass on provenance hrefs and breadcrumb navigation across React, Vue and Svelte."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_a35e3ae813a96d137a58d2bf",
+      "short_id": "occ_a35e3ae813a9",
+      "criticality": "medium",
+      "title": "Ambiguous Face routes are accepted and resolved by registration order",
+      "source_locations": [
+        {
+          "path": "ts/src/app.ts",
+          "start_line": 258,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/router.ts",
+          "start_line": 244,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/router.ts",
+          "start_line": 337,
+          "end_line": null
+        }
+      ],
+      "disposition": "REFUTED_TESTED_SAFE",
+      "milestone": "M3-FT (no work needed)",
+      "rationale": "Registration rejects equal-precedence overlapping Face patterns, not only exact duplicates: routePatternConflict returns \"ambiguous\" and createFaceApp fails closed with an \"ambiguous face routes\" error. Tests cover the face and resource variants.",
+      "evidence": [
+        "ts/src/router.ts:244-263 (routePatternConflict)",
+        "ts/src/app.ts:273-316",
+        "ts/test/unit/resource.test.ts:190-225",
+        "ts/test/unit/app.test.ts:1603-1613"
+      ],
+      "follow_up": "None."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_b4539d952a2efbb23df0246f",
+      "short_id": "occ_b4539d952a2e",
+      "criticality": "medium",
+      "title": "Vue and Svelte breadcrumb primitives emit unvalidated navigation schemes",
+      "source_locations": [
+        {
+          "path": "ts/src/vue/stitch-shell/page-frame.ts",
+          "start_line": 47,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/svelte/stitch-shell/Breadcrumb.svelte",
+          "start_line": 24,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/stitch-shell/safe-nav-href.ts",
+          "start_line": 9,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/stitch-shell/nav-types.ts",
+          "start_line": 26,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (adapter parity)",
+      "rationale": "Unverified in this milestone. React applies safeNavHref in its breadcrumb; if the Vue and Svelte breadcrumb primitives bind the path directly, a javascript:/data: destination would survive. Fixing it is an adapter-parity change across the three adapters, not an examples fix.",
+      "evidence": [
+        "ts/src/vue/stitch-shell/page-frame.ts:47",
+        "ts/src/svelte/stitch-shell/Breadcrumb.svelte:24",
+        "ts/src/stitch-shell/safe-nav-href.ts:9"
+      ],
+      "follow_up": "Adapter-parity pass: route every breadcrumb href through safeNavHref."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_b584bd16bba04e15afcb0f4b",
+      "short_id": "occ_b584bd16bba0",
+      "criticality": "medium",
+      "title": "Superseded ISR hydration sidecar URLs remain readable after regeneration",
+      "source_locations": [
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 588,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 620,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 977,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 1621,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/isr.ts",
+          "start_line": 1642,
+          "end_line": null
+        },
+        {
+          "path": "infra/apptheory-ssg-isr-site/src/stack.ts",
+          "start_line": 40,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (ISR sidecar lifetime)",
+      "rationale": "Unverified in this milestone. The ISR-owned hydration sidecar route reads a syntactically valid historical pointer without proving it belongs to the current metadata generation. The M3-FT fix (FT-4) binds the example-level strict-CSP sidecar to a session cookie; the ISR-owned sidecar route is a different surface and needs its own freshness rule.",
+      "evidence": [
+        "ts/src/isr.ts:588,620,977",
+        "docs/features (ISR sidecar)"
+      ],
+      "follow_up": "Require the requested sidecar pointer to match the committed metadata generation before serving."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_cba85e4d334e889be664c8ca",
+      "short_id": "occ_cba85e4d334e",
+      "criticality": "medium",
+      "title": "Strict-CSP document validation misses active attributes after quoted greater-than signs",
+      "source_locations": [
+        {
+          "path": "ts/src/security.ts",
+          "start_line": 311,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/security.ts",
+          "start_line": 334,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/app.ts",
+          "start_line": 1188,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/app.ts",
+          "start_line": 1268,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (strict-CSP scanner)",
+      "rationale": "Unverified in this milestone. If the strict-CSP start-tag scanner stops at a literal \">\" inside a quoted attribute value, later active attributes escape validation. Reproducing it needs a crafted document corpus, and any fix touches the CSP validator shared by every adapter.",
+      "evidence": [
+        "ts/src/security.ts:311,334",
+        "ts/src/app.ts:1188"
+      ],
+      "follow_up": "Quote-aware start-tag scanning plus a crafted corpus in security tests."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_eb7c0120da1191f4d5e78f1b",
+      "short_id": "occ_eb7c0120da11",
+      "criticality": "medium",
+      "title": "SPA navigation discards destination CSP before injecting fetched HTML",
+      "source_locations": [
+        {
+          "path": "ts/src/spa.ts",
+          "start_line": 194,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/spa.ts",
+          "start_line": 237,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/spa.ts",
+          "start_line": 309,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/spa.ts",
+          "start_line": 623,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/oac-form.ts",
+          "start_line": 442,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (SPA CSP)",
+      "rationale": "Unverified in this milestone. SPA navigation fetches same-origin HTML and injects it; whether the destination CSP must be enforced on the injected subtree is a SPA contract decision that affects every SPA consumer.",
+      "evidence": [
+        "ts/src/spa.ts:194,237,309"
+      ],
+      "follow_up": "Decide and document the SPA navigation CSP contract; enforce it in the managed controller."
+    },
+    {
+      "id": "commit:a6894eebbc188191bdeffdc6a24ec759",
+      "short_id": "a6894eebbc188191",
+      "criticality": "low",
+      "title": "Disabling pruning leaves retired hydration data public",
+      "source_locations": [
+        {
+          "path": "infra/apptheory-ssr-site/src/stack.ts",
+          "start_line": 62,
+          "end_line": 80
+        },
+        {
+          "path": "infra/apptheory-ssr-site/src/stack.ts",
+          "start_line": 85,
+          "end_line": 97
+        },
+        {
+          "path": "infra/apptheory-ssr-site/test/unit/ssr-site-stack.test.ts",
+          "start_line": 139,
+          "end_line": 155
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (infra stack)",
+      "rationale": "Infra stack behavior (BucketDeployment prune: false leaves retired hydration sidecars readable). Editing infra is outside this assignment write scope and the fix is a deployment lifecycle decision.",
+      "evidence": [
+        "infra/apptheory-ssr-site/src/stack.ts:62-97",
+        "infra/apptheory-ssr-site/test/unit/ssr-site-stack.test.ts:139-155"
+      ],
+      "follow_up": "Restore pruning or add a lifecycle rule/cleanup step for retired _facetheory/data objects."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_6f7c1aed6b0a69b45e09cde9",
+      "short_id": "occ_6f7c1aed6b0a",
+      "criticality": "low",
+      "title": "Published Vite development server buffers request bodies without a size limit",
+      "source_locations": [
+        {
+          "path": "ts/src/dev.ts",
+          "start_line": 101,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/dev.ts",
+          "start_line": 175,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/dev.ts",
+          "start_line": 282,
+          "end_line": null
+        },
+        {
+          "path": "ts/src/dev-cli.ts",
+          "start_line": 120,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (dev server)",
+      "rationale": "The published Vite development server concatenates the whole request body without a cap while allowing a non-loopback listen host. Not exercised or changed in this milestone.",
+      "evidence": [
+        "ts/src/dev.ts:101,175,282"
+      ],
+      "follow_up": "Bound request bodies in the dev server (shared limit with strictCsp.maxStreamingBodyBytes or a dev-specific cap)."
+    },
+    {
+      "id": "rf_wfr_3fb761f48f88b99056f54584e79d77f4881f2da454eb9bd31c9149b8dd571db9:wfo_30a798e4364bd0fc053f40f5033afdb1f6d18eab8b48ac31ef50cc4201e96b08:occ_76983edef828ff0e217e3cbf",
+      "short_id": "occ_76983edef828",
+      "criticality": "low",
+      "title": "Runnable local example servers bind wildcard interfaces while advertising localhost",
+      "source_locations": [
+        {
+          "path": "ts/examples/react-ssr-buffered/node-server.ts",
+          "start_line": 47,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/react-ssr-streaming/node-server.ts",
+          "start_line": 47,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vue-ssr-streaming/node-server.ts",
+          "start_line": 53,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/operator-visibility-react/node-server.ts",
+          "start_line": 53,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vite-ssr-react/node-server.ts",
+          "start_line": 108,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vite-ssr-vue/node-server.ts",
+          "start_line": 122,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vite-ssr-svelte/node-server.ts",
+          "start_line": 122,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vite-ssr-svelte-library/node-server.ts",
+          "start_line": 108,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vite-strict-csp-react/node-server.ts",
+          "start_line": 144,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vite-strict-csp-vue/node-server.ts",
+          "start_line": 142,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vite-strict-csp-svelte/node-server.ts",
+          "start_line": 144,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/spa-navigation/node-server.ts",
+          "start_line": 90,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/ssg-basic/serve-static.ts",
+          "start_line": 79,
+          "end_line": null
+        },
+        {
+          "path": "ts/examples/vue-ssg/serve-static.ts",
+          "start_line": 85,
+          "end_line": null
+        }
+      ],
+      "disposition": "SCAN_OPEN_QUEUED",
+      "milestone": "post-M3 (examples scope)",
+      "rationale": "Example node servers that call listen(port) without a host bind the wildcard address while advertising localhost. It is an example-scope defect but outside the FT-1..FT-5 / examples-lint finding set this assignment authorizes, so it is recorded for the next examples wave rather than fixed here.",
+      "evidence": [
+        "ts/examples/react-ssr-buffered/node-server.ts:47",
+        "ts/examples/react-ssr-streaming/node-server.ts:47",
+        "ts/examples/vue-ssr-streaming/node-server.ts:53"
+      ],
+      "follow_up": "Bind every runnable example server to 127.0.0.1 explicitly and assert it in the harness."
+    },
+    {
+      "id": "commit:f8bc0321e0648191a6995da4484897b9",
+      "short_id": "f8bc0321e0648191",
+      "criticality": "informational",
+      "title": "Release guard accepts conditions that skip review checks",
+      "source_locations": [
+        {
+          "path": "scripts/verify-release-pr-check-lane.sh",
+          "start_line": 171,
+          "end_line": 185
+        },
+        {
+          "path": "scripts/verify-release-pr-check-lane.sh",
+          "start_line": 533,
+          "end_line": 552
+        },
+        {
+          "path": "gov-infra/verifiers/gov-verify-rubric.sh",
+          "start_line": 469,
+          "end_line": 474
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Release guard condition parsing is CI governance.",
+      "evidence": [
+        "scripts/verify-release-pr-check-lane.sh:171-185,533-552"
+      ],
+      "follow_up": "M1-ADV."
+    },
+    {
+      "id": "commit:65fa6cf4d7908191be56b28afa42ff73",
+      "short_id": "65fa6cf4d7908191",
+      "criticality": "informational",
+      "title": "Unsupported review filter disables promotion workflow",
+      "source_locations": [
+        {
+          "path": "github/workflows/promotion-hygiene.yml",
+          "start_line": 51,
+          "end_line": 53
+        },
+        {
+          "path": "scripts/verify-ci-trigger-parity.sh",
+          "start_line": 393,
+          "end_line": 404
+        },
+        {
+          "path": "scripts/test-verify-ci-trigger-parity.sh",
+          "start_line": 293,
+          "end_line": 297
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "promotion-hygiene workflow trigger filters are CI governance.",
+      "evidence": [
+        ".github/workflows/promotion-hygiene.yml:51-53",
+        "scripts/verify-ci-trigger-parity.sh:393-404"
+      ],
+      "follow_up": "M1-ADV."
+    },
+    {
+      "id": "commit:ba293f9ce4a08191adc62b4a38a87896",
+      "short_id": "ba293f9ce4a08191",
+      "criticality": "informational",
+      "title": "Release PR synchronizer cannot read required check runs",
+      "source_locations": [
+        {
+          "path": "github/workflows/prerelease-pr.yml",
+          "start_line": 61,
+          "end_line": 70
+        },
+        {
+          "path": "github/workflows/release-pr.yml",
+          "start_line": 104,
+          "end_line": 113
+        },
+        {
+          "path": "scripts/sync-release-pr-checks.sh",
+          "start_line": 220,
+          "end_line": 227
+        },
+        {
+          "path": "scripts/sync-release-pr-checks.sh",
+          "start_line": 345,
+          "end_line": 393
+        },
+        {
+          "path": "scripts/verify-release-pr-check-lane.sh",
+          "start_line": 125,
+          "end_line": 141
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Release PR synchronizer permissions are CI governance.",
+      "evidence": [
+        ".github/workflows/prerelease-pr.yml:61-70",
+        ".github/workflows/release-pr.yml:104-113"
+      ],
+      "follow_up": "M1-ADV."
+    },
+    {
+      "id": "commit:89d853aad0648191bf0aefc524f198e9",
+      "short_id": "89d853aad0648191",
+      "criticality": "informational",
+      "title": "Release-notes allowlist test can fail for the wrong reason",
+      "source_locations": [
+        {
+          "path": "scripts/test-verify-ci-trigger-parity.sh",
+          "start_line": 30,
+          "end_line": 42
+        },
+        {
+          "path": "scripts/test-verify-ci-trigger-parity.sh",
+          "start_line": 92,
+          "end_line": 99
+        },
+        {
+          "path": "scripts/test-verify-ci-trigger-parity.sh",
+          "start_line": 208,
+          "end_line": 219
+        },
+        {
+          "path": "scripts/evidence/validation-gates.json",
+          "start_line": 85,
+          "end_line": 103
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Release-notes allowlist test quality is CI governance.",
+      "evidence": [
+        "scripts/test-verify-ci-trigger-parity.sh:30-42,92-99,208-219"
+      ],
+      "follow_up": "M1-ADV."
+    },
+    {
+      "id": "commit:04c565f4af3081919e028e9de2d3ba4f",
+      "short_id": "04c565f4af308191",
+      "criticality": "informational",
+      "title": "Generated starters have an unsatisfied CDK peer dependency",
+      "source_locations": [
+        {
+          "path": "ts/package.json",
+          "start_line": 290,
+          "end_line": 290
+        },
+        {
+          "path": "ts/package.json",
+          "start_line": 308,
+          "end_line": 314
+        },
+        {
+          "path": "ts/package-lock.json",
+          "start_line": 3708,
+          "end_line": 3720
+        },
+        {
+          "path": "ts/src/create-cli.ts",
+          "start_line": 241,
+          "end_line": 246
+        },
+        {
+          "path": "ts/src/create-templates/index.ts",
+          "start_line": 66,
+          "end_line": 74
+        },
+        {
+          "path": "ts/src/create-templates/index.ts",
+          "start_line": 111,
+          "end_line": 117
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Starter CDK peer-dependency skew is a release/CI dependency decision (the repository itself pins an override), not an example security invariant.",
+      "evidence": [
+        "ts/package.json:290,308-314",
+        "ts/package-lock.json:3708-3720"
+      ],
+      "follow_up": "M1-ADV or the dependency wave."
+    },
+    {
+      "id": "commit:00615deb80288191b06ba241b2233517",
+      "short_id": "00615deb80288191",
+      "criticality": "informational",
+      "title": "Rubric now always fails when executed as root",
+      "source_locations": [
+        {
+          "path": "gov-infra/verifiers/gov-verify-rubric.sh",
+          "start_line": 443,
+          "end_line": 446
+        },
+        {
+          "path": "scripts/test-theorycloud-subtree-destination.sh",
+          "start_line": 50,
+          "end_line": 59
+        },
+        {
+          "path": "Makefile",
+          "start_line": 97,
+          "end_line": 101
+        }
+      ],
+      "disposition": "ADVERSARY_LANE",
+      "milestone": "M1-ADV",
+      "rationale": "Rubric-as-root behavior is CI/governance (the root-run profile is a producer decision).",
+      "evidence": [
+        "gov-infra/verifiers/gov-verify-rubric.sh:443-446",
+        "scripts/test-theorycloud-subtree-destination.sh:50-59"
+      ],
+      "follow_up": "M1-ADV."
+    }
+  ]
+}

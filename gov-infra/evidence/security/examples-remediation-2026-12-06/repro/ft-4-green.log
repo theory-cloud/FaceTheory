@@ -1,0 +1,13 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_4_strict_csp_sidecar_session.test.ts
+# state: fixed
+✔ repro_FT-4: a sidecar token replayed without the session cookie is refused (359.840167ms)
+✔ repro_FT-4: every strict-CSP example binds the sidecar to the example session (1.57325ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 657.222875
+EXIT=0

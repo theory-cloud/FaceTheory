@@ -14,7 +14,7 @@ Use this guide for recurring setup, build, and runtime failures that already hav
 | `npm run ssg` exits with usage errors                                 | Missing or invalid CLI flags                                                                  | `docs/api-reference.md` and `ts/src/ssg-cli.ts`                          |
 | SSG build fails during page generation                                | Network access was attempted without opting in                                                | `buildSsgSite()` and SSG fetch guard behavior                            |
 | SSG build fails with dot-segment output errors                        | `generateStaticParams()` returned `.` / `..` path segments                                    | `ts/src/ssg.ts` path validation and route params                         |
-| ISR route returns a deterministic 500 when tenant headers are present | Known tenant boundary headers reached ISR without an explicit tenant/cache partition          | `docs/migration-guide.md` and `ts/src/isr.ts` tenant guard behavior      |
+| ISR route returns a deterministic 400 when tenant headers are present | Known tenant boundary headers reached ISR without an explicit tenant/cache partition          | `docs/migration-guide.md` and `ts/src/isr.ts` tenant guard behavior      |
 | ISR object keys look duplicated                                       | `S3HtmlStore.keyPrefix` and `htmlPointerPrefix` repeat the same prefix                        | `docs/core-patterns.md` and `docs/cdk/aws-deployment.md`                 |
 | React streaming misses late styles                                    | `styleStrategy: shell` was used where `all-ready` was needed                                  | `docs/core-patterns.md`                                                  |
 | Strict-CSP route fails before returning HTML                          | The route emitted inline hydration, inline styles/scripts, raw head, or unsafe body attrs     | `FaceRenderResult.csp` and `docs/core-patterns.md`                       |
@@ -63,12 +63,12 @@ For AppTheory/TableTheory alignment, make the app's `package.json` use the same 
 ```json
 {
   "dependencies": {
-    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.7.0/theory-cloud-apptheory-7.7.0.tgz",
-    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.0.1/theory-cloud-tabletheory-ts-7.0.1.tgz"
+    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz",
+    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz"
   },
   "overrides": {
     "@theory-cloud/apptheory": {
-      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.0.1/theory-cloud-tabletheory-ts-7.0.1.tgz"
+      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz"
     }
   }
 }
@@ -271,7 +271,8 @@ Cause:
 - FaceTheory detected a tenant boundary signal on an ISR route that has no explicit, trusted `tenantKey`. A custom
   `cacheKey` alone no longer exempts a tenant-scoped route. The runtime fails closed before cache lookup, regeneration
   lease acquisition, metadata writes, or HTML writes so tenant-specific HTML cannot fall into the shared default cache
-  partition.
+  partition. The response is `400 Bad Request` because the offending header arrived in the request, so the refusal is a
+  client error rather than a client-triggerable `500`.
 
 Solution:
 

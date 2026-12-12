@@ -11,6 +11,10 @@ import { JSDOM } from 'jsdom';
 
 import type { ViteManifest } from '@theory-cloud/facetheory';
 import { assertStrictCspDocument } from '../helpers/strict-csp.js';
+import {
+  EXAMPLE_HYDRATION_SESSION_COOKIE,
+  handleWithExampleHydrationSession,
+} from '../../examples/example-hydration-session.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -72,7 +76,10 @@ test(
     const serverMod = await import(pathToFileURL(serverEntryPath).href);
     const app = serverMod.createViteStrictCspVueExampleApp(manifest);
 
-    const resp = await app.handle({ method: 'GET', path: '/' });
+    const resp = await handleWithExampleHydrationSession(app, {
+      method: 'GET',
+      path: '/',
+    });
     assert.equal(resp.status, 200);
     assert.equal(resp.headers['content-security-policy']?.length, 1);
 
@@ -89,7 +96,18 @@ test(
     const dataUrl = extractHydrationHref(body);
     assert.match(dataUrl, /^\/_facetheory\/ssr-data\//);
 
-    const sidecarResp = await app.handle({ method: 'GET', path: dataUrl });
+    const setCookie = (resp.headers['set-cookie'] ?? []).find((value) =>
+      value.startsWith(`${EXAMPLE_HYDRATION_SESSION_COOKIE}=`),
+    );
+    assert.ok(setCookie, 'the document must establish the example hydration session');
+    const sessionCookie = setCookie.split(';')[0] as string;
+    const sessionValue = sessionCookie.slice(sessionCookie.indexOf('=') + 1);
+
+    const sidecarResp = await handleWithExampleHydrationSession(app, {
+      method: 'GET',
+      path: dataUrl,
+      cookies: { [EXAMPLE_HYDRATION_SESSION_COOKIE]: sessionValue },
+    });
     assert.equal(sidecarResp.status, 200);
     assert.equal(
       sidecarResp.headers['content-type']?.[0],

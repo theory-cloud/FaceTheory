@@ -9,22 +9,50 @@ fail() {
   exit 1
 }
 
-for workflow in .github/workflows/prerelease.yml .github/workflows/release.yml; do
+# Every assertion below is a *negative* one, and a negative assertion over a
+# path that cannot be read passes: `grep` exits 2 for a missing file, which an
+# `if` reads as "clean". It also has to match an invocation rather than a
+# mention, or a comment explaining why the script is not used would fail the
+# test -- a failure for the wrong reason proves nothing about the release path.
+#
+# The checks are therefore a function of a path, the shipped workflows are
+# checked through it, and the control block at the end runs it over fixtures:
+# an invocation must be refused, a comment-only mention must be accepted, and a
+# missing path must be refused.
+check_release_workflow() {
+  local workflow="$1"
+  local problems=0
+
+  if [[ ! -f "${workflow}" ]]; then
+    echo "${workflow}: unreadable, so its release-path assertions would pass for the wrong reason" >&2
+    return 1
+  fi
   if grep -Fq -- '--notes-file' "${workflow}"; then
-    fail "${workflow} must not overwrite Release Please/GitHub-generated changelog notes with --notes-file"
+    echo "${workflow} must not overwrite Release Please/GitHub-generated changelog notes with --notes-file" >&2
+    problems=$((problems + 1))
   fi
-  if grep -Fq 'render-release-notes.sh' "${workflow}"; then
-    fail "${workflow} must not render static release notes in the publication path"
+  if grep -Eq '^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]*)?(bash[[:space:]]+|sh[[:space:]]+|\./)?scripts/render-release-notes\.sh([[:space:]]|$)' "${workflow}"; then
+    echo "${workflow} must not render static release notes in the publication path" >&2
+    problems=$((problems + 1))
   fi
-  if grep -Fq 'RELEASE_NOTES.md' "${workflow}"; then
-    fail "${workflow} must not shuttle static RELEASE_NOTES.md artifacts into publication"
+  if grep -Eq '^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]*)?(bash[[:space:]]+|sh[[:space:]]+|\./)?[^#]*RELEASE_NOTES\.md' "${workflow}"; then
+    echo "${workflow} must not shuttle static RELEASE_NOTES.md artifacts into publication" >&2
+    problems=$((problems + 1))
   fi
-  if grep -Fq 'make rubric' "${workflow}"; then
-    fail "${workflow} release build/publish paths must not run the full rubric"
+  if grep -Eq '^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]*)?[^#]*(make[[:space:]]+rubric|gov-verify-rubric\.sh)' "${workflow}"; then
+    echo "${workflow} release build/publish paths must not run the full rubric" >&2
+    problems=$((problems + 1))
   fi
-  if grep -Fq 'scripts/verify-deterministic-builds.sh' "${workflow}"; then
-    fail "${workflow} release build/publish paths must not run deterministic-build verification"
+  if grep -Eq '^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]*)?[^#]*scripts/verify-deterministic-builds\.sh' "${workflow}"; then
+    echo "${workflow} release build/publish paths must not run deterministic-build verification" >&2
+    problems=$((problems + 1))
   fi
+  [[ ${problems} -eq 0 ]]
+}
+
+for workflow in .github/workflows/prerelease.yml .github/workflows/release.yml; do
+  check_release_workflow "${workflow}" ||
+    fail "${workflow}: the release path must not render or shuttle static release notes"
 done
 
 if grep -R -Fq 'secrets.GITHUB_TOKEN' .github/workflows; then
@@ -460,5 +488,51 @@ trap 'rm -rf "${checkout_tmp}"' EXIT
     exit 1
   fi
 ) || fail "checkout-release-source.sh must detach immutable commits and reject mutable branches"
+
+# --- controls --------------------------------------------------------------
+# The assertions above are negative, so they need both directions to mean
+# anything: a fixture that invokes the renderer must be refused, a fixture that
+# only mentions it must be accepted, and an unreadable path must be refused
+# rather than pass.
+control_dir="$(mktemp -d)"
+trap 'rm -rf "${control_dir}"' EXIT
+
+cat >"${control_dir}/invokes.yml" <<'YAML'
+jobs:
+  publish:
+    steps:
+      - run: |
+          bash scripts/render-release-notes.sh v1.2.3
+YAML
+if check_release_workflow "${control_dir}/invokes.yml" 2>/dev/null; then
+  fail "a workflow that invokes the static-notes renderer must be refused"
+fi
+
+cat >"${control_dir}/mentions.yml" <<'YAML'
+jobs:
+  publish:
+    steps:
+      - name: Generate notes
+        # scripts/render-release-notes.sh is deliberately not used here: GitHub
+        # generates the notes from Release Please's changelog.
+        run: |
+          bash scripts/publish-draft-release-assets.sh
+YAML
+check_release_workflow "${control_dir}/mentions.yml" ||
+  fail "a workflow that only mentions the renderer in a comment must be accepted"
+
+if check_release_workflow "${control_dir}/absent.yml" 2>/dev/null; then
+  fail "an unreadable release path must be refused, not read as clean"
+fi
+
+cat >"${control_dir}/notes-file.yml" <<'YAML'
+jobs:
+  publish:
+    steps:
+      - run: gh release create v1.2.3 --notes-file RELEASE_NOTES.md
+YAML
+if check_release_workflow "${control_dir}/notes-file.yml" 2>/dev/null; then
+  fail "a workflow that shuttles a static notes file must be refused"
+fi
 
 echo "test-release-workflow-changelog-preservation: PASS"

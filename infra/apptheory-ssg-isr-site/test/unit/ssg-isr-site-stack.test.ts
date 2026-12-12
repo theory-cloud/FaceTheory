@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +12,10 @@ import {
 } from '@theory-cloud/tabletheory-ts/facetheory';
 
 import { FaceTheoryAppTheorySsgIsrSiteStack } from '../../src/stack.js';
+import {
+  ensureFaceTheoryDist,
+  snapshotTextForComparison,
+} from '../support/bundle.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -177,17 +180,11 @@ function findDynamoTable(
   return entry[1].Properties ?? {};
 }
 
-function buildFaceTheoryDist(): void {
-  const repoRoot = path.resolve(__dirname, '../../../..');
-  execFileSync('npm', ['--prefix', path.resolve(repoRoot, 'ts'), 'run', 'build'], {
-    stdio: 'inherit',
-  });
-}
-
 test('H3: SSG+ISR stack synth is snapshotted', async () => {
   // NodejsFunction bundles the SSR handler, which imports FaceTheory from ts/dist.
-  // Ensure dist exists so synth is deterministic and succeeds in clean checkouts.
-  buildFaceTheoryDist();
+  // `ensureFaceTheoryDist` is the suite-wide precondition (see test/support/bundle.ts);
+  // it is idempotent, so naming it here keeps this test runnable on its own.
+  ensureFaceTheoryDist();
 
   const app = new App();
   const stack = new FaceTheoryAppTheorySsgIsrSiteStack(app, 'FaceTheoryAppTheorySsgIsrSite');
@@ -277,14 +274,16 @@ test('H3: SSG+ISR stack synth is snapshotted', async () => {
   );
   assert.equal(
     ssgSidecarDeployment.Prune,
-    false,
-    'the sidecar deployment shares the assets bucket with other deployments and must not prune',
+    true,
+    'the sidecar deployment owns the _facetheory/data prefix, so it retires sidecars of pages it no longer ships',
   );
 
   // The manifest deployment writes the Vite manifest at the assets bucket root.
   // CDK's prune runs `s3 sync --delete` over the destination prefix, so pruning
   // at the root would delete the `assets/*` and `_facetheory/data/*` objects the
-  // other deployments placed. Only the prefix-scoped assets deployment may prune.
+  // other deployments placed. Only a deployment scoped to a prefix it owns alone
+  // may prune, which is why the root deployment and the shared `isr/` prefix
+  // deployment never do.
   const immutableAssetsDeployment = findBucketDeployment(
     template,
     'AssetsDeploymentImmutableCustomResource',
@@ -405,7 +404,14 @@ test('H3: SSG+ISR stack synth is snapshotted', async () => {
     'AppTheorySsrSite should echo request IDs on viewer responses',
   );
 
-  const actual = `${JSON.stringify(template, null, 2)}\n`;
+  // The one value a committed snapshot does not pin: the content hash of the
+  // bundle this checkout just built. Everything else in the template is exact.
+  const { text: actual, masked } = snapshotTextForComparison(template);
+  assert.equal(
+    masked.length,
+    1,
+    `exactly one locally built bundle key is masked, got ${JSON.stringify(masked)}`,
+  );
 
   const snapshotDir = path.resolve('test/__snapshots__');
   const snapshotFile = path.resolve(snapshotDir, 'ssg-isr-site-stack.template.json');

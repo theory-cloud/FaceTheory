@@ -10,6 +10,8 @@ import {
   assertMatch,
   assertNotIncludes,
   assertNotMatch,
+  readLog,
+  waitForLogLine,
 } from './runtime.mjs';
 import {
   assertIncrementalStream,
@@ -40,22 +42,51 @@ const STRICT_CSP_ROW_PROFILES = {
   'vite-strict-csp-vue': { label: 'Vue', marker: 'strict-csp-vue' },
 };
 
+// FT-1: the streaming examples serve inert documents. The policy is repeated
+// here on purpose - each row asserts the exact policy the example emits, so a
+// drift between the two fails the row instead of passing silently.
+const EXAMPLE_HYDRATION_SESSION_COOKIE = 'facetheory_example_hydration_session';
+
+const EXAMPLE_DOCUMENT_CSP =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 const HANDLER_PROFILES = {
   facetheory: {
     rootBody:
       '<!doctype html><html lang="en"><head><title>FaceTheory</title></head><body><h1>hello (streaming)</h1><!-- streamed:tail --></body></html>',
     catchAllBody:
-      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  "path": "/anything",\n  "proxy": "anything"\n}</pre></body></html>',
+      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  &quot;path&quot;: &quot;/anything&quot;,\n  &quot;proxy&quot;: &quot;anything&quot;\n}</pre></body></html>',
     refusal: 'none',
   },
   apptheory: {
     rootBody:
       '<!doctype html><html lang="en"><head><title>FaceTheory (AppTheory)</title></head><body><h1>hello (streaming)</h1><!-- streamed:tail --></body></html>',
     catchAllBody:
-      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  "path": "/anything",\n  "proxy": "anything"\n}</pre></body></html>',
+      '<!doctype html><html lang="en"><head><title>Catch-all</title></head><body><pre>{\n  &quot;path&quot;: &quot;/anything&quot;,\n  &quot;proxy&quot;: &quot;anything&quot;\n}</pre></body></html>',
     refusal: '405',
   },
 };
+
+/**
+ * Reads the example-only session cookie a node example prints at startup. The
+ * examples never accept an unauthenticated control-plane request, so their rows
+ * need the positive-control credential the process reports.
+ *
+ * The line is *awaited*, not read: a port that accepts connections says nothing
+ * about whether the `listen` callback that prints the cookie has run, and nothing
+ * about whether the pipe and write stream behind it have flushed. Reading at that
+ * moment fails occasionally with a log holding only the listening line — a harness
+ * race, not an example defect — so the row waits for the line it needs, and a line
+ * that never arrives (or a process that exits first) still fails with the log.
+ */
+async function exampleCookieFromLog({ logPath, child, prefix }) {
+  const line = await waitForLogLine({ logPath, child, prefix });
+  const pair = line.slice(prefix.length).split(';')[0].trim();
+  if (!pair || !pair.includes('=')) {
+    throw new RunError(`the runner log reported an unusable cookie for "${prefix}"`);
+  }
+  return pair;
+}
 
 function html(response) {
   return response.body;
@@ -123,6 +154,23 @@ async function fetchAsset(request, assetPath, expectedType, label) {
 }
 
 
+/**
+ * The strict-CSP examples bind their hydration sidecar to a per-visitor session
+ * cookie, so a row has to replay the cookie the document set. A client without
+ * it cannot read the sidecar at all - that is the FT-4 property under test.
+ */
+function hydrationSessionCookie(response) {
+  const raw = response.headers['set-cookie'];
+  const values = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  const cookie = values
+    .map((value) => String(value))
+    .find((value) => value.startsWith(`${EXAMPLE_HYDRATION_SESSION_COOKIE}=`));
+  if (!cookie) {
+    throw new RunError('the strict-CSP document did not set the example hydration session cookie');
+  }
+  return cookie.split(';')[0];
+}
+
 async function runStrictCsp(request, label, marker) {
   const response = await request('/');
   const body = expectOk(response, `strict CSP ${label} page`);
@@ -132,18 +180,29 @@ async function runStrictCsp(request, label, marker) {
   assertIncludes(body, `content="${marker}" name="example"`, `strict CSP ${label} marker`);
   assertIncludes(body, 'rel="stylesheet"', `strict CSP ${label} external CSS`);
   assertIncludes(body, 'type="module"', `strict CSP ${label} module bootstrap`);
+  const cookie = hydrationSessionCookie(response);
+  const client = (path) => request(path, { headers: { cookie } });
   const sidecarPath = extractFirst(body, /\/_facetheory\/ssr-data\/[^"']+/, `strict CSP ${label} sidecar`);
-  const sidecar = await request(sidecarPath);
+
+  const sidecar = await client(sidecarPath);
   assertEqual(sidecar.status, 200, `strict CSP ${label} sidecar status`);
   assertHeader(sidecar.headers, 'content-type', /^application\/json; charset=utf-8$/);
   assertHeader(sidecar.headers, 'cache-control', 'no-store');
   assertIncludes(sidecar.body, '"page":"home"', `strict CSP ${label} sidecar payload`);
+
+  // FT-4: the same URL replayed by a client without the initiating session is
+  // refused, so a leaked URL is not a bearer credential.
+  const replayed = await request(sidecarPath);
+  assertEqual(replayed.status, 404, `strict CSP ${label} sidecar replay without the session cookie`);
+  assertNotIncludes(replayed.body, '"page":"home"', `strict CSP ${label} replay payload`);
+
   expectNotFound(await request('/missing-route'), `strict CSP ${label} missing route`);
   return {
-    detail: `strict CSP header without unsafe sources, no inline script/style, external assets, sidecar served no-store; 404 refusal`,
+    detail: `strict CSP header without unsafe sources, no inline script/style, external assets, sidecar served no-store to the initiating session and refused (404) to a cookieless replay; 404 refusal`,
     sidecarPath,
     sidecarBody: sidecar.body,
     pageBody: body,
+    cookie,
   };
 }
 
@@ -296,19 +355,46 @@ export const RUNNERS = {
     return { detail: `build-time Vue pages for / and /products/{slug}; served ${css}; missing route 404` };
   },
 
-  'operator-visibility-react': async ({ request }) => {
-    const response = await request('/');
+  'operator-visibility-react': async ({ request, logPath, child }) => {
+    const operatorCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example operator session cookie: ',
+    });
+    const viewerCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example viewer session cookie: ',
+    });
+
+    // FT-3: no anonymous caller may receive an authorized guard, and an
+    // authenticated-but-unauthorized principal is refused differently.
+    const anonymous = await request('/');
+    assertEqual(anonymous.status, 401, 'operator visibility anonymous status');
+    assertHeader(anonymous.headers, 'cache-control', 'no-store');
+    assertIncludes(anonymous.body, 'data-operator-guard-state="unauthorized"', 'operator visibility anonymous guard');
+    assertNotIncludes(anonymous.body, 'data-operator-guard-state="authorized"', 'operator visibility anonymous must not be authorized');
+    assertNotIncludes(anonymous.body, 'corr_example_visibility_001', 'operator visibility anonymous payload');
+
+    const viewer = await request('/', { headers: { cookie: viewerCookie } });
+    assertEqual(viewer.status, 403, 'operator visibility viewer status');
+    assertNotIncludes(viewer.body, 'corr_example_visibility_001', 'operator visibility viewer payload');
+
+    const response = await request('/', { headers: { cookie: operatorCookie } });
     const body = expectOk(response, 'operator visibility page');
     assertHeader(response.headers, 'cache-control', 'no-store');
     assertIncludes(body, 'data-example="operator-visibility-react"', 'operator visibility example marker');
     assertIncludes(body, 'data-source="facetheory-load"', 'operator visibility load source');
     assertIncludes(body, 'data-snapshot-at=', 'operator visibility snapshot');
+    assertIncludes(body, 'data-operator-guard-state="authorized"', 'operator visibility authorized guard');
     assertIncludes(body, 'matrix', 'operator visibility matrix');
     assertIncludes(body, 'guard', 'operator visibility guard');
     assertIncludes(body, 'authority', 'operator visibility authority');
     assertIncludes(body, 'confidence', 'operator visibility confidence');
-    expectNotFound(await request('/missing-route'), 'operator visibility missing route');
-    return { detail: 'deterministic dashboard from the real React Face; no-store header; route 404 refusal' };
+    expectNotFound(await request('/missing-route', { headers: { cookie: operatorCookie } }), 'operator visibility missing route');
+    return {
+      detail: 'anonymous 401 with an unauthorized guard and no operator payload, viewer 403, operator 200 deterministic dashboard from the real React Face; no-store header; route 404 refusal',
+    };
   },
 
   'spa-navigation': async ({ request }) => {
@@ -360,10 +446,36 @@ export const RUNNERS = {
     };
   },
 
-  'control-plane-preset': async ({ request, row }) => {
+  'control-plane-preset': async ({ request, row, logPath, child }) => {
     const mode = row.expect?.mode ?? 'relaxed';
     const delivery = row.expect?.delivery ?? 'client-fill';
-    const response = await request('/');
+    const operatorCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example operator session cookie: ',
+    });
+    const viewerCookie = await exampleCookieFromLog({
+      logPath,
+      child,
+      prefix: 'example viewer session cookie: ',
+    });
+    const operatorHeaders = { cookie: operatorCookie };
+    const viewerHeaders = { cookie: viewerCookie };
+
+    // FT-2: the gate is the curriculum, so the row proves the refusal before it
+    // proves the journey. Anonymous: 401 and no section data. Authenticated but
+    // unauthorized (viewer): 403 and no section data.
+    const anonymous = await request('/');
+    assertEqual(anonymous.status, 401, `control-plane preset ${mode}/${delivery} anonymous status`);
+    assertNotIncludes(anonymous.body, 'bounded agents loaded', 'anonymous shell must not carry section data');
+    const anonymousSection = await request('/_facetheory/control-plane/sections/root-0/agents');
+    assertEqual(anonymousSection.status, 401, 'control-plane anonymous section status');
+    assertNotIncludes(anonymousSection.body, 'bounded agents loaded', 'anonymous section must not carry data');
+    const viewer = await request('/', { headers: viewerHeaders });
+    assertEqual(viewer.status, 403, 'control-plane viewer status');
+    assertNotIncludes(viewer.body, 'bounded agents loaded', 'viewer shell must not carry section data');
+
+    const response = await request('/', { headers: operatorHeaders });
     const body = expectOk(response, `control-plane preset ${mode}/${delivery}`);
     assertIncludes(body, 'Theory Cloud control-plane preset', 'control-plane preset shell');
     assertIncludes(body, 'data-facetheory-control-plane', 'control-plane body marker');
@@ -380,7 +492,9 @@ export const RUNNERS = {
 
     if (delivery === 'client-fill') {
       assertNotIncludes(body, 'bounded agents loaded', 'client-fill initial shell must not contain section data');
-      const section = await request('/_facetheory/control-plane/sections/root-0/agents');
+      const section = await request('/_facetheory/control-plane/sections/root-0/agents', {
+        headers: operatorHeaders,
+      });
       assertEqual(section.status, 200, 'control-plane section status');
       assertIncludes(section.body, 'bounded agents loaded', 'control-plane section payload');
     } else {
@@ -391,9 +505,11 @@ export const RUNNERS = {
     assertEqual(asset.status, 200, 'control-plane bootstrap HEAD status');
     assertHeader(asset.headers, 'content-type', 'text/javascript; charset=utf-8');
     assertHeader(asset.headers, 'x-content-type-options', 'nosniff');
-    expectNotFound(await request('/missing-route'), 'control-plane missing route');
+    expectNotFound(await request('/missing-route', { headers: operatorHeaders }), 'control-plane missing route');
     return {
-      detail: `${mode}/${delivery}: ${delivery === 'client-fill' ? 'section fetched' : 'section streamed'}, bootstrap HEAD served${mode === 'strict' ? ', strict CSP without inline sources' : ''}; 404 refusal`,
+      detail: `${mode}/${delivery}: anonymous 401, viewer 403, operator shell 200 with ${
+        delivery === 'client-fill' ? 'the section fetched' : 'the section streamed'
+      }${mode === 'strict' ? ', strict CSP without inline sources' : ''}; 404 refusal`,
     };
   },
 
@@ -418,6 +534,15 @@ export const RUNNERS = {
   },
 
   'isr-blocking': async ({ request }) => {
+    // FT-5: a tenant-boundary header on a tenant-invariant ISR Face is refused
+    // as a client error before any cache interaction.
+    for (const header of ['x-tenant-id', 'x-facetheory-tenant']) {
+      const refusal = await request('/news/home', { headers: { [header]: 'tenant-unconfigured' } });
+      assertEqual(refusal.status, 400, `isr-blocking unconfigured ${header} status`);
+      assertIncludes(refusal.body, 'Bad Request', `isr-blocking unconfigured ${header} body`);
+      assertNotIncludes(refusal.body, 'Internal Server Error', `isr-blocking unconfigured ${header} must not be a server error`);
+    }
+
     const first = await request('/news/home');
     const firstBody = expectOk(first, 'isr-blocking first request');
     assertHeader(first.headers, 'x-facetheory-isr', 'miss');
@@ -429,11 +554,20 @@ export const RUNNERS = {
     assertHeader(second.headers, 'x-facetheory-isr', 'hit');
     assertEqual(second.body, first.body, 'isr-blocking hit bytes');
     expectNotFound(await request('/'), 'isr-blocking missing route');
-    return { detail: 'in-memory ISR: first request miss and generation, second hit with identical bytes; route 404 refusal' };
+    return {
+      detail: 'in-memory ISR: tenant-boundary headers refused with 400 before any cache interaction, first request miss and generation, second hit with identical bytes; route 404 refusal',
+    };
   },
 
   'isr-real-storage': async ({ row, root, request, storage }) => {
     if (!storage) throw new RunError(`${row.id}: no local storage context`);
+    // FT-5: the same refusal holds against the real stores, and it must not
+    // create a cache object or a metadata item.
+    for (const header of ['x-tenant-id', 'x-facetheory-tenant']) {
+      const refusal = await request('/news/home', { headers: { [header]: 'tenant-unconfigured' } });
+      assertEqual(refusal.status, 400, `${row.id} unconfigured ${header} status`);
+      assertIncludes(refusal.body, 'Bad Request', `${row.id} unconfigured ${header} body`);
+    }
     const first = await request('/news/home');
     const firstBody = expectOk(first, `${row.id} first request`);
     assertHeader(first.headers, 'x-facetheory-isr', 'miss');
@@ -530,6 +664,7 @@ export const RUNNERS = {
     const profile = STRICT_CSP_ROW_PROFILES[name];
     if (!profile) throw new RunError(`${row.id}: unknown strict-CSP example ${name}`);
     const first = await runStrictCsp(request, profile.label, profile.marker);
+    const firstClient = (path) => request(path, { headers: { cookie: first.cookie } });
 
     const secondPage = await request('/');
     const secondBody = expectOk(secondPage, `${row.id} second page`);
@@ -538,14 +673,17 @@ export const RUNNERS = {
       /\/_facetheory\/ssr-data\/[^"']+/,
       `${row.id} second sidecar`,
     );
-    const secondSidecar = await request(secondSidecarPath);
+    const secondCookie = hydrationSessionCookie(secondPage);
+    const secondSidecar = await request(secondSidecarPath, {
+      headers: { cookie: secondCookie },
+    });
     assertEqual(secondSidecar.status, 200, `${row.id} second sidecar status`);
     assertEqual(
       secondSidecar.body,
       first.sidecarBody,
       `${row.id} two renders wrote identical sidecar payloads`,
     );
-    const reread = await request(first.sidecarPath);
+    const reread = await firstClient(first.sidecarPath);
     assertEqual(reread.status, 200, `${row.id} sidecar reread status`);
     assertEqual(reread.body, first.sidecarBody, `${row.id} stored sidecar reread bytes`);
 
@@ -730,6 +868,45 @@ export const RUNNERS = {
       assertEqual(catchResult.statusCode, 200, `${row.id} GET /anything status`);
       assertEqual(lambdaHeader(catchResult, 'content-type'), 'text/html; charset=utf-8', `${row.id} GET /anything content-type`);
       assertEqual(catchResult.body, profile.catchAllBody, `${row.id} GET /anything body`);
+      assertEqual(
+        lambdaHeader(rootResult, 'content-security-policy'),
+        EXAMPLE_DOCUMENT_CSP,
+        `${row.id} GET / CSP`,
+      );
+      assertEqual(
+        lambdaHeader(catchResult, 'content-security-policy'),
+        EXAMPLE_DOCUMENT_CSP,
+        `${row.id} GET /anything CSP`,
+      );
+
+      // FT-1: markup supplied in a Lambda event `rawPath` arrives inert, and a
+      // control character in the path is a deliberate client error.
+      const markupEvent = functionUrlEvent({
+        rowId: row.id,
+        path: '/<svg/onload=alert(1)>ADVPROBE',
+      });
+      const markupResult = (await invoke(markupEvent)).result;
+      assertProxyResult(markupResult, `${row.id} GET markup path`);
+      assertEqual(markupResult.statusCode, 200, `${row.id} GET markup path status`);
+      assertNotIncludes(markupResult.body, '<svg', `${row.id} GET markup reflected element`);
+      assertIncludes(
+        markupResult.body,
+        '&lt;svg/onload=alert(1)&gt;ADVPROBE',
+        `${row.id} GET markup escaped text`,
+      );
+      assertEqual(
+        lambdaHeader(markupResult, 'content-security-policy'),
+        EXAMPLE_DOCUMENT_CSP,
+        `${row.id} GET markup path CSP`,
+      );
+
+      const controlEvent = functionUrlEvent({
+        rowId: row.id,
+        path: '/reports/\u0000home',
+      });
+      const controlResult = (await invoke(controlEvent)).result;
+      assertProxyResult(controlResult, `${row.id} GET control path`);
+      assertEqual(controlResult.statusCode, 400, `${row.id} GET control path status`);
 
       const postEvent = functionUrlEvent({ rowId: row.id, method: 'POST', body: 'hello' });
       const postResult = (await invoke(postEvent)).result;
@@ -745,11 +922,11 @@ export const RUNNERS = {
 
       if (profile.refusal === '405') {
         return {
-          detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail}, catch-all proxy and the 405 method refusal`,
+          detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail}, catch-all proxy with inert escaped markup and the FT-1 policy, control-character path 400 and the 405 method refusal`,
         };
       }
       return {
-        detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail} and catch-all proxy; this example has no refusal path (POST is method-agnostic)`,
+        detail: `real handler in the official Lambda Node image via apptheory-local; incremental streaming body${streamDetail} and catch-all proxy with inert escaped markup and the FT-1 policy, control-character path 400; this example has no refusal path (POST is method-agnostic)`,
       };
     } finally {
       await session.close();

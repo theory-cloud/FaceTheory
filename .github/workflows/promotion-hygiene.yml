@@ -90,6 +90,9 @@ jobs:
   promotion-hygiene:
     name: promotion-hygiene
     runs-on: ubuntu-latest
+    # Deliberately stricter than the 10-minute ceiling every CI job carries: this
+    # job only reads a pull request and decides a lane, so it has no work that
+    # could legitimately take minutes.
     timeout-minutes: 5
     steps:
       - name: Bind a dispatched run to the generated release pull request head

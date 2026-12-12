@@ -174,6 +174,11 @@ export class TableTheoryIsrMetaStoreAdapter implements IsrMetaStore {
       htmlPointer: input.htmlPointer,
       generatedAtMs: input.generatedAt,
       revalidateSeconds: input.revalidateSeconds,
+      // TableTheory closes the generation by deleting the lease row only while the
+      // row is still unexpired, so the guard needs the clock the lease was acquired
+      // on. Without it, TableTheory compares a lease written from the ISR clock
+      // against its own wall clock and refuses every commit whenever the two differ.
+      ...(input.nowMs === undefined ? {} : { nowMs: input.nowMs }),
       ...(typeof input.etag === 'string' ? { etag: input.etag } : {}),
     });
   }

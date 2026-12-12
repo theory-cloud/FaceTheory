@@ -14,6 +14,10 @@ import { JSDOM } from 'jsdom';
 import type { FaceNavigationBootstrapModule } from '../../src/spa.js';
 import type { ViteManifest } from '../../src/vite.js';
 import {
+  EXAMPLE_HYDRATION_SESSION_COOKIE,
+  handleWithExampleHydrationSession,
+} from '../../examples/example-hydration-session.js';
+import {
   assertStrictCspDocument,
   createStrictCspFixtureFetch,
   exerciseStrictCspExternalNavigation,
@@ -184,6 +188,32 @@ function decodeBody(body: Uint8Array): string {
   return new TextDecoder().decode(body);
 }
 
+
+/**
+ * The strict-CSP examples bind the hydration sidecar to a per-visitor session, so
+ * every client in this journey - including a bare fetch, which keeps no cookie
+ * jar - has to replay the cookie the document set.
+ */
+function exampleSessionCookiePair(headers: Record<string, string[]>): string {
+  const values = headers['set-cookie'] ?? [];
+  const cookie = values.find((value) =>
+    String(value).startsWith(`${EXAMPLE_HYDRATION_SESSION_COOKIE}=`),
+  );
+  assert.ok(cookie, 'the document must establish the example hydration session');
+  return String(cookie).split(';')[0] as string;
+}
+
+function exampleSessionCookiePairFromHeader(value: string | null): string {
+  assert.ok(value, 'the document must set the example hydration session cookie');
+  const cookie = String(value)
+    .split(/,(?=[^;]+=)/)
+    .find((entry) =>
+      entry.trim().startsWith(`${EXAMPLE_HYDRATION_SESSION_COOKIE}=`),
+    );
+  assert.ok(cookie, 'the document must set the example hydration session cookie');
+  return String(cookie).split(';')[0]?.trim() as string;
+}
+
 test(
   'vite strict CSP svelte example: renders external assets and framework SSR hydration sidecars',
   { concurrency: false },
@@ -217,9 +247,13 @@ test(
     const serverMod = await import(pathToFileURL(serverEntryPath).href);
     const app = serverMod.createViteStrictCspSvelteExampleApp(manifest);
 
-    const resp = await app.handle({ method: 'GET', path: '/' });
+    const resp = await handleWithExampleHydrationSession(app, {
+      method: 'GET',
+      path: '/',
+    });
     assert.equal(resp.status, 200);
     assert.equal(resp.headers['content-security-policy']?.length, 1);
+    const sessionCookie = exampleSessionCookiePair(resp.headers);
 
     const body = decodeBody(resp.body as Uint8Array);
     assert.ok(body.includes('FaceTheory Strict CSP Svelte'));
@@ -234,8 +268,19 @@ test(
     const dataUrl = extractHydrationHref(body);
     assert.match(dataUrl, /^\/_facetheory\/ssr-data\//);
 
-    const sidecarResp = await app.handle({ method: 'GET', path: dataUrl });
+    const sidecarResp = await handleWithExampleHydrationSession(app, {
+      method: 'GET',
+      path: dataUrl,
+      cookies: {
+        [EXAMPLE_HYDRATION_SESSION_COOKIE]: sessionCookie.split('=')[1] as string,
+      },
+    });
     assert.equal(sidecarResp.status, 200);
+    const cookielessReplay = await handleWithExampleHydrationSession(app, {
+      method: 'GET',
+      path: dataUrl,
+    });
+    assert.equal(cookielessReplay.status, 404);
     assert.equal(
       sidecarResp.headers['content-type']?.[0],
       'application/json; charset=utf-8',
@@ -312,14 +357,21 @@ test(
 
       const healthyResp = await fetch(`http://127.0.0.1:${port}/`);
       assert.equal(healthyResp.status, 200);
+      const pageCookie = exampleSessionCookiePairFromHeader(
+        healthyResp.headers.get('set-cookie'),
+      );
       const healthyBody = await healthyResp.text();
       assert.match(healthyBody, /FaceTheory Strict CSP Svelte/);
       assert.equal(healthyBody.includes('/_facetheory/data/'), false);
 
       const dataUrl = extractHydrationHref(healthyBody);
       assert.match(dataUrl, /^\/_facetheory\/ssr-data\//);
-      const dataResp = await fetch(`http://127.0.0.1:${port}${dataUrl}`);
+      const dataResp = await fetch(`http://127.0.0.1:${port}${dataUrl}`, {
+        headers: { cookie: pageCookie },
+      });
       assert.equal(dataResp.status, 200);
+      const replayed = await fetch(`http://127.0.0.1:${port}${dataUrl}`);
+      assert.equal(replayed.status, 404);
       assert.equal(
         dataResp.headers.get('content-type'),
         'application/json; charset=utf-8',

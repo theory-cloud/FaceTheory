@@ -1,0 +1,4 @@
+$ make examples-lint
+node scripts/examples-lint/lint.mjs
+examples-lint: PASS (4 invariants, ts/examples)
+EXIT=0

@@ -111,6 +111,15 @@ export interface HtmlStoreReadResult {
 export interface HtmlStore {
   read: (key: string) => Promise<HtmlStoreReadResult | null>;
   write: (input: HtmlStoreWriteInput) => Promise<HtmlStoreWriteResult>;
+  /**
+   * Optional. Removes one object this runtime wrote. The runtime calls it to
+   * retire the generation a successful regeneration superseded: the previous
+   * HTML object and its hydration sidecar, and nothing else. A store that does
+   * not implement it keeps the old objects until the deployment's object
+   * lifecycle policy expires them; a throw is contained and never fails the
+   * regeneration that already committed.
+   */
+  delete?: (key: string) => Promise<void>;
 }
 
 /**
@@ -169,6 +178,15 @@ export interface CommitIsrGenerationInput {
   contentSecurityPolicy?: string | null;
   strictCspPolicy?: IsrCachedStrictCspPolicy | null;
   etag?: string | null;
+  /**
+   * Reading of the ISR clock (`FaceIsrOptions.now`) at commit time. This is the same
+   * clock the lease was acquired with (`TryAcquireIsrLeaseInput.nowMs`), so a store
+   * that refuses a commit whose lease window has already closed must compare against
+   * this value rather than re-reading a clock of its own: one lease is acquired and
+   * committed on one clock. Stores that do not evaluate lease expiry at commit time
+   * may ignore it.
+   */
+  nowMs?: number;
 }
 
 /**
@@ -379,6 +397,10 @@ export class InMemoryHtmlStore implements HtmlStore {
     });
     return { etag };
   }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
 }
 
 /**
@@ -509,6 +531,12 @@ export interface S3HtmlStoreClient {
     cacheControl?: string;
     metadata?: Record<string, string>;
   }) => Promise<{ etag?: string | null }>;
+  /**
+   * Optional. Deletes one object. A client that omits it makes `S3HtmlStore`
+   * refuse a delete, which the runtime contains and reports; it never fails a
+   * regeneration.
+   */
+  deleteObject?: (input: { bucket: string; key: string }) => Promise<void>;
 }
 
 /**
@@ -567,6 +595,18 @@ export class S3HtmlStore implements HtmlStore {
     };
   }
 
+  async delete(key: string): Promise<void> {
+    if (!this.client.deleteObject) {
+      throw new Error(
+        'FaceTheory S3HtmlStore cannot delete an ISR object: the S3 client does not implement deleteObject',
+      );
+    }
+    await this.client.deleteObject({
+      bucket: this.bucket,
+      key: this.objectKey(key),
+    });
+  }
+
   private objectKey(key: string): string {
     return this.keyPrefix.length > 0
       ? `${this.keyPrefix}${stripLeadingSlash(key)}`
@@ -582,7 +622,7 @@ export class S3HtmlStore implements HtmlStore {
 export function createIsrRuntime(options: FaceIsrOptions): IsrRuntime {
   const runtimeOptions = normalizeRuntimeOptions(options);
   const lastKnownRecords = new Map<string, IsrMetaRecord>();
-  const queryVariantKeysByRoute = new Map<string, Set<string>>();
+  const requestVariantKeysByRoute = new Map<string, Set<string>>();
   const rememberRecord = (record: IsrMetaRecord | null): void => {
     rememberLastKnownRecord(lastKnownRecords, record);
   };
@@ -671,24 +711,31 @@ export function createIsrRuntime(options: FaceIsrOptions): IsrRuntime {
         );
       }
 
-      if (
-        !allowQueryVariantCaching(
-          runtimeOptions,
-          queryVariantKeysByRoute,
-          input.routePattern,
-          cacheKey,
-          query,
-        )
-      ) {
-        emitIsrQueryVariantCapMetric(runtimeOptions, input);
-        return uncachedIsrResponse(await input.renderFresh());
-      }
-
       const guarded = isGuardedIsrRequest(
         runtimeOptions,
         input.ctx.request.headers,
         input.ctx.request.cookies,
       );
+
+      if (
+        !allowRequestVariantCaching(
+          runtimeOptions,
+          requestVariantKeysByRoute,
+          input.routePattern,
+          tenant,
+          input.ctx.params,
+          query,
+        )
+      ) {
+        emitIsrQueryVariantCapMetric(runtimeOptions, input);
+        const shared = await sharedVariantOnBudgetRefusal(
+          runtimeOptions,
+          cacheKey,
+          guarded,
+        );
+        if (shared) return shared;
+        return uncachedIsrResponse(await input.renderFresh());
+      }
 
       const currentNow = runtimeOptions.now();
       let existing: IsrMetaRecord | null;
@@ -1055,6 +1102,7 @@ async function regenerateAndCommit(
       revalidateSeconds,
       status: prepared.status,
       contentType: prepared.contentType,
+      nowMs: runtimeOptions.now(),
       ...(prepared.contentSecurityPolicy !== null
         ? { contentSecurityPolicy: prepared.contentSecurityPolicy }
         : {}),
@@ -1065,6 +1113,14 @@ async function regenerateAndCommit(
     });
 
     regenerationOutcome = 'success';
+
+    await deleteSupersededGeneration(
+      runtimeOptions,
+      input,
+      cacheKey,
+      staleRecord.htmlPointer,
+      htmlPointer,
+    );
 
     const committedRecord: IsrMetaRecord = {
       ...createDefaultMetaRecord(cacheKey, revalidateSeconds),
@@ -1125,7 +1181,7 @@ function emitIsrLeaseContentionMetric(
     name: 'facetheory.isr.lease_contention',
     value: 1,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       policy: runtimeOptions.lockContentionPolicy,
     },
@@ -1134,6 +1190,32 @@ function emitIsrLeaseContentionMetric(
 
 function normalizeIsrRequestMethod(value: string | undefined): string {
   return String(value ?? 'GET').trim().toUpperCase() || 'GET';
+}
+
+/**
+ * Method labels an ISR metric may carry. A request method is caller input, so a
+ * raw method in a metric tag is an unbounded tag value: one padding or case
+ * variant - or a long arbitrary string - per request would multiply every metric
+ * series. The label is normalized the same way the cache identity normalizes it
+ * (`GET`, `HEAD`, `POST`, …) and anything outside that bounded set collapses to
+ * `OTHER`, which is the useful signal ("not a method the cache represents")
+ * without the cardinality.
+ */
+const ISR_METRIC_METHOD_LABELS: ReadonlySet<string> = new Set([
+  'GET',
+  'HEAD',
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+  'OPTIONS',
+  'TRACE',
+  'CONNECT',
+]);
+
+function boundedIsrMethodLabel(value: string | undefined): string {
+  const method = normalizeIsrRequestMethod(value);
+  return ISR_METRIC_METHOD_LABELS.has(method) ? method : 'OTHER';
 }
 
 /**
@@ -1174,7 +1256,7 @@ function emitIsrBypassMetric(
     name: 'facetheory.isr.cache_bypass',
     value: 1,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       reason: method === 'GET' || method === 'HEAD' ? 'request-body' : 'method',
     },
@@ -1186,22 +1268,31 @@ function hasQuerySurface(query: Query): boolean {
 }
 
 /**
- * Admits a query-bearing cache key into the per-route variant budget. A key that
- * was already admitted keeps its cache behavior. Once the budget is exhausted, a
+ * Admits one request variant into the per-route variant budget. A variant that
+ * was already admitted keeps its cache behaviour. Once the budget is exhausted, a
  * new variant is not persisted, so a caller cannot force unbounded metadata
- * records, leases, and object-store writes by walking query strings; the request
- * still renders correct fresh output. Tracking is per runtime instance and
+ * records, leases, and object-store writes by walking query strings *or* path
+ * parameters; the request still renders correct fresh output, and a variant that
+ * another instance already persisted is still served from the shared cache (see
+ * `sharedVariantOnBudgetRefusal`). Tracking is per runtime instance and
  * digest-based, so the tracked set cannot grow past the configured cap.
+ *
+ * The digest covers the dimensions a caller walks - the route pattern, the
+ * tenant, the path parameters, and the query - and deliberately not the header or
+ * cookie dimensions, which are deployment-configured surfaces rather than
+ * something a caller can enumerate. A route with neither params nor query has
+ * exactly one cache entry, so it is admitted without consuming budget.
  */
-function allowQueryVariantCaching(
+function allowRequestVariantCaching(
   runtimeOptions: CreateIsrRuntimeOptions,
   trackedByRoute: Map<string, Set<string>>,
   routePattern: string,
-  cacheKey: string,
+  tenant: string,
+  params: Record<string, string>,
   query: Query,
 ): boolean {
   const limit = runtimeOptions.maxQueryVariantsPerRoute;
-  if (limit === 0 || !hasQuerySurface(query)) return true;
+  if (limit === 0 || !hasRequestVariantSurface(params, query)) return true;
 
   const route = normalizePath(routePattern);
   let tracked = trackedByRoute.get(route);
@@ -1210,11 +1301,138 @@ function allowQueryVariantCaching(
     trackedByRoute.set(route, tracked);
   }
 
-  const digest = cacheKeyDigest(cacheKey);
+  const digest = cacheKeyDigest(
+    requestVariantIdentity(route, tenant, params, query),
+  );
   if (tracked.has(digest)) return true;
   if (tracked.size >= limit) return false;
   tracked.add(digest);
   return true;
+}
+
+/** A route with neither path parameters nor a query has exactly one cache entry. */
+function hasRequestVariantSurface(
+  params: Record<string, string> | undefined,
+  query: Query,
+): boolean {
+  return Object.keys(params ?? {}).length > 0 || hasQuerySurface(query);
+}
+
+/**
+ * Canonical, order-independent identity of the variant dimensions a caller can
+ * walk. Two requests that differ only in headers or cookies share one identity, so
+ * the budget bounds persisted variants rather than every cache key.
+ */
+function requestVariantIdentity(
+  route: string,
+  tenant: string,
+  params: Record<string, string>,
+  query: Query,
+): string {
+  const sortedParams = Object.keys(params ?? {})
+    .sort()
+    .map((key) => [key, String(params[key] ?? '')]);
+  const sortedQuery = Object.keys(query ?? {})
+    .sort()
+    .map((key) => [key, [...(query[key] ?? [])].map(String)]);
+  return JSON.stringify([route, tenant, sortedParams, sortedQuery]);
+}
+
+/**
+ * Retires the generation a successful commit superseded: the previous HTML object
+ * and its hydration sidecar.
+ *
+ * Ownership is explicit and narrow. A key is deleted only when it sits directly
+ * under this commit's own generation directory — `<htmlPointerPrefix><cache-key
+ * digest>/<file>` — so no other cache key's objects, no other prefix, and no
+ * current object is ever touched. The sidecar base of a superseded pointer is both
+ * objects a generation owns; nothing else belongs to it.
+ *
+ * Best-effort by design: the commit already happened and the metadata record
+ * already points at the new generation, so a delete failure — including a store
+ * that does not implement `delete` — is reported through the observability hook
+ * and never fails the request. The deployment's object lifecycle policy stays the
+ * backstop for objects a failed delete leaves behind.
+ */
+async function deleteSupersededGeneration(
+  runtimeOptions: CreateIsrRuntimeOptions,
+  input: HandleIsrFaceInput,
+  cacheKey: string,
+  supersededHtmlPointer: string | null,
+  currentHtmlPointer: string,
+): Promise<void> {
+  const store = runtimeOptions.htmlStore;
+  if (typeof store.delete !== 'function') return;
+  if (!supersededHtmlPointer) return;
+  if (supersededHtmlPointer === currentHtmlPointer) return;
+
+  const generationDirectory = `${runtimeOptions.htmlPointerPrefix}${cacheKeyDigest(cacheKey)}/`;
+  for (const key of [
+    supersededHtmlPointer,
+    buildHydrationSidecarPointerFromHtmlPointer(supersededHtmlPointer),
+  ]) {
+    if (!isGenerationObjectKey(key, generationDirectory)) continue;
+    try {
+      await store.delete(key);
+    } catch (err) {
+      reportFaceError(runtimeOptions.observability, err, {
+        requestId: String(input.ctx.request.headers['x-request-id']?.[0] ?? ''),
+        method: boundedIsrMethodLabel(input.ctx.request.method),
+        path: input.ctx.request.path,
+        routePattern: input.routePattern,
+        mode: 'isr',
+        phase: 'isr-supersede',
+        status: null,
+        isrState: null,
+      });
+    }
+  }
+}
+
+/**
+ * Reports whether a key is one object directly inside a generation directory. The
+ * check is what makes deletion owned rather than prefix-blind: a key that escapes
+ * the directory, names a nested path, or resolves upward is not deleted.
+ */
+function isGenerationObjectKey(key: string, generationDirectory: string): boolean {
+  if (!key.startsWith(generationDirectory)) return false;
+  const relative = key.slice(generationDirectory.length);
+  if (relative.length === 0) return false;
+  if (relative.includes('/') || relative.includes('\\')) return false;
+  if (relative === '.' || relative === '..' || relative.includes('..')) return false;
+  return true;
+}
+
+/**
+ * Serves a variant that the per-instance budget refused to create, when another
+ * instance already persisted it fresh. The budget bounds who may *create* a
+ * variant per instance; it must not make cache hits depend on which instance took
+ * the request, or two instances of the same fleet disagree about an entry the
+ * shared metadata store already holds. Read-only: it never leases, commits, or
+ * writes, so the bound on persisted variants is unchanged.
+ */
+async function sharedVariantOnBudgetRefusal(
+  runtimeOptions: CreateIsrRuntimeOptions,
+  cacheKey: string,
+  guarded: boolean,
+): Promise<FaceResponse | null> {
+  if (guarded) return null;
+  try {
+    const record = await runtimeOptions.metaStore.get(cacheKey);
+    if (!record?.htmlPointer) return null;
+    const nowMs = runtimeOptions.now();
+    if (!isFresh(record, nowMs)) return null;
+    return await cachedResponseFromRecord(
+      runtimeOptions,
+      record,
+      'hit',
+      nowMs,
+      false,
+      guarded,
+    );
+  } catch {
+    return null;
+  }
 }
 
 function emitIsrQueryVariantCapMetric(
@@ -1225,7 +1443,7 @@ function emitIsrQueryVariantCapMetric(
     name: 'facetheory.isr.query_variant_cap',
     value: 1,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       limit: String(runtimeOptions.maxQueryVariantsPerRoute),
     },
@@ -1242,7 +1460,7 @@ function emitIsrRegenerationMetric(
     name: 'facetheory.isr.regeneration_ms',
     value: durationMs,
     tags: {
-      method: input.ctx.request.method,
+      method: boundedIsrMethodLabel(input.ctx.request.method),
       route_pattern: input.routePattern,
       outcome,
     },
@@ -1582,7 +1800,7 @@ function resolveTenantPartition(
   if (runtimeOptions.hasExplicitCacheKey) {
     if (!runtimeOptions.hasExplicitTenantKey) {
       if (hasTenantBoundarySignal) {
-        throw new Error(
+        throw new IsrTenantBoundaryError(
           'ISR custom cacheKey requires an explicit tenantKey when a tenant boundary signal is present',
         );
       }
@@ -1591,6 +1809,9 @@ function resolveTenantPartition(
 
     const tenant = String(runtimeOptions.tenantKey(ctx) ?? '').trim();
     if (tenant.length === 0) {
+      // A trusted tenantKey that resolves to nothing is a host configuration
+      // defect, not a request the caller can fix: it fails on every request and
+      // stays a 500 so operators see it instead of a stream of client errors.
       throw new Error(
         'ISR custom cacheKey requires a non-empty trusted tenantKey for tenant partitioning',
       );
@@ -1599,12 +1820,34 @@ function resolveTenantPartition(
   }
 
   if (!runtimeOptions.hasExplicitTenantKey && hasTenantBoundarySignal) {
-    throw new Error(
+    throw new IsrTenantBoundaryError(
       'ISR tenant boundary header requires explicit tenantKey or cacheKey configuration',
     );
   }
 
   return { mode: 'plain' };
+}
+
+/**
+ * Raised when a request reaches a tenant-scoped ISR route without the trusted
+ * configuration that would partition it.
+ *
+ * This is a client error, not a server failure: the offending input arrives in
+ * the request (a tenant-boundary header such as `x-tenant-id`), so the request is
+ * what has to be refused. The app maps it to `status` instead of a 500, which
+ * keeps a healthy deployment from being turned into a stream of server errors by
+ * any caller that sets that header. Stripping those headers at the edge is still
+ * the documented deployment responsibility; this error only describes what the
+ * runtime does when one arrives anyway.
+ */
+export class IsrTenantBoundaryError extends Error {
+  readonly status = 400;
+  readonly code = 'isr_tenant_boundary_configuration';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'IsrTenantBoundaryError';
+  }
 }
 
 const CUSTOM_CACHE_KEY_TENANT_PARTITION_PREFIX = 'isr-tenant:v1:';

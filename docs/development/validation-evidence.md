@@ -22,6 +22,19 @@ holds no credential, and runs nothing on a push.
   so the commands on this page run as written; `bash <script>` is equivalent and
   never required.
 
+## Execution attestation
+
+A record answers "does this record describe this tree?". It does not answer which
+verifier judged the tree, or whether that verifier came from the tree it judged.
+[Execution attestation](/development/execution-attestation/) is the lane that does:
+policy (verifier and gate registry) can come from a protected checkout while
+proof (records) comes from the candidate, and the resulting evidence is a
+`theorycloud_execution_attestation.v0.1` document. A document produced by the
+protected producer can be merge-eligible for a candidate that moves no pinned
+path; the same document is review-only for the pull request that changes the
+producer, the policy, the plan or the workflow itself. No ruleset names that job
+yet, so it produces evidence rather than enforcing a merge.
+
 ## Proof profiles
 
 A profile is a tracked environment declaration. The collector probes the real
@@ -52,6 +65,41 @@ reproducible on this host: user-mode x86_64 emulation crashes Go-built binaries 
 `esbuild` aborts with `found bad pointer in Go heap` — so a `linux/x64` record
 could only be produced dishonestly. The Node-major floor, which is the claim
 these profiles carry, is reproduced; the architecture is recorded as it ran.
+
+### Why the same suite reports a different skip count per profile
+
+A head's suite is the same set of tests wherever it runs, and 0 of them fail on
+either side. The total is a property of the head rather than a constant — it moves
+whenever the tree gains or loses a test — so the number to trust is the one in the
+head's own records (`gov-infra/evidence/records/ts/*.json` names the `logRef` that
+produced it), not a figure copied out of this page. The pass/skip split is a
+different thing: it is a property of the producing environment, and the difference
+is two named tests:
+
+| Test | Host (`default`, darwin/arm64) | Container profiles (linux/arm64, UID 0) |
+| --- | --- | --- |
+| `portal reference: SSR + hydration renders real portal components` | skipped — no `/work/reference/paytheory-portal/src` on the host either | skipped, same reason |
+| `ssg outDir safety: an uninspectable output path is refused instead of reading as absent` | **runs** (`chmod 0` denies the owning user) | **skipped** — `# a mode-0 directory does not deny access to root` |
+
+At the head the committed records were produced from, that is 1082 tests: a host run
+reports 1081 pass / 1 skip, and the container records show 1080 pass / 2 skip, 0
+failures on both. The second skip is a property of running as UID 0, which
+`linux-root` and the `floor-*` images do by design, and the test reports it itself
+rather than being filtered out. Quote a count with its profile — a skip count with
+no profile attached is how two correct runs come to look contradictory.
+
+The numbers this section carried when it was first written belong to that baseline
+and are kept only as history: 916 tests, 915 pass on the host, 914 pass in the
+container, at the `#669` head; 950 tests, 949 pass on the host, 948 pass in the
+container, at the `#670` R1 head; 963 tests, 962 pass on the host, 961 pass in the
+container, at the `#670` R2 head; 994 tests, 993 pass on the host, 992 pass in the
+container, at the `#671` R2B head; 1010 tests, 1009 pass on the host, 1008 pass in
+the container, at the `#672` R0 head; 1021 tests, 1020 pass on the host, 1019 pass in
+the container, at the `#672` R1 head; 1046 tests, 1045 pass on the host, 1044 pass in
+the container, at the `#673` R3 head; 1070 tests, 1069 pass on the host, 1068 pass in
+the container, at the `#674` R4 head. Each was true of the head that produced it and
+none is a statement about any later tree, which is why this page does not track the
+total for you.
 
 ## The workflow
 

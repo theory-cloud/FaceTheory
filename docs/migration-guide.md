@@ -30,6 +30,7 @@ Use this index to find the migration path by release line. Release Please update
 | Invalid 3.x Face contracts                         | v4.0.0                | [Migration 10](#migration-10-v4-face-contract-construction-errors)                        | ISR Faces must set `revalidateSeconds` and parameterized SSG Faces must set `generateStaticParams()` before `createFaceApp()`.           |
 | `nodejs20.x` Lambda stacks                         | `nodejs24.x`          | [Migration 11](#migration-11-node-20-to-node-24-lambda-runtime)                           | Support-contract update, not a breaking API change: regenerate or edit the one runtime line and redeploy before the AWS creation cutoff. |
 | Reference-stack deployments before resource naming | Next release line     | [Migration 12](#migration-12-adopt-the-resource-naming-contract-in-a-reference-stack)     | Buckets, the ISR table and CloudFront log destination are named by `theorycloud_resource_naming.v0.1`; the first deploy replaces them.   |
+| SSG builds with an unsafe output directory         | Next release line     | [Migration 14](#migration-14-ssg-clean-builds-refuse-an-unsafe-output-directory)          | A clean SSG build refuses an empty, root, home, working-directory, ancestor, containing, symlinked or checkout-root `outDir`.            |
 
 ## Scope Guardrails
 
@@ -136,8 +137,8 @@ curl -I -H 'x-tenant-id: tenant-b' https://<cloudfront-domain>/tenant-isr-demo
 Expected:
 
 - tenant-invariant ISR returns `x-facetheory-isr: miss` and then `hit` or `wait-hit` on repeat requests
-- unpartitioned ISR with tenant boundary headers returns a deterministic server error and does not write ISR metadata
-  or HTML cache entries
+- unpartitioned ISR with tenant boundary headers returns a deterministic `400` client error, raises
+  `IsrTenantBoundaryError` on the observability hook, and does not write ISR metadata or HTML cache entries
 - explicitly partitioned ISR keeps tenants separated and still reports normal `x-facetheory-isr` transitions
 
 Rollback:
@@ -540,8 +541,9 @@ and the stack exports `AccessLogsBucketName` instead of `AccessLogGroupName`. Bo
 That legacy profile is where such a deployment **stays** until the objects are dealt with. Cutting over later deletes
 the site buckets and their auto-delete custom resources, so do it only after copying those objects out **and** placing
 them where the derived stack will not prune or overwrite them: the immutable `assets/` deployment prunes its prefix, so
-an object put back at the same key under `assets/` is deleted at the next deployment whatever its key. Operator objects
-belong under a prefix of your own that no deployment targets, or in a bucket these stacks do not manage — see
+an object put back at the same key under `assets/` is deleted at the next deployment whatever its key, and the
+hydration-data prefix `_facetheory/data/` prunes for the same reason. Operator objects belong under a prefix of your own
+that no deployment targets, or in a bucket these stacks do not manage — see
 [where a restored object survives the deploy](/features/resource-naming/#where-a-restored-object-survives-the-deploy)
 and [the stop condition](/features/resource-naming/#stop-keep-path-b-when-a-site-bucket-holds-objects-these-stacks-did-not-write).
 If an object has no such destination, staying on the legacy profiles is the answer. A maintenance window does not make
@@ -613,6 +615,34 @@ Rollback:
 
 - stay on the prior pinned tarball and Node 22 until the floor-raise major is verified against your Faces; the floor does
   not move under an existing pin.
+
+## Migration 14: SSG Clean Builds Refuse An Unsafe Output Directory
+
+`buildSsgSite()` deletes its output directory recursively before a clean build. It now refuses, before deleting anything, an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a directory that contains the home directory or the process working directory, a directory that contains a Git checkout (including a checkout nested below the destination), a symlink, or an existing non-directory path, and rejects with `SsgUnsafeOutDirError`. The repository CLI (`npm run ssg -- --out <dir>`) reports the refusal and exits non-zero.
+
+Two ambiguous conditions are refused rather than guessed at, because neither is evidence that the destination is bounded: an `HOME` that resolves to an empty value (`HOME=`), and a `.git` entry the build cannot inspect — an unreadable directory, as opposed to an `ENOENT`/`ENOTDIR` absence. An unset `HOME` is unaffected: the platform reports the account home, and that home is protected alongside the configured one.
+
+What to do:
+
+1. Point `outDir` (or `--out`) at a dedicated build directory — `./dist-static`, `./dist`, or an equivalent sibling of your source tree. The destination must not contain your home directory, and it must not contain a Git checkout: a clean build refuses both, because deleting the destination would delete them too.
+2. If CI computes the output directory from a variable, make sure it cannot expand to an empty value: an empty `outDir` previously resolved to the working directory and deleted it, and it is now refused.
+3. If CI runs the build with an empty `HOME`, export the real home (or leave `HOME` unset) instead of emptying it: an empty `HOME` is refused.
+4. If a build destination legitimately holds a nested checkout, move that checkout out of the build tree instead of pointing `outDir` at the tree that contains it.
+5. Rendering, the manifest, incremental mode, trailing-slash policy, and every other SSG behaviour are unchanged. Only an output directory a clean build must not delete is rejected, and an incremental build never deletes.
+
+Validation:
+
+```bash
+cd ts
+npm run example:ssg:build     # a bounded output directory still builds
+npm run ssg -- --entry ./examples/ssg-basic/faces.ts --out .
+```
+
+The second command is expected to exit non-zero with `the process working directory cannot be an SSG output directory` instead of clearing the repository.
+
+Rollback:
+
+- pass a bounded output directory and rebuild; no recorded state or asset changes, because the refusal happens before the first byte is written.
 
 ## Rollback Notes
 

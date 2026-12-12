@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-deterministic-builds.sh"
       ],
-      "durationSeconds": 18.847,
+      "durationSeconds": 25.666,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-30T02:28:10Z",
+      "finishedAt": "2026-12-12T13:01:00Z",
       "id": "deterministic-builds",
-      "inputsDigest": "sha256:03070f5681c2656894984d12a8928f38aeae6a8162f0bc0de6984818599a02c2",
-      "logDigest": "sha256:d812b3dafb44946a78fed41a9970feae0d64b1c1b79e129105009d67df066289",
-      "logRef": "gov-infra/evidence/local/deterministic-builds-deterministic-builds-20261130T022751Z-18.log",
+      "inputsDigest": "sha256:b587ea9db58d131b1a2bebf838532192b84b1ea4756b02fd9824edc22cfc708b",
+      "logDigest": "sha256:be0243cfcb5c52d4d1d27b10cac68a5eb0b9d597a2ade7ab0ba9507a4982ca87",
+      "logRef": "gov-infra/evidence/local/deterministic-builds-deterministic-builds-20261212T130034Z-19.log",
       "reused": false,
-      "startedAt": "2026-11-30T02:27:51Z"
+      "startedAt": "2026-12-12T13:00:34Z"
     }
   ],
   "consumed": [],
@@ -36,18 +36,18 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-11-30T02:28:10Z",
+  "recordedAt": "2026-12-12T13:01:00Z",
   "releaseOnly": {
-    "digest": "sha256:b40a12be74bf58dc03d0932ac3bc7d66912f102b54b3c41d7612b16669f1d572",
+    "digest": "sha256:e634e4461cf6ac9a708a0cc1599fe2743c052e85f9a27715f6dff2ebd5d48f9a",
     "fileCount": 16,
-    "normalizedDigest": "sha256:97a0abfe4fbde4915ab0f88db2c13aff4fcc19dd0e7df3515ce28c0f2ac96fdd",
-    "version": "5.3.0"
+    "normalizedDigest": "sha256:d0e94d35b1ab59c09f536cc70df78602bbbd6ed538c191b3dc57f587deee5892",
+    "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:5e80c2c1c522234954c774930f81599154bd4a5be2b6d49f5a7e66d0735760b0",
-    "fileCount": 635,
+    "digest": "sha256:ecc2d9016bddf13a7a58bb2691064e253d8ea2f82303dc2bf3ac4c9a6a8f1c95",
+    "fileCount": 681,
     "paths": [
       "VERSION",
       "README.md",
@@ -68,8 +68,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:ab269b8936d06e409a4bcb025588815da674372b10eab94d61e3d8afa68a1e3e",
-    "fileCount": 800
+    "digest": "sha256:359778ef04a9cb55b728d49bab9e4cfe363a2da94c06853b3f35d2ab3c0ca7eb",
+    "fileCount": 926
   },
   "verdict": "PASS"
 }

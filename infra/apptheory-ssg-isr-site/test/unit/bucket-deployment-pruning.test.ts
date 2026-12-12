@@ -66,10 +66,11 @@ function deployments(template: TemplateShape): Deployment[] {
  * The pruning the deployed stack does, pinned against the synthesized template.
  *
  * `docs/features/resource-naming.md` tells an operator where a foreign object may
- * be restored after a Path B cutover, and that answer is only true while the
- * immutable assets deployment is the only one that prunes and it never touches the
- * `isr/` prefix the runtime also writes. Flipping `prune` anywhere else fails here,
- * so the guide cannot promise a survival the deploy does not provide.
+ * be restored after a Path B cutover, and that answer is only true while each
+ * prefix has one owner and only the owner prunes: the immutable `assets/` prefix
+ * and the SSG `_facetheory/data/` sidecar prefix prune, the shared root and the
+ * `isr/` prefix the runtime also writes do not. Flipping `prune` anywhere else
+ * fails here, so the guide cannot promise a survival the deploy does not provide.
  */
 test('the deploy prunes exactly the immutable assets prefix', () => {
   const found = deployments(synth());
@@ -90,11 +91,20 @@ test('the deploy prunes exactly the immutable assets prefix', () => {
   assert.equal(immutable.prefix, 'assets', 'the immutable cache-control deployment owns the `assets/` prefix');
   assert.equal(immutable.prune, true, '`assets/` is the prefix the deploy prunes');
 
-  for (const id of ['AssetsDeploymentManifest', 'AssetsDeploymentSsg', 'AssetsDeploymentSsgSidecars']) {
+  for (const id of ['AssetsDeploymentManifest', 'AssetsDeploymentSsg']) {
     const deployment = found.find((candidate) => candidate.id === id);
     assert.ok(deployment, `${id} is present`);
     assert.equal(deployment.prune, false, `${id} must never prune: the deploy does not own every key it covers`);
   }
+
+  const sidecars = found.find((deployment) => deployment.id === 'AssetsDeploymentSsgSidecars');
+  assert.ok(sidecars, 'AssetsDeploymentSsgSidecars is present');
+  assert.equal(sidecars.prefix, '_facetheory/data', 'the sidecar deployment owns the `_facetheory/data/` prefix');
+  assert.equal(
+    sidecars.prune,
+    true,
+    'retiring a page must retire its hydration sidecar, so the prefix owner prunes',
+  );
 });
 
 test('the html store is deployed under the isr prefix without pruning', () => {
@@ -115,4 +125,34 @@ test('the html store is deployed under the isr prefix without pruning', () => {
     immutable.bucket,
     'the SSG html deployment targets the html store bucket, not the assets bucket',
   );
+});
+
+test('repro_commit_a6894eeb: retired hydration sidecars cannot stay readable', () => {
+  // The scan row: `prune: false` on the sidecar deployment left a retired
+  // `_facetheory/data/<page>.json` readable at the edge for as long as the bucket
+  // lives. Pruning is only safe because the prefix has exactly one writer, so both
+  // halves are asserted together.
+  const found = deployments(synth());
+  const owners = found.filter((deployment) => deployment.prefix === '_facetheory/data');
+
+  assert.deepEqual(
+    owners.map((deployment) => deployment.id),
+    ['AssetsDeploymentSsgSidecars'],
+    'exactly one deployment writes the hydration-data prefix',
+  );
+  assert.equal(owners[0]?.prune, true, 'that deployment deletes the keys it no longer ships');
+
+  const immutable = found.find((deployment) => deployment.id === 'AssetsDeploymentImmutable');
+  assert.ok(immutable, 'the immutable assets deployment is present');
+  assert.notEqual(
+    owners[0]?.bucket,
+    undefined,
+    'the sidecar deployment names its destination bucket',
+  );
+  assert.equal(
+    owners[0]?.bucket,
+    immutable.bucket,
+    'the sidecars land in the assets bucket the edge serves `/_facetheory/data/*` from',
+  );
+  assert.equal(immutable.prune, true, 'the assets prefix keeps pruning its own hashed builds');
 });

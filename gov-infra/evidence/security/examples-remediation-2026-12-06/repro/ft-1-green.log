@@ -1,0 +1,14 @@
+$ cd ts && npx tsx --test test/unit/repro_ft_1_lambda_url_path_markup.test.ts
+# state: fixed
+✔ repro_FT-1: Lambda-event markup in rawPath is inert and a CSP is emitted (1.310791ms)
+✔ repro_FT-1: a benign path still renders and keeps the CSP header (0.154375ms)
+✔ repro_FT-1: a control character in rawPath is refused with 400 (0.116542ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 70.822958
+EXIT=0

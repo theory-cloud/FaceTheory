@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +12,10 @@ import {
   REFERENCE_STAGE_CONFIG,
   type FaceTheoryReferenceStageConfig,
 } from '../../src/stage-config.js';
+import {
+  ensureFaceTheoryDist,
+  snapshotTextForComparison,
+} from '../support/bundle.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -44,13 +47,6 @@ function synth(config: FaceTheoryReferenceStageConfig): TemplateShape {
   const app = new App();
   const stack = new FaceTheoryAppTheorySsrSiteStack(app, 'FaceTheoryAppTheorySsrSite', {}, config);
   return Template.fromStack(stack).toJSON() as TemplateShape;
-}
-
-function buildFaceTheoryDist(): void {
-  const repoRoot = path.resolve(__dirname, '../../../..');
-  execFileSync('npm', ['--prefix', path.resolve(repoRoot, 'ts'), 'run', 'build'], {
-    stdio: 'inherit',
-  });
 }
 
 function resource(template: TemplateShape, logicalId: string): TemplateResource {
@@ -219,10 +215,17 @@ test('cutting Path B over to the derived profile removes these resources', () =>
 });
 
 test('the legacy template is the pre-contract template, snapshotted', async () => {
-  buildFaceTheoryDist();
+  ensureFaceTheoryDist();
 
   const template = synth(LEGACY_CONFIG);
-  const actual = `${JSON.stringify(template, null, 2)}\n`;
+  // Same boundary as the derived template's snapshot: the bundle content hash is
+  // the checkout's, not the template's, so it is masked and the rest is exact.
+  const { text: actual, masked } = snapshotTextForComparison(template);
+  assert.equal(
+    masked.length,
+    1,
+    `exactly one locally built bundle key is masked, got ${JSON.stringify(masked)}`,
+  );
 
   const snapshotDir = path.resolve('test/__snapshots__');
   const snapshotFile = path.resolve(snapshotDir, 'ssr-site-stack.legacy.template.json');

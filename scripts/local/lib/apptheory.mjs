@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -10,9 +10,15 @@ import {
   cacheRoot,
   cleanupDockerPrefix,
   clearProcess,
+  currentDockerProfile,
+  describeDockerProfile,
   httpRequest,
+  loadDockerProfile,
   readLog,
+  removeOwnedTree,
   runCommand,
+  runnerChildEnv,
+  selectDockerProfile,
   startRecordedProcess,
   stopProcess,
   waitForChildExit,
@@ -172,6 +178,36 @@ export async function ensureApptheoryLocal(root, manifest) {
 }
 
 /**
+ * Select the container daemon this process will use, once.
+ *
+ * The selection is the released runner's, not this harness's: `apptheory-local
+ * docker-profile` owns discovery, the architecture rule and the refusal to
+ * override an explicitly set ambient DOCKER_CONTEXT. The harness installs the
+ * pinned runner if it is not cached yet, asks it once, records the answer and
+ * logs it, so every later docker and apptheory-local child is steered by the
+ * same endpoint. Nothing here mutates global state: no `docker context use`, no
+ * `colima start`, no `colima stop`.
+ */
+export async function ensureDockerSelection({ root, manifest }) {
+  const existing = currentDockerProfile();
+  if (existing) return existing;
+  const runner = await ensureApptheoryLocal(root, manifest);
+  const profile = selectDockerProfile(loadDockerProfile(runner.binary));
+  console.log(`container daemon: ${describeDockerProfile(profile)}`);
+  return profile;
+}
+
+/**
+ * The environment an apptheory-local child receives: no steering variable of
+ * any kind, including DOCKER_HOST. The runner selects the daemon itself, per
+ * command, because it is the layer that knows whether an invocation needs the
+ * arm64 evidence daemon or the amd64 one the official Lambda images require.
+ */
+export function runnerEnv(env) {
+  return runnerChildEnv(env);
+}
+
+/**
  * Bundle a handler-only example from its own TypeScript entry with esbuild.
  * The package name resolves to this checkout's built package exactly as the
  * example's Node self-reference does; nothing is installed or overridden.
@@ -190,7 +226,7 @@ export async function bundleHandler(root, row) {
     throw new RunError(`${row.id}: ts/node_modules/.bin/esbuild is missing; run npm ci in ts/ first`);
   }
   const outDir = path.join(cacheRoot(), 'ft2-bundles', dockerPrefixFor(row));
-  rmSync(outDir, { recursive: true, force: true });
+  removeOwnedTree(outDir, cacheRoot(), { label: 'handler bundle directory' });
   mkdirSync(outDir, { recursive: true });
   const dist = path.join(root, 'ts/dist');
   const outfile = path.join(outDir, 'index.js');
@@ -371,7 +407,7 @@ export async function startInvokeSession({ root, row, runner, env }) {
       ...(incremental ? ['--stream-chunks'] : []),
     ],
     cwd: root,
-    env,
+    env: runnerEnv(env),
     root,
     row: row.id,
     binary: runner.binary,

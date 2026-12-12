@@ -2,6 +2,7 @@
 import path from 'node:path';
 
 import {
+  DEV_CLI_HELP,
   startViteMiddlewareDevServer,
   type ViteMiddlewareFaceAppContext,
 } from './dev.js';
@@ -62,14 +63,7 @@ function parseArgs(argv: string[]): DevCliArgs {
 }
 
 function printHelp() {
-  console.log(`FaceTheory Vite middleware dev server
-
-Usage:
-  facetheory-dev --entry src/entry-server.tsx --factory createViteDevApp [--root .] [--port 5173] [--host localhost]
-
-The server entry is loaded through vite.ssrLoadModule() on each SSR request.
-The named factory export must return a FaceApp.
-`);
+  console.log(DEV_CLI_HELP);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
