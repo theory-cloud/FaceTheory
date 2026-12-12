@@ -13,14 +13,12 @@
 # container-bound profile, `scripts/evidence/collect.sh` for a host profile -
 # each with `--force`.
 #
-# Policy and proof are two different things, and they can come from two different
-# trees. The gate registry and this verifier are *policy*; the records are
-# *proof*. A pull request can change both, so a protected-ref verifier has to be
-# able to judge a candidate root instead of judging its own: `--root` names the
-# tree the records come from and `--registry` names the policy that judges them.
-# Both default to this checkout, which is the ordinary local and CI case, and
-# `scripts/evidence/verify-split-root.sh` is the entry point that refuses to let
-# the two collapse into the same tree by accident.
+# Policy and proof travel together: this verifier judges the records of the tree
+# it runs in, which is the candidate itself. That is the shape CI runs - one
+# checkout, verify-only - and the tampering control is review of the change, not
+# a second tree. `--root` and `--registry` exist so a caller can name the tree and
+# the gate plan explicitly, and both default to this checkout, which is the
+# ordinary local and CI case.
 #
 # Usage: scripts/evidence/verify-all.sh [--root DIR] [--registry FILE]
 set -euo pipefail

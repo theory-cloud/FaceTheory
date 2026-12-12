@@ -7,15 +7,60 @@ This file records the currently pinned versions and the exact install strings we
 
 ## Pins
 
-- AppTheory (TypeScript): `v7.7.0`
-- AppTheory (CDK): `v7.7.0`
-- TableTheory (TypeScript): `v7.0.1`
-- Go toolchain (`.go-version`): `1.27.4` — the floor the pinned AppTheory release declares in its `go.mod`
+- AppTheory (TypeScript): `v7.8.0`
+- AppTheory (CDK): `v7.8.0`
+- TableTheory (TypeScript): `v7.1.0`
+- Go toolchain (`.go-version`): `1.27.5` — the `toolchain` line the pinned AppTheory release declares in its `go.mod`
 
 These are resolved at use time, not remembered: read `gh api repos/theory-cloud/<repo>/releases/latest`,
 require `"immutable": true`, pin the exact tag, take the asset names from that tag, and verify each
 asset against the release's own `SHA256SUMS.txt` (AppTheory) or `tabletheory-SHA256SUMS.txt`
 (TableTheory) before recording the integrity.
+
+## 7.8.0 / 7.1.0 Minor Compatibility Impact
+
+This is the release wave's FaceTheory leg: Go `1.27.4` -> `1.27.5`, AppTheory `v7.7.0` -> `v7.8.0`, TableTheory
+`v7.0.1` -> `v7.1.0`. Both releases are immutable GitHub Releases and every asset was downloaded and hashed before
+pinning (see §Release Asset SHA-256).
+
+- AppTheory `v7.8.0`: published `2026-12-12T03:47:58Z` from `main` `0c6a5d629e1fa427002f6c2fa9bf1ec5bf71c524`
+  (`object.type = commit`, so the tag names the commit directly). `immutable: true`, not a draft, not a prerelease.
+  Both `package.json` files report `7.8.0`.
+- TableTheory `v7.1.0`: published `2026-12-11T10:19:18Z` from `main` `71f417ccd511bb4b3a06605cdb5052db55e0151b`
+  (again a direct commit ref). `immutable: true`, not a draft, not a prerelease. `package.json` reports `7.1.0`.
+
+### The Go floor moves, and `.go-version` follows it
+
+The pinned AppTheory `go.mod` declares `go 1.27` with `toolchain go1.27.5`, and TableTheory `v7.1.0` declares the same
+pair. `.go-version` therefore moves to `1.27.5`: pinning `1.27.4` against a module that asks for `toolchain go1.27.5`
+invites a toolchain download mid-build on any machine running `GOTOOLCHAIN=auto`, which is exactly the silent
+toolchain switch a pin exists to prevent. Every `go` field in `scripts/evidence/validation-gates.json` moves with it.
+
+### The AWS SDK floor moves in this release
+
+Unlike the `v7.5.0` through `v7.7.0` moves, this one is not confined to `@theory-cloud` pin nodes.
+`@theory-cloud/apptheory` `v7.8.0` raises its `@aws-sdk/*` floor from `^3.1177.0` to `^3.1186.0`, so the three
+lockfiles legitimately re-resolve the AWS SDK and `@smithy/*` closure. That is the one place a reviewer should expect
+churn beyond the three pinned nodes (40 package nodes in each infrastructure lockfile), and it is a consequence of the
+pin rather than drift: `npm ls @theory-cloud/apptheory` reports `7.8.0` in every project.
+
+`@theory-cloud/apptheory-cdk` `v7.8.0` keeps its exact `aws-cdk-lib` peer at `2.278.0` and `constructs` at `^10.8.1`,
+so the bundled toolchain is unchanged and the `overrides` entries stay as they are.
+
+### `apptheory-local` gained `docker-profile`
+
+`v7.8.0` adds `apptheory-local docker-profile [--arch arch] [--docker-host endpoint] [--format json|env]`, which
+prints the container daemon a proof should use (`apptheory_local_docker_profile.v1`). `v7.7.0` has no such subcommand;
+`scripts/local/examples-local.json` therefore moves to `v7.8.0` and FaceTheory's local harness, its by-hand ISR helper
+and `scripts/evidence/collect-in-container.sh` all take their daemon from that one command instead of from whatever
+context happens to be current.
+
+### No source adaptation was required
+
+Both `infra/apptheory-ssr-site` and `infra/apptheory-ssg-isr-site` were re-installed from their committed lockfiles
+(`npm ci --ignore-scripts`) and re-tested (`npm test`): 31 and 33 assertions pass with **no snapshot change**, so the
+synthesized templates are byte-identical across the move. The `ts` package rebuilds, all 434 packages install from the
+lockfile, and `npm ls` resolves one `7.8.0` runtime, one `7.8.0` CDK package and one deduped `7.1.0` TableTheory.
 
 ## 7.7.0 Patch Compatibility Impact
 
@@ -582,14 +627,24 @@ Each hash below is the SHA-256 of the downloaded GitHub Release asset, cross-che
 AppTheory `SHA256SUMS.txt` (runtime + CDK) and TableTheory `tabletheory-SHA256SUMS.txt` (all matched; a mismatch is a
 release-asset integrity stop condition).
 
-- AppTheory runtime tarball: `ae92bd62a75c1174eec22253028297d502330b398080a022af99dff83eb81563`
-- AppTheory CDK tarball: `c3176bd1e7bc7e66ff5a7d95eda2ea3644aeceffd20523217f83acd1e80b2c7f`
-- TableTheory TypeScript tarball: `83135c716834e50d5c98d27f9c599f48842e69393e6daec95332ea5e0fbd18fd`
+The current pins — AppTheory `v7.8.0` (runtime 597189 bytes, CDK 1007570 bytes) and TableTheory `v7.1.0`
+(237538 bytes). Each SHA-256 also equals the `digest` GitHub reports for the immutable release asset:
+
+- AppTheory runtime tarball: `d7eb6d95936526f271cc347d5cbdcf8a8e5e44b177633bc97ec5f2fc4f17b12a`
+- AppTheory CDK tarball: `35ef52a7513a5428ad289d9c3a266b12a2de99f77462dc118549ffeeb83f2cb3`
+- TableTheory TypeScript tarball: `583e57427014228c2da2c9decb9101af3721da36358eb88304e1f6bfc330efd0`
 
 The matching SHA-512 lockfile integrities are
-`sha512-xWFGwdW9krxL/51Uk0oX0buIIIMsKz9b/Ro46zbDfgXZC9APX7fJS9iLLqht2A+aLFBCs80xfBwGmQjc1G86kA==`,
-`sha512-aEw5FV/MlazEysCyuRJpzbkpVC0grPhf9er2tPlZ9vRP3mclX0w2AYN+myanC6w30UC8tJptPb7QTFKlV/jG3A==`
-and `sha512-ZsYOK5k8L9h4prLMRsznpkLPbGt3lnUj1t2V4wtMgMUPOLafHv0sx6k6z1++8fbq5OzBg2SOApNj3H4JayLJSw==`.
+`sha512-/3AqDw3Mp4iefkGnD1RBuh9rEgq9s6Gh3Xf/pFZRmcKpsOZPZQFPqY7eAb44dilBDP+7pNYT1OLCHU0uTibE6A==`,
+`sha512-QoTaQgfyS9okWw63uXGAJ5guoYsFSc+H5ioQfW11jFrp0/lhkqMXaPGXQqJaFCp4s+0hJvATfVqLN0q9jys3TQ==`
+and `sha512-NJNJDoFsUu4AY1yXCXWp8DNoBdeZACAgutnz7G5nRh9ykKKSA/IgpMWYUdHt8WY5wWa/0ffgPQSKdWd50nI1yw==`.
+All three match byte-for-byte in `ts/package-lock.json`, `infra/apptheory-ssr-site/package-lock.json` and
+`infra/apptheory-ssg-isr-site/package-lock.json`.
+
+The previous pins, kept for reference: AppTheory `v7.7.0` runtime
+`ae92bd62a75c1174eec22253028297d502330b398080a022af99dff83eb81563`, CDK
+`c3176bd1e7bc7e66ff5a7d95eda2ea3644aeceffd20523217f83acd1e80b2c7f`, and TableTheory `v7.0.1`
+`83135c716834e50d5c98d27f9c599f48842e69393e6daec95332ea5e0fbd18fd`.
 
 ## Known Audit Exceptions
 

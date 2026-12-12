@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { loadRows } from './lib/manifest.mjs';
 import { cacheRoot, checkoutId, removeOwnedFile } from './lib/runtime.mjs';
+import { ensureDockerSelection } from './lib/apptheory.mjs';
 import {
   describeTtl,
   ensureStorageBackends,
@@ -200,6 +201,12 @@ async function main() {
   }
   if (!options.row) throw new Error(`${options.command} requires --row <row-id>`);
   const row = rowFor(options.row);
+  // Every command below reaches docker through the one selection the pinned
+  // runner makes, so the by-hand helper and the harness cannot land on
+  // different daemons.
+  if (options.command !== 'env') {
+    await ensureDockerSelection({ root: ROOT, manifest: manifest() });
+  }
   if (options.command === 'up') await up(row);
   else if (options.command === 'env') console.log(envFile(row));
   else if (options.command === 'inspect') await inspect(row);

@@ -5,23 +5,23 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 106.713,
+      "durationSeconds": 102.416,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T08:38:37Z",
+      "finishedAt": "2026-12-12T13:02:48Z",
       "id": "rubric",
-      "inputsDigest": "sha256:21c198a21e9727f845aa4e8b40c65887b3fb954e26050d15c487e9ea0032bb17",
-      "logDigest": "sha256:e1375b5b856323afd7192b4d6ae33407eda99651e3f1650f81686d102d21e449",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261210T083651Z-51768.log",
+      "inputsDigest": "sha256:f6013f1d4278871f975e9b4a0e8f4f10857f60290988f91bfa05be0f9c1439c8",
+      "logDigest": "sha256:aa478c990baced460af78b56fc87edaa3ea57a1cc8e714ad4347fa3aac93f290",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261212T130105Z-31753.log",
       "reused": false,
-      "startedAt": "2026-12-10T08:36:51Z"
+      "startedAt": "2026-12-12T13:01:05Z"
     }
   ],
   "consumed": [],
   "description": "The one local rubric entry point: consistency, completeness, security, compliance, maintainability and docs items plus the infra synth snapshots. Its input scope is every tracked file, so any tooling, workflow, docs or guard edit stales it and requires a fresh record",
   "environment": {
-    "go": "go1.27.4",
-    "node": "v24.21.0",
+    "go": "go1.27.5",
+    "node": "v24.13.1",
     "platform": {
       "arch": "arm64",
       "os": "darwin"
@@ -36,26 +36,26 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-10T08:38:37Z",
+  "recordedAt": "2026-12-12T13:02:48Z",
   "releaseOnly": {
-    "digest": "sha256:3900491ddb1f5844677a2921e6669345881a38d02cc13e4f4d1a444d888c5a6f",
+    "digest": "sha256:e634e4461cf6ac9a708a0cc1599fe2743c052e85f9a27715f6dff2ebd5d48f9a",
     "fileCount": 16,
-    "normalizedDigest": "sha256:f6462aa4e4505ab2ea68e030d0ec6e361a5669b59a69646b2f66fd8484adbbef",
+    "normalizedDigest": "sha256:d0e94d35b1ab59c09f536cc70df78602bbbd6ed538c191b3dc57f587deee5892",
     "version": "5.3.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:64d0bece28ed135663894287276d797af1ae27f5a7998bae48ff80e7187cfeaf",
-    "fileCount": 959,
+    "digest": "sha256:0f00d50d17fe2f14f80d63f89cb2012b7fa3f8340b1f2559dd42c6e13fa2d8df",
+    "fileCount": 943,
     "paths": [
       "**"
     ],
     "version": 1
   },
   "source": {
-    "digest": "sha256:667a98767dad2876e4bbf83095912fd514725e87a1cd5502fed29bce278c2689",
-    "fileCount": 943
+    "digest": "sha256:644396f43dd4df7f28eef2dde3dcceb2928d5f93679d5c448aeea0c2b02a9d97",
+    "fileCount": 927
   },
   "verdict": "PASS"
 }

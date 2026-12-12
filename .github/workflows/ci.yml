@@ -9,14 +9,14 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  # The one candidate-binding event whose workflow definition comes from the base
-  # ref. That is what makes the protected producer below *protected content*: a
-  # candidate can add a job with the same name to its own diff, and this event
-  # would not run it. It carries no gate and no secret; the job is not a required
-  # check and no ruleset names it.
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [staging]
+
+# There is no `pull_request_target` trigger. That event runs a workflow
+# definition taken from the base ref against content the candidate supplies,
+# which is exactly what an execution-attestation producer needs and exactly what
+# nothing else does. FaceTheory's attestation lane was removed for consistency
+# with the rest of the Theory Cloud stack (operator ruling, 2026-12-11); every
+# remaining job runs on `pull_request`, where the code that judges a candidate
+# is the code the candidate's own review looked at.
 
 permissions:
   contents: read
@@ -24,13 +24,12 @@ permissions:
 jobs:
   release-train-promotion:
     name: Release train promotion gate
-    # `pull_request` only. The `pull_request_target` trigger belongs to one job
-    # (the protected producer); every other job must not run on it, because on
-    # that event the default checkout is the base ref and a gate would verify the
-    # protected tree instead of the candidate while still reporting its required
-    # context green.
+    # `pull_request` only, like every job here: on `pull_request_target` the
+    # default checkout is the base ref, so a gate would verify the protected tree
+    # instead of the candidate while still reporting its required context green.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout trusted release gate code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,6 +99,7 @@ jobs:
     name: Prerelease readiness (staging -> premain)
     if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'premain' && github.event.pull_request.head.ref == 'staging'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,6 +113,7 @@ jobs:
     name: Release readiness (PR -> main)
     if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,6 +127,7 @@ jobs:
     name: Release readiness (PR -> staging)
     if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,247 +141,43 @@ jobs:
     name: Version alignment
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify versions match VERSION
         run: scripts/verify-version-alignment.sh
 
   rubric:
-    # One verify job for the whole gate set. It verifies the committed evidence
-    # record for every gate and every tracked proof profile; it provisions no
-    # toolchain and executes no gate. A missing, stale or failed record fails
-    # here with the exact local collection command.
+    # One verify job for the whole gate set, over one checkout: the candidate
+    # verifies its own committed records with the verifier it carries, and the
+    # tampering control is review - the paired adversary and sanity passes on the
+    # pull request - not a second tree. This is the shape AppTheory and TableTheory
+    # run (operator ruling: "Code review, not cryptographic bookkeeping"; "we want
+    # a consistent model across all of our systems ... this drift from that is what
+    # we cannot allow").
+    #
+    # The R3 split-root lane this replaces judged candidate records against the
+    # protected `staging` lane's gate registry, so a candidate that legitimately
+    # changed the declared environment - a Go patch pin, say - was measured against
+    # the older lane's declaration and reported red while its own records were
+    # honest. A verifier cannot be asked to compare a tree against a different
+    # tree's policy and still be a check on this tree.
+    #
+    # It verifies the committed evidence record for every gate and every tracked
+    # proof profile; it provisions no toolchain and executes no gate. A missing,
+    # stale or failed record fails here with the exact local collection command.
     #
     # The `rubric` gate keeps a `**` input scope, so an edit to any tool, guard,
     # workflow, doc or record stales it. That is what keeps a tooling edit from
     # escaping the record.
-    name: rubric
+    name: Rubric evidence
     if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      # Two checkouts, because policy and proof are different things: the
-      # verifier, its gate registry and the approved command sets come from the
-      # protected lane, the records come from the candidate. A pull request can
-      # edit both, so running the candidate's own verifier over the candidate's
-      # own registry would let a change judge itself.
-      #
-      # The candidate checkout is full depth so the policy checkout's head can be
-      # proven to be an ancestor of it: policy a candidate does not descend from
-      # cannot be the policy it was reviewed under.
-      - name: Checkout candidate evidence records
+      - name: Checkout the candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Checkout trusted evidence policy
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-          # Run verifier code from the protected staging lane, never from PR-head content.
-          ref: refs/heads/staging
-          # A staging directory: an action path is relative to the workspace, so
-          # the policy tree is checked out inside the candidate and moved out
-          # again before anything verifies. The evidence snapshot enumerates the
-          # tree's untracked files, so policy left in place would change the tree
-          # under test.
-          path: .trusted-verifier-policy
-      - name: Move the trusted policy out of the candidate tree
-        run: |
-          set -euo pipefail
-          mv .trusted-verifier-policy "${RUNNER_TEMP}/trusted-verifier"
-      - name: Prove the trusted policy is an ancestor of this candidate
-        run: |
-          set -euo pipefail
-          policy_head="$(git -C "${RUNNER_TEMP}/trusted-verifier" rev-parse HEAD)"
-          echo "rubric: policy ${policy_head} (refs/heads/staging) judges candidate $(git rev-parse HEAD)"
-          if ! git merge-base --is-ancestor "${policy_head}" HEAD; then
-            echo "rubric: FAIL (the protected policy ${policy_head} is not an ancestor of this candidate; a candidate cannot be judged by policy it does not descend from)" >&2
-            exit 1
-          fi
       - name: Verify the recorded evidence for every gate and proof profile
-        run: |
-          set -euo pipefail
-          verifier="${RUNNER_TEMP}/trusted-verifier/scripts/evidence/verify-all.sh"
-          if [[ ! -f "${verifier}" ]]; then
-            echo "rubric: FAIL (the protected staging checkout carries no scripts/evidence/verify-all.sh at ${verifier}; refusing to report green for a verifier that is not there)" >&2
-            exit 1
-          fi
-          # A verifier that does not understand `--root` would ignore it and
-          # verify the protected lane's own records -- green for a tree nobody
-          # asked about. Mentioning the flag is not honouring it, and failing on
-          # an *empty* root proves only that it fails somewhere, so the capability
-          # is executed against content: the probe root carries a record the
-          # protected verifier has to refuse. A verifier that ignores `--root`
-          # re-verifies its own valid records, passes here, and is refused.
-          probe="${RUNNER_TEMP}/root-capability-probe"
-          rm -rf "${probe}"
-          mkdir -p "${probe}/gov-infra/evidence/records/rubric"
-          printf '%s\n' '{"schemaVersion": 1, "gate": "rubric"}' > "${probe}/gov-infra/evidence/records/rubric/default.json"
-          if bash "${verifier}" --root "${probe}" >/dev/null 2>&1; then
-            echo "rubric: FAIL (the protected staging verifier reported PASS for a candidate root carrying a record it must refuse at ${probe}, so it ignores --root and verifies its own records; land the split-root verifier on staging before this job can judge a candidate)" >&2
-            exit 1
-          fi
-          bash "${verifier}" --root .
-
-  evidence-attestation-review-only:
-    # The isolated-execution trust lane, in its review-only phase.
-    #
-    # This job runs the lane's own controls for real and then produces and
-    # verifies a `theorycloud_execution_attestation.v0.1` document. The document
-    # it produces is `isolated_local`, and the contract says that class is never
-    # merge-eligible, so the job is green only while it reports
-    # `merge_eligible: false` truthfully. It is not a merge authority: enabling
-    # that needs a protected-ref producer that reads the run, attempt, head, tree
-    # and artifact manifest back from the run API, which this tree does not have
-    # yet, and the consumer refuses that trust class for exactly that reason.
-    #
-    # It executes no gate: the controls are the lane's own trust tests, not a
-    # gate command, so no recorded gate is re-run or duplicated here.
-    name: Evidence attestation (review-only)
-    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'staging'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      # The default checkout, exactly like every other job here: the pull-request
-      # ref, no credentials persisted, no secret in scope. Two commits of depth
-      # bring the merge commit *and its parents*, so the candidate head is already
-      # present and the job never has to fetch an event-named ref inside a script:
-      # the head commit is named to the producer instead, and the evidence binds it
-      # rather than the merge commit the checkout happens to produce.
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Fetch the protected lane this evidence descends from
-        run: git fetch --no-tags origin "+refs/heads/staging:refs/remotes/origin/staging"
-      - name: Run the execution-attestation controls
-        run: bash scripts/verify-attestation.sh
-      # The runner kind is not a label this job chooses. GitHub's record of the run
-      # is the one description of it the candidate cannot edit, so it is read back
-      # before anything is attested; a lane that cannot read the run does not run,
-      # and the producer refuses a claimed kind that disagrees with these facts.
-      - name: Read this run back and derive the runner kind
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 scripts/gov-attestation/run_readback.py \
-            --repo "${GITHUB_REPOSITORY}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --attempt "${GITHUB_RUN_ATTEMPT}" \
-            --head-sha "${{ github.event.pull_request.head.sha }}" \
-            --job-id "evidence-attestation-review-only" \
-            --job-name "Evidence attestation (review-only)" \
-            --out "${RUNNER_TEMP}/run-facts.json"
-      - name: Produce and verify the review-only attestation
-        env:
-          FACETHEORY_ATTESTATION_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          bash scripts/gov-attestation/run-review-only-lane.sh \
-            --run-facts "${RUNNER_TEMP}/run-facts.json" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}"
-
-  evidence-attestation-protected:
-    # The protected producer: the job `scripts/gov-attestation/attestation-policy.json`
-    # names as the one trust class that may authorize a merge
-    # (`.github/workflows/ci.yml#evidence-attestation-protected`).
-    #
-    # It is triggered by `pull_request_target`, which is the only candidate-binding
-    # event whose workflow definition comes from the *base* ref. That is the whole
-    # mechanism: the code that judges arrives from the protected ref, and the
-    # candidate arrives as fetched objects only. A candidate that adds a job with
-    # this name to its own diff changes nothing here, because a `pull_request` run
-    # is not this event and `run_readback.py` refuses a protected claim from one.
-    #
-    # What it does not do:
-    #
-    #   * it is not a required check, and no ruleset names it. It produces
-    #     evidence; it does not enforce a merge. Enabling it as an authority is a
-    #     separate, reviewed step that also touches the ruleset, and this job
-    #     cannot take it;
-    #   * it does not check the candidate out. There is no `git worktree`, no
-    #     clone and no second checkout: the producer exports the committed
-    #     candidate tree with `git archive` into a scratch workspace it owns, and
-    #     the consumer digests the candidate's pinned surface with `git cat-file`;
-    #   * it executes no gate. The controls it runs are the attestation lane's own
-    #     trust tests, and the plan they execute is the pinned one, inside a
-    #     no-egress container with no credentials.
-    #
-    # The pull request that lands this job moves pinned paths, so its own run is
-    # truthfully review-only. That is the classification working, not failing.
-    name: Evidence attestation (protected)
-    if: >-
-      github.event_name == 'pull_request_target' &&
-      github.event.pull_request.base.ref == 'staging'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      # The protected ref, named explicitly, so the checkout is the tree this
-      # workflow's definition came from rather than a merge of it with the
-      # candidate. No credentials are persisted, and no secret is in scope.
-      - name: Checkout the protected lane
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/staging
-          fetch-depth: 2
-          persist-credentials: false
-      # The candidate as objects, never as a checkout. Nothing below resolves it
-      # to a path, and the producer reads it with `git archive` in a container.
-      - name: Fetch the candidate the pull request proposes
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          case "${PR_NUMBER}" in
-            ''|*[!0-9]*) echo "protected-lane: FAIL (the run names no pull request number)" >&2; exit 1 ;;
-          esac
-          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}"
-      - name: Run the execution-attestation controls
-        run: bash scripts/verify-attestation.sh
-      # The runner kind and the trust class are facts about the run, and GitHub's
-      # record of the run is the one description of it the candidate cannot edit.
-      # This is read before anything is attested, and the producer refuses a claim
-      # that disagrees with it.
-      - name: Read this run back and derive the runner kind
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # For `pull_request_target` the run's own head is the protected ref's head,
-          # so the candidate head arrives through the run's pull-request entry. The
-          # readback accepts that spelling and records it; the producer then binds
-          # the document to the candidate it names.
-          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          python3 scripts/gov-attestation/run_readback.py \
-            --repo "${GITHUB_REPOSITORY}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --attempt "${GITHUB_RUN_ATTEMPT}" \
-            --head-sha "${CANDIDATE_HEAD}" \
-            --job-id "evidence-attestation-protected" \
-            --job-name "Evidence attestation (protected)" \
-            --out "${RUNNER_TEMP}/run-facts.json"
-      - name: Produce and verify the protected attestation
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha }}
-          # An owned run directory outside the runner home, so the workspace can
-          # prove it kept the host home away from the executed command. The lane
-          # refuses a root it does not own, and deletes nothing recursively.
-          FACETHEORY_PROTECTED_ROOT: /tmp/facetheory-attestation-protected-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-          bash scripts/gov-attestation/run-protected-lane.sh \
-            --run-facts "${RUNNER_TEMP}/run-facts.json" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --source-sha "${CANDIDATE_HEAD}" \
-            --source-ref "refs/pull/${PR_NUMBER}/head"
+        run: bash scripts/evidence/verify-all.sh

@@ -119,9 +119,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          # The staging root is the runner's own temp directory, in a
+          # dedicated subdirectory: a shared /tmp can collide with another job
+          # on the same host, and the sync prunes with --delete.
           bash scripts/sync_theorycloud_facetheory_subtree.sh \
             --stage "${THEORYCLOUD_STAGE}" \
-            --output /tmp/facetheory-theorycloud
+            --output "${RUNNER_TEMP}/facetheory-theorycloud/subtree"
 
       - name: Trigger shared theorycloud publish
         env:

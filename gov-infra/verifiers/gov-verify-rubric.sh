@@ -491,11 +491,6 @@ gov_check_compliance() {
   # when git cannot answer instead of blaming .gitignore.
   bash scripts/verify-materialization-hygiene.sh --root "$(pwd)"
   bash scripts/test-verify-materialization-hygiene.sh
-  # The isolated-execution / protected-attestation lane's own controls: the
-  # contract, the fail-closed consumer, the execution isolation and the
-  # split-root verifier. Recorded here so the trust tests that judge evidence
-  # are themselves judged by the recorded rubric rather than asserted.
-  scripts/verify-attestation.sh
 }
 
 gov_check_maintainability() {

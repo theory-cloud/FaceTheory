@@ -24,10 +24,23 @@ fail() {
   exit 1
 }
 
+# The default staging root prefers the runner's own temp directory, then the
+# session's, then /tmp. The order matters: on a hosted runner /tmp is shared by
+# every job on the machine, so a path there can collide with another job's tree.
+#
+# Whichever base wins, the tree goes in a dedicated subdirectory, because the
+# sync uses --delete against it. `require_private_dir` still decides whether the
+# result is acceptable: the parent being private is not a claim the child is.
 private_default_output_dir() {
-  local base="${TMPDIR:-/tmp}"
+  local base=""
+  for candidate in "${RUNNER_TEMP:-}" "${TMPDIR:-}" "/tmp"; do
+    if [[ -n "${candidate}" && -d "${candidate}" ]]; then
+      base="${candidate}"
+      break
+    fi
+  done
   base="${base%/}"
-  printf '%s/facetheory-theorycloud-%s' "${base}" "$(id -u)"
+  printf '%s/facetheory-theorycloud-%s/subtree' "${base}" "$(id -u)"
 }
 
 # The staging destination holds a source of truth that is synced with --delete,

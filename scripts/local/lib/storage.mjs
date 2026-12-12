@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { RunError, assert, checkoutId } from './runtime.mjs';
+import { RunError, assert, checkoutId, dockerEnv } from './runtime.mjs';
 
 const requireFromTs = createRequire(
   new URL('../../../ts/package.json', import.meta.url),
@@ -77,7 +77,7 @@ export function s3Client(endpoint) {
 }
 
 function docker(args, { allowFailure = false } = {}) {
-  const result = spawnSync('docker', args, { encoding: 'utf8' });
+  const result = spawnSync('docker', args, { encoding: 'utf8', env: dockerEnv() });
   if (result.status !== 0 && !allowFailure) {
     throw new RunError(
       `docker ${args.join(' ')} failed: ${(result.stderr || result.stdout || '').trim() || `exit ${result.status}`}`,
@@ -218,6 +218,7 @@ export async function ensureStorageBackends({ root, manifest }) {
   const names = storageNames(root);
   const available = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
     encoding: 'utf8',
+    env: dockerEnv(),
   });
   if (available.status !== 0) {
     throw new RunError(
