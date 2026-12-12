@@ -18,11 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ensureApptheoryLocal } from './lib/apptheory.mjs';
-import {
-  DOCKER_SELECTION_VARIABLES,
-  dockerChildEnv,
-  loadDockerProfile,
-} from './lib/runtime.mjs';
+import { DOCKER_SELECTION_VARIABLES, loadDockerProfile } from './lib/runtime.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MANIFEST_PATH = 'scripts/local/examples-local.json';
@@ -101,11 +97,17 @@ async function main() {
       // evaluates this output, so the endpoint, architecture, mode and source
       // travel with the selection instead of being logged from a second call
       // that could disagree with it.
-      const childEnv = dockerChildEnv(profile, {});
+      //
+      // The endpoint is read from the selection document and printed directly.
+      // Deriving it through `dockerChildEnv(profile, {})` produced the same
+      // string - that helper sets DOCKER_HOST to exactly `profile.endpoint` -
+      // but the default parameter of that helper is the process environment, so
+      // the emitted line read as a pass-through of ambient values rather than as
+      // the selection this command just made.
       console.log(
         `# container daemon: ${profile.endpoint} (server ${profile.serverArch}, required ${profile.requiredArch}, mode ${profile.mode}, source ${profile.source})`,
       );
-      console.log(`export DOCKER_HOST=${shellQuote(childEnv.DOCKER_HOST)}`);
+      console.log(`export DOCKER_HOST=${shellQuote(profile.endpoint)}`);
       console.log(`unset ${DOCKER_SELECTION_VARIABLES.join(' ')}`);
       break;
     }
