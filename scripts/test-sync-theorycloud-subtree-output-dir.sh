@@ -51,7 +51,11 @@ echo "scratch: ${scratch}"
 # subtree, so its parent is the staging root the helper computed.
 staged_root_for() {
   local output
-  output="$(env "$@" THEORYCLOUD_S3_SYNC_DRY_RUN=true bash "${sync_script}" --stage lab 2>&1)" || {
+  # The gate command exports THEORYCLOUD_FACETHEORY_SUBTREE_OUTPUT_DIR, and an
+  # explicit output dir legitimately wins over the default. Clearing it here is
+  # what makes the default the thing under test.
+  output="$(env "$@" THEORYCLOUD_FACETHEORY_SUBTREE_OUTPUT_DIR= \
+    THEORYCLOUD_S3_SYNC_DRY_RUN=true bash "${sync_script}" --stage lab 2>&1)" || {
     printf '%s\n' "${output}" >&2
     return 1
   }
