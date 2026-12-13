@@ -13,11 +13,11 @@
   },
   "devDependencies": {
     "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz",
-    "@theory-cloud/apptheory-cdk": "https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-cdk-7.8.0.tgz",
+    "@theory-cloud/apptheory-cdk": "https://github.com/theory-cloud/AppTheory/releases/download/v7.9.0/theory-cloud-apptheory-cdk-7.9.0.tgz",
     "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz",
     "@types/node": "^26.6.11",
     "aws-cdk": "2.1149.0",
-    "aws-cdk-lib": "2.278.0",
+    "aws-cdk-lib": "2.279.0",
     "constructs": "10.8.1",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.13",
@@ -28,7 +28,7 @@
       "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz"
     },
     "@theory-cloud/apptheory-cdk": {
-      "aws-cdk-lib": "2.278.0"
+      "aws-cdk-lib": "2.279.0"
     }
   }
 }
