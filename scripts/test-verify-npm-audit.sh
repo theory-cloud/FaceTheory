@@ -5,7 +5,10 @@
 # honours a scoped, self-expiring allowlist exception ONLY for the exact
 # bundled package, version, node path, advisory set, and project it names, and
 # (e) lets a transitive-only parent entry inherit an allowance only when every
-# dependency it names is itself allowed and it carries no advisory of its own.
+# dependency it names is itself allowed and it carries no advisory of its own, and
+# (f) refuses an affected aws-cdk-lib bundled minimatch against the repository's
+# own allowlist, which carries no exception for it since aws-cdk-lib 2.279.0
+# bundles the fixed release.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -96,6 +99,10 @@ case "${FAKE_NPM_MODE}" in
     printf '%s\n' '{"vulnerabilities":{"brace-expansion":{"name":"brace-expansion","severity":"high","via":[{"name":"brace-expansion","url":"https://github.com/advisories/GHSA-q2hr-2g5m-vwhr"}],"nodes":["node_modules/aws-cdk-lib/node_modules/brace-expansion"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"high","via":["not-reported"],"nodes":["node_modules/aws-cdk-lib"]}}}'
     exit 1
     ;;
+  bundled-minimatch-affected)
+    printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"high","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-3924-r96c-gp9w"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"high","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"high","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
+    exit 1
+    ;;
   split-scope-ok|split-scope-uncovered|split-scope-version-drift)
     printf '%s\n' '{"vulnerabilities":{"picomatch":{"name":"picomatch","severity":"high","via":[{"name":"picomatch","url":"https://github.com/advisories/GHSA-fc5q-39xc-vjpf"}],"nodes":["node_modules/picomatch","node_modules/vite/node_modules/picomatch","node_modules/tinyglobby/node_modules/picomatch"]}}}'
     exit 1
@@ -118,6 +125,16 @@ write_bundled_locks() {
   local version="$1" project
   for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
     printf '{"name":"scratch","lockfileVersion":3,"packages":{"node_modules/aws-cdk-lib/node_modules/brace-expansion":{"version":"%s","inBundle":true}}}\n' \
+      "${version}" > "${fake_root}/${project}/package-lock.json"
+  done
+}
+
+# Write the bundled minimatch node the affected release would install, at the
+# version the retired exception used to name.
+write_bundled_minimatch_locks() {
+  local version="$1" project
+  for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
+    printf '{"name":"scratch","lockfileVersion":3,"packages":{"node_modules/aws-cdk-lib/node_modules/minimatch":{"version":"%s","inBundle":true}}}\n' \
       "${version}" > "${fake_root}/${project}/package-lock.json"
   done
 }
@@ -287,5 +304,37 @@ status="$(run_gate split-scope-version-drift)"
 [[ "${status}" != "0" ]] || fail "a drifted installed version must fail the grouped finding"
 grep -Fq 'picomatch: severity=' "${tmpdir}/split-scope-version-drift.err" ||
   fail "the drifted grouped node was not reported as a failure"
+
+# (r) The retired minimatch exception stays retired. aws-cdk-lib 2.279.0 bundles
+# the fixed minimatch 11.0.12, so the repository's allowlist no longer carries an
+# entry for GHSA-3924-r96c-gp9w at all. Feed the gate the finding shape a
+# regression would produce -- the bundled node back on an affected 11.0.9 -- with
+# the repository's own allowlist copied in verbatim, and require a refusal. This
+# is the control that keeps "we fixed it" from decaying into "we covered it": if
+# the old entry is restored with a live expiry, this case fails because the gate
+# starts passing.
+cp "${repo_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" \
+  "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt"
+# Comments are allowed to name the retired advisory, and do (the file's own
+# retirement note does). Only an entry line — a bare advisory id or an `allow`
+# directive — is cover, so only an entry line fails here.
+if grep -v '^[[:space:]]*#' "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" |
+  grep -v '^[[:space:]]*$' | grep -Fq 'GHSA-3924-r96c-gp9w'; then
+  fail "the repository allowlist still carries an entry for GHSA-3924-r96c-gp9w; it is retired, not suspended"
+fi
+write_bundled_minimatch_locks 11.0.9
+status="$(run_gate bundled-minimatch-affected)"
+[[ "${status}" != "0" ]] || fail "an affected bundled minimatch must fail the gate against the real allowlist"
+grep -Fq 'npm-audit: FAIL (ts)' "${tmpdir}/bundled-minimatch-affected.err" ||
+  fail "the affected bundled minimatch did not report a failing audit"
+grep -Fq 'minimatch: severity=' "${tmpdir}/bundled-minimatch-affected.err" ||
+  fail "the affected bundled minimatch was not named in the failure"
+grep -Fq 'aws-cdk-lib: severity=' "${tmpdir}/bundled-minimatch-affected.err" ||
+  fail "the parent of the affected bundled minimatch was not reported as a failure"
+# The gate exits on the first audited project that reports an unallowed finding,
+# so `ts` failing is the whole refusal; the lockfiles of all three projects are
+# written identically by write_bundled_minimatch_locks above.
+grep -Fq 'npm-audit: ALLOW' "${tmpdir}/bundled-minimatch-affected.out" &&
+  fail "the gate allowed an affected bundled minimatch"
 
 echo "test-verify-npm-audit: PASS"

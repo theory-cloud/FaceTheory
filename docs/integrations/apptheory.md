@@ -29,7 +29,7 @@ For CDK deployments add the CDK companion tarball:
 
 ```bash
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-cdk-7.8.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.9.0/theory-cloud-apptheory-cdk-7.9.0.tgz
 ```
 
 ## The AppTheory entry point

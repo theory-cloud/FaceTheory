@@ -23,24 +23,38 @@
 //   build, test and lint step in this package runs.
 // - `node_modules/aws-cdk-lib/node_modules/minimatch` — shipped *inside* the
 //   AWS-published `aws-cdk-lib` tarball. It is not reachable from this repository:
-//   npm overrides do not apply to bundled content, `npm update` does not touch it,
-//   and the copy only moves when AWS publishes an `aws-cdk-lib` that bundles the
-//   fixed release.
+//   npm overrides do not apply to bundled content and `npm update` does not touch
+//   it, so it only moves when AWS publishes an `aws-cdk-lib` that bundles a
+//   different release.
 //
-// The first is on the fixed release and must behave conservatively in both
-// directions: hostile options change nothing about a later default match, and
-// ordinary matching still matches what it should. The second is the copy the
-// scoped supply-chain exception covers, and this file is where that exception has
-// an executable tripwire: if the bundled copy ever resists poisoning, the
-// exception is no longer needed and this test says so by name.
+// The second copy is why a scoped, self-expiring exception lived in
+// `gov-infra/planning/facetheory-supply-chain-allowlist.txt` from 2026-12-06 to
+// 2026-12-13: `aws-cdk-lib` 2.278.0 bundled `minimatch` 11.0.9, and the copy could
+// not be fixed from here. `@theory-cloud/apptheory-cdk` 7.9.0 raised its exact
+// `aws-cdk-lib` peer to 2.279.0, which bundles 11.0.12, meeting the entry's own
+// removal condition ("delete this entry when the shipped aws-cdk-lib bundles
+// minimatch >= 11.0.10"). The entry is deleted, and this file records both halves
+// of that state, in three tests:
+//
+//   1. the repository copy is on the fixed release and resists poisoning;
+//   2. so is the bundled copy — the assertion that told us to delete the entry;
+//   3. no entry for this advisory is back in the allowlist, so restoring the old
+//      exception fails here by name instead of quietly re-covering the tree.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const TS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const REPO_ROOT = path.resolve(TS_ROOT, '..');
+const ALLOWLIST = path.join(
+  REPO_ROOT,
+  'gov-infra/planning/facetheory-supply-chain-allowlist.txt',
+);
+const ADVISORY_ID = 'GHSA-3924-r96c-gp9w';
 const require = createRequire(import.meta.url);
 
 interface MinimatchModule {
@@ -99,86 +113,95 @@ function lowerPathFor(label: string): string {
   return `facetheory-repro-3776-${label}-poison/sub/file.js`;
 }
 
-test('repro_THE-3776: the repository copy is the fixed release and resists cache poisoning', () => {
-  const repo = loadMinimatch('node_modules/minimatch');
-  assert.ok(
-    versionAtLeast(repo.version, '11.0.10'),
-    `ts resolves minimatch ${repo.version}; the fixed release is 11.0.10 or later`,
-  );
-
-  const pattern = patternFor('repo');
-  const matching = upperPathFor('repo');
+/**
+ * Asserts, in both directions, that hostile options cannot alter a later match on
+ * the copy at `packageDir`, and that ordinary matching still works there. Shared
+ * because both installed copies are expected to behave this way now: the same
+ * body ran against the repository copy alone while the bundled copy was affected.
+ */
+function assertResistsPoisoning(label: string, packageDir: string): void {
+  const copy = loadMinimatch(packageDir);
+  const pattern = patternFor(label);
+  const matching = upperPathFor(label);
 
   // Ordinary matching control: the screen a caller relies on still works.
-  const ordinary = ordinaryPatternFor('repo');
-  assert.equal(repo.module.minimatch('facetheory-repro-3776-repo-ordinary/sub/file.js', ordinary), true);
-  assert.equal(repo.module.minimatch('facetheory-repro-3776-repo-ordinary/sub/file.ts', ordinary), false);
+  assert.equal(
+    copy.module.minimatch(`facetheory-repro-3776-${label}-ordinary/sub/file.js`, ordinaryPatternFor(label)),
+    true,
+  );
+  assert.equal(
+    copy.module.minimatch(`facetheory-repro-3776-${label}-ordinary/sub/file.ts`, ordinaryPatternFor(label)),
+    false,
+  );
 
   // GHSA-3924 control, direction one: the hostile options object does not get the
   // matcher cached under the default key.
-  repo.module.minimatch(matching, pattern, hostileOptions());
+  copy.module.minimatch(matching, pattern, hostileOptions());
 
   // Direction two: a later default call is answered by a default matcher, so the
   // path that differs only by case must not match.
   assert.equal(
-    repo.module.minimatch(matching, pattern),
+    copy.module.minimatch(matching, pattern),
     false,
-    'own `__proto__` options altered a later default match on the fixed release',
+    `own \`__proto__\` options altered a later default match in ${packageDir} (${copy.version})`,
   );
   assert.equal(
-    repo.module.minimatch(matching, pattern, {}),
+    copy.module.minimatch(matching, pattern, {}),
     false,
-    'own `__proto__` options altered a later call with empty options',
+    `own \`__proto__\` options altered a later call with empty options in ${packageDir} (${copy.version})`,
   );
 
   // And the cache is not left poisoned in the other direction either.
   assert.equal(
-    repo.module.minimatch(lowerPathFor('repo'), pattern),
+    copy.module.minimatch(lowerPathFor(label), pattern),
     true,
-    'a default call after hostile options must still match the path it should',
+    `a default call after hostile options must still match the path it should in ${packageDir} (${copy.version})`,
   );
+
+  assert.ok(
+    versionAtLeast(copy.version, '11.0.10'),
+    `${packageDir} resolves minimatch ${copy.version}; the fixed release is 11.0.10 or later`,
+  );
+}
+
+test('repro_THE-3776: the repository copy is the fixed release and resists cache poisoning', () => {
+  assertResistsPoisoning('repo', 'node_modules/minimatch');
 });
 
-test('repro_THE-3776: the aws-cdk-lib bundled copy is the one the exception covers', () => {
-  const bundled = loadMinimatch('node_modules/aws-cdk-lib/node_modules/minimatch');
-  const pattern = patternFor('bundled');
-  const matching = upperPathFor('bundled');
+test('repro_THE-3776: the aws-cdk-lib bundled copy is the fixed release and resists cache poisoning', () => {
+  // This is the assertion that retired the scoped supply-chain exception. It read
+  // the other way round until aws-cdk-lib 2.279.0 shipped minimatch 11.0.12: while
+  // the bundled copy was affected, this test documented the poisoning and failed
+  // as soon as the copy started resisting it, to say "delete the entry".
+  assertResistsPoisoning('bundled', 'node_modules/aws-cdk-lib/node_modules/minimatch');
+});
 
-  // Ordinary matching works on both releases: the advisory is not about matching.
-  assert.equal(
-    bundled.module.minimatch(
-      'facetheory-repro-3776-bundled-ordinary/sub/file.js',
-      ordinaryPatternFor('bundled'),
-    ),
-    true,
+test('repro_THE-3776: no supply-chain exception covers this advisory any more', () => {
+  // The entry this test guards was one line:
+  //
+  //   allow ids=GHSA-3924-r96c-gp9w package=minimatch version=11.0.9 \
+  //     nodes=node_modules/aws-cdk-lib/node_modules/minimatch \
+  //     projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site \
+  //     expires=2026-12-14
+  //
+  // Restoring it — or restoring any other live cover for this advisory, in either
+  // of the two supported forms — is the regression this control refuses.
+  const lines = readFileSync(ALLOWLIST, 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'));
+
+  const covering = lines.filter((line) => line.includes(ADVISORY_ID));
+  assert.deepEqual(
+    covering,
+    [],
+    `${ADVISORY_ID} is fixed in every copy this repository resolves, so nothing may cover it; ` +
+      'remove the entry from gov-infra/planning/facetheory-supply-chain-allowlist.txt and record ' +
+      'the retirement in docs/UPSTREAM_RELEASE_PINS.md',
   );
 
-  bundled.module.minimatch(matching, pattern, hostileOptions());
-  const laterDefault = bundled.module.minimatch(matching, pattern);
-
-  if (laterDefault === false) {
-    // The bundled tarball now ships the fixed release. The scoped exception in
-    // gov-infra/planning/facetheory-supply-chain-allowlist.txt exists only for the
-    // copy that cannot be fixed from here, so it must be deleted in the same
-    // change that moves aws-cdk-lib — and this failure is that reminder.
-    assert.fail(
-      `aws-cdk-lib now bundles minimatch ${bundled.version}, which resists GHSA-3924-r96c-gp9w: ` +
-        'delete the scoped GHSA-3924-r96c-gp9w entry from ' +
-        'gov-infra/planning/facetheory-supply-chain-allowlist.txt and record why in ' +
-        'docs/UPSTREAM_RELEASE_PINS.md',
-    );
-  }
-
-  // Documented, not tolerated: the bundled copy answers a default call with a
-  // case-insensitive matcher an earlier hostile call installed. This is why the
-  // exception exists, why it names exactly this node path, and why it expires.
-  assert.ok(
-    versionAtLeast('11.0.10', bundled.version),
-    `bundled minimatch ${bundled.version} is at or above the fixed release but still poisoned`,
-  );
-  assert.equal(
-    bundled.version,
-    '11.0.9',
-    'the exception names 11.0.9; a different vulnerable release needs a new ruling, not an edited entry',
-  );
+  // The entry was scoped to minimatch, so a future exception for this advisory
+  // under another package name is equally a restoration and equally refused.
+  const minimatchCover = lines.filter((line) => /^allow\b/.test(line) && /\bpackage=minimatch\b/.test(line));
+  assert.deepEqual(minimatchCover, [], `no scoped exception may name package=minimatch: ${minimatchCover.join(' | ')}`);
 });

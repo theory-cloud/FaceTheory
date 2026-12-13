@@ -41,17 +41,17 @@ function renderJson(value: unknown): string {
 // with `ERESOLVE` - the same defect one layer up, with no gate between them.
 //
 // The floors are minimums under *semver precedence*, which is not numeric-tuple
-// order: `2.278.0-beta.1` and `2.278.0-rc.1` rank below `2.278.0`, so a starter
+// order: `2.279.0-beta.1` and `2.279.0-rc.1` rank below `2.279.0`, so a starter
 // pinned to one would miss the peer while looking equal to it. Only an exact
 // version is judged; a range, tag, path, URL, or git spec is refused outright
 // because the generator cannot prove what it resolves to.
 export const APP_THEORY_CDK_PEER_FLOORS: Readonly<Record<string, string>> = {
-  'aws-cdk-lib': '2.278.0',
+  'aws-cdk-lib': '2.279.0',
   constructs: '10.8.1',
 };
 
 // Semver 2.0.0 §9, as both the version and the prerelease grammar allow.
-// Anything this pattern rejects is a range (`^2.278.0`, `>=2.278.0`, `2.x`, `*`),
+// Anything this pattern rejects is a range (`^2.279.0`, `>=2.279.0`, `2.x`, `*`),
 // a tag (`latest`), a path (`file:`, `workspace:*`), or a URL/git spec, none of
 // which the generator can prove resolves to a version at or above the floor.
 const EXACT_SEMVER =
@@ -81,8 +81,8 @@ function comparePrerelease(
   right: readonly string[],
 ): number {
   // Semver 2.0.0 §11.3: a release outranks every prerelease of the same
-  // `major.minor.patch`, which is exactly why `2.278.0-beta.1` is below the
-  // `2.278.0` floor even though its numeric triple is equal.
+  // `major.minor.patch`, which is exactly why `2.279.0-beta.1` is below the
+  // `2.279.0` floor even though its numeric triple is equal.
   if (left.length === 0 && right.length === 0) return 0;
   if (left.length === 0) return 1;
   if (right.length === 0) return -1;
@@ -196,7 +196,7 @@ function renderPackageJson(ctx: CreateTemplateContext): string {
   // pinned tarball's declared peers.
   const devDependencies: Record<string, string> = {
     '@types/node': dependencyVersion(ctx, '@types/node', '^26'),
-    'aws-cdk-lib': dependencyVersion(ctx, 'aws-cdk-lib', '2.278.0'),
+    'aws-cdk-lib': dependencyVersion(ctx, 'aws-cdk-lib', '2.279.0'),
     constructs: dependencyVersion(ctx, 'constructs', '10.8.1'),
     esbuild: dependencyVersion(ctx, 'esbuild', '^0.28.1'),
     tsx: dependencyVersion(ctx, 'tsx', '^4.22.3'),
@@ -249,7 +249,7 @@ function renderPackageJson(ctx: CreateTemplateContext): string {
       // resolves one `aws-cdk-lib` instead of a nested copy that disagrees with
       // the peer `@theory-cloud/apptheory-cdk` requires.
       '@theory-cloud/apptheory-cdk': {
-        'aws-cdk-lib': dependencyVersion(ctx, 'aws-cdk-lib', '2.278.0'),
+        'aws-cdk-lib': dependencyVersion(ctx, 'aws-cdk-lib', '2.279.0'),
       },
     },
   });

@@ -86,18 +86,18 @@ npm install --save-exact \
   https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz
 
 npm install --save-exact \
-  https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz
+  https://github.com/theory-cloud/TableTheory/releases/download/v7.2.0/theory-cloud-tabletheory-ts-7.2.0.tgz
 ```
 
 Use AppTheory when you want its Lambda Function URL runtime as the AWS entrypoint. Use TableTheory when you want the documented production ISR metadata store adapter.
 
-To use the CDK stack in the deployment shape below, install the CDK companion and **both** of its peers. `@theory-cloud/apptheory-cdk` `v7.8.0` declares `aws-cdk-lib` as an **exact** peer (`2.278.0`) and `constructs` as `^10.8.1`, so a different `aws-cdk-lib` is refused by the resolver rather than warned about:
+To use the CDK stack in the deployment shape below, install the CDK companion and **both** of its peers. `@theory-cloud/apptheory-cdk` `v7.9.0` declares `aws-cdk-lib` as an **exact** peer (`2.279.0`) and `constructs` as `^10.8.1`, so a different `aws-cdk-lib` is refused by the resolver rather than warned about:
 
 ```bash
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-cdk-7.8.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.9.0/theory-cloud-apptheory-cdk-7.9.0.tgz
 
-npm install --save-exact aws-cdk-lib@2.278.0
+npm install --save-exact aws-cdk-lib@2.279.0
 npm install --save-exact constructs@^10.8.1
 ```
 
