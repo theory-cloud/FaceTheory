@@ -753,21 +753,11 @@ live cover to the next reviewer.
 
 ### Active exceptions
 
-- **bundled `minimatch` 11.0.9 in `aws-cdk-lib@2.278.0`** — `GHSA-3924-r96c-gp9w` (prototype-key bypass of the shared
-  matcher cache, affected range `>=11.0.6 <=11.0.9`). The only affected copy is
-  `node_modules/aws-cdk-lib/node_modules/minimatch`, which ships **inside** the AWS-published `aws-cdk-lib` tarball:
-  the lock node carries `inBundle: true`, so no override and no `npm update` reaches it, and `2.278.0` is both the
-  newest `aws-cdk-lib` and the exact peer `@theory-cloud/apptheory-cdk` `v7.7.0` declares. One scoped entry in
-  `gov-infra/planning/facetheory-supply-chain-allowlist.txt` names that advisory, package, version, single node path
-  and all three audited projects, and lists **no** other copy: the non-bundled `minimatch` nodes resolve `11.0.10`,
-  which is outside the affected range. The entry was operator-ruled 2026-12-06 for
-  `wave_t2_fa_fw_20261206` / M3 (`m3-ghsa-3924-operator-decision.md`) and **expires 2026-12-14**. Until then
-  `scripts/verify-npm-audit.sh` reports `ALLOW (ts) minimatch via GHSA-3924-r96c-gp9w [scoped exception, expires
-  2026-12-14]` and passes on all three projects; the two parent findings npm derives from it (`aws-cdk-lib`, then
-  `@theory-cloud/apptheory-cdk`) carry no advisory of their own and inherit only through the verifier's transitive
-  rule while the entry is live. The entry self-expires rather than being renewed by hand, so SEC-1 goes red again on
-  2026-12-14 unless a shipped `aws-cdk-lib` bundles `minimatch >= 11.0.10`. That date is the mandatory recheck; it is
-  not extended here and it is not dismissed.
+None. As of 2026-12-13 no `npm audit` finding in `ts`, `infra/apptheory-ssr-site` or `infra/apptheory-ssg-isr-site` is
+allowed: `scripts/verify-npm-audit.sh` passes on all three with no entry of either form in the allowlist, and the file
+now carries only the form documentation, the two retirement notes, and the operator ruling they come from. Anything
+the gate reports from here fails closed and has to be ruled on its own evidence, with an exact scope and a UTC expiry;
+§Recently cleared records the last retirements and why each was a retirement rather than a renewal.
 
 ### Non-bundled remediation
 
@@ -782,14 +772,14 @@ below `7.1.1` is affected) and `@typescript-eslint/*` to `8.74.0` inside the exi
 `eslint`, `@eslint/config-array`, `c8` and `test-exclude` entries npm reports only because one of their dependencies
 was vulnerable.
 
-One bundled node is **not** cleared by that refresh. `aws-cdk-lib` `2.278.0` ships
-`node_modules/aws-cdk-lib/node_modules/minimatch` `11.0.9` inside its own published tarball, so
-`GHSA-3924-r96c-gp9w` still applies to that copy in all three audited projects. `2.278.0` is both the newest
-`aws-cdk-lib` release and the exact peer `@theory-cloud/apptheory-cdk` `v7.7.0` declares, and npm overrides do not
-reach bundled content, so the copy cannot be upgraded from this repository. An operator ruled a scoped,
-self-expiring exception for exactly this advisory, package, version and node path on 2026-12-06; it is the entry in
-§Active exceptions and it expires 2026-12-14. While it is live `scripts/verify-npm-audit.sh` passes on all three
-projects; from 2026-12-14 the gate fails again unless a shipped `aws-cdk-lib` bundles a fixed `minimatch`.
+One bundled node was **not** cleared by that refresh, and it is the reason this section carried an exception at all.
+`aws-cdk-lib` `2.278.0` shipped `node_modules/aws-cdk-lib/node_modules/minimatch` `11.0.9` inside its own published
+tarball, so `GHSA-3924-r96c-gp9w` applied to that copy in all three audited projects. `2.278.0` was the exact peer
+`@theory-cloud/apptheory-cdk` declared at the time and npm overrides do not reach bundled content, so the copy could
+not be upgraded from this repository; an operator ruled a scoped, self-expiring exception for exactly this advisory,
+package, version and node path on 2026-12-06, expiring 2026-12-14. It was **deleted on 2026-12-13**, before that date,
+when the AppTheory `@theory-cloud/apptheory-cdk` `v7.9.0` pin move took `aws-cdk-lib` to `2.279.0`; §Resolved
+2026-12-13 records what that release bundles and what was measured. No entry replaced it.
 
 #### Rechecked 2026-12-09: the fixed release is published, the bundled copy still cannot move
 
@@ -816,7 +806,40 @@ copy is on the fixed release and that own `__proto__` options cannot alter a lat
 matching control beside it), documents the same poisoning on the bundled copy, and **fails by name** when the bundled
 copy starts resisting it — which is the signal to delete the scoped entry.
 
+#### Resolved 2026-12-13: a shipped `aws-cdk-lib` bundles the fixed release, so the exception is retired
+
+`aws-cdk-lib` `2.279.0` (published 2026-12-11) bundles `minimatch` **`11.0.12`** and `brace-expansion` **`5.1.4`** at
+`node_modules/aws-cdk-lib/node_modules/`. Both were read out of the registry tarball itself and then confirmed against
+the installed tree in all three audited projects, and `2.278.0` was re-read the same way to confirm it bundles
+`11.0.9`. `2.279.0` is the exact peer `@theory-cloud/apptheory-cdk` `v7.9.0` declares, so the copy that could not be
+reached from here is now the fixed one.
+
+The removal condition the entry recorded is therefore met, and the entry was deleted rather than extended: see
+§Active exceptions (none) and §Recently cleared. The three Dependabot alerts (#117-#119) close by dependency state;
+they are not dismissed, and no entry covers this advisory any more, so a return of an affected `minimatch` at any node
+fails the gate.
+
+`ts/test/unit/repro_the_3776_minimatch_cache_poisoning.test.ts` is the executable record of both halves. It asserts
+the repository copy and the bundled copy are each on the fixed release and resist cache poisoning in both directions
+(the bundled half used to assert the poisoning and fail by name once the copy was fixed — that failure is what
+prompted this retirement), and it fails by name if an entry for `GHSA-3924-r96c-gp9w` — or any scoped exception naming
+`package=minimatch` — is restored to the allowlist. `scripts/test-verify-npm-audit.sh` carries the gate-level control:
+it copies the repository's real allowlist into a scratch root, feeds the gate the finding shape an affected bundled
+copy produces, and requires the refusal (and fails if the old entry comes back with a live expiry, because then the
+gate would start passing). Both were run with the entry restored as a live entry to prove the refusals bite, then
+re-run without it to prove the gate passes.
+
 ### Recently cleared
+
+- **bundled `minimatch` 11.0.9 in `aws-cdk-lib@2.278.0`** — `GHSA-3924-r96c-gp9w` (prototype-key bypass of the shared
+  matcher cache, affected range `>=11.0.6 <=11.0.9`). The exception existed because the copy at
+  `node_modules/aws-cdk-lib/node_modules/minimatch` ships inside the AWS-published `aws-cdk-lib` tarball, so no
+  override or `npm update` reaches it, and because `2.278.0` was the exact peer the CDK package declared. The
+  documented removal condition ("delete this entry when the shipped aws-cdk-lib bundles minimatch 11.0.10 or later")
+  is met: the `@theory-cloud/apptheory-cdk` `v7.9.0` pin move raises that peer to `2.279.0`, which bundles
+  `minimatch@11.0.12` in all three audited projects. The scoped allowlist entry was deleted on 2026-12-13, three days
+  before its 2026-12-14 expiry, and `scripts/verify-npm-audit.sh` passes on all three projects with no entry for this
+  advisory. Alerts #117-#119 close by dependency state rather than by dismissal.
 
 - **`picomatch` 2.3.2 and 4.0.7 under `ts/`** — `GHSA-fc5q-39xc-vjpf` (ReDoS through single-branch repeated
   extglobs), reported against every `picomatch <= 4.0.7`. The finding was build/lint/test-time only

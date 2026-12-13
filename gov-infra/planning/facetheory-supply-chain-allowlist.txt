@@ -39,22 +39,30 @@
 # them. Nothing replaced them: if the advisory is reported again the gate fails
 # and the ruling has to be taken again rather than inherited.
 
-# minimatch 11.0.9 is affected by GHSA-3924-r96c-gp9w (CWE-1321 prototype-key
-# bypass of the shared matcher cache, range >=11.0.6 <=11.0.9) only as the copy
-# bundled inside aws-cdk-lib 2.278.0. The lock node carries `inBundle: true`, so
-# no npm override and no `npm update` can reach it: the installed file comes out
-# of the aws-cdk-lib tarball. 2.278.0 is also both the newest aws-cdk-lib and the
-# exact peer that @theory-cloud/apptheory-cdk 7.7.0 resolves, so the patched
-# minimatch 11.0.10 is reachable only through an upstream aws-cdk-lib release.
-# Operator-ruled 2026-12-06 for wave_t2_fa_fw_20261206 / M3
-# (m3-ghsa-3924-operator-decision.md): Option A for exactly this advisory,
-# extended to "any cases of this same vulnerability" in the wave. This entry is
-# FaceTheory's own scope for its occurrence and claims nothing wider.
-# Not a generic suppression: the advisory id, package, version, the single
-# bundled node path and the three audited project dirs must all match, and the
-# entry self-expires. The two findings npm derives from it (aws-cdk-lib, and
-# @theory-cloud/apptheory-cdk above that) carry no advisory of their own and
-# inherit only through the verifier's transitive rule while this entry is live.
-# Removal: delete this entry when the shipped aws-cdk-lib bundles minimatch
-# 11.0.10 or later, or when none of the three projects resolves the bundled copy.
-allow ids=GHSA-3924-r96c-gp9w package=minimatch version=11.0.9 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2026-12-14
+# RETIRED 2026-12-13: the scoped entry for GHSA-3924-r96c-gp9w (CWE-1321
+# prototype-key bypass of the shared matcher cache, range >=11.0.6 <=11.0.9) was
+# deleted here, as its own removal condition instructed: "delete this entry when
+# the shipped aws-cdk-lib bundles minimatch 11.0.10 or later". It covered one
+# node path -- node_modules/aws-cdk-lib/node_modules/minimatch at 11.0.9, the copy
+# that ships *inside* the AWS-published aws-cdk-lib tarball and that no npm
+# override or `npm update` could reach -- across all three audited projects, and
+# was operator-ruled 2026-12-06 for wave_t2_fa_fw_20261206 / M3
+# (m3-ghsa-3924-operator-decision.md) with an expiry of 2026-12-14.
+#
+# The condition is met rather than waived. The AppTheory
+# @theory-cloud/apptheory-cdk v7.9.0 pin move takes aws-cdk-lib from 2.278.0 to
+# 2.279.0, whose tarball bundles minimatch 11.0.12 and brace-expansion 5.1.4, so
+# none of the three projects resolves an affected copy any more and
+# scripts/verify-npm-audit.sh passes on all three with nothing listed here. The
+# three Dependabot alerts (#117-#119) close by dependency state; they are not
+# dismissed. This is not a widening and not a renewal: the entry is gone, and an
+# affected minimatch reported again -- at the bundled node, at a non-bundled
+# node, or at any other path -- fails the gate because nothing covers it. The
+# control in scripts/test-verify-npm-audit.sh feeds an affected aws-cdk-lib
+# bundle through this file and requires that refusal.
+#
+# Both entry forms above remain supported and both are currently unused: a bare
+# advisory id or a scoped `allow` directive added here is a decision that has to
+# be taken on its own evidence, with the exact advisory set, package, version,
+# node paths, project dirs and a UTC expiry, and it has to name a date on which a
+# reviewer looks at it again.
