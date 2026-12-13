@@ -35,7 +35,7 @@ Optional companion packages:
 
 - AppTheory runtime: `https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz`
 - AppTheory CDK: `https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-cdk-7.8.0.tgz`
-- TableTheory runtime: `https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz`
+- TableTheory runtime: `https://github.com/theory-cloud/TableTheory/releases/download/v7.2.0/theory-cloud-tabletheory-ts-7.2.0.tgz`
 
 ## Minimal App
 
