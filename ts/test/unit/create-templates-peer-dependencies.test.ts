@@ -27,8 +27,8 @@ import {
 // `npm install` refuses with `ERESOLVE`. These tests take the floors from the
 // package manifest the generator is actually fed rather than from a second copy
 // of the version, and they hold the floor check to *semver precedence* rather
-// than to numeric-tuple order: `2.278.0-beta.1` shares the floor's triple but
-// ranks below `2.278.0`, so a prerelease must be refused, not accepted.
+// than to numeric-tuple order: `2.279.0-beta.1` shares the floor's triple but
+// ranks below `2.279.0`, so a prerelease must be refused, not accepted.
 
 interface Manifest {
   dependencies?: Record<string, string>;
@@ -180,10 +180,10 @@ function compare(left: Version, right: Version): number {
   return comparePrerelease(left.prerelease, right.prerelease);
 }
 
-// Exact pins (`2.278.0`) and caret ranges (`^10.8.1`) both appear as peers, so
+// Exact pins (`2.279.0`) and caret ranges (`^10.8.1`) both appear as peers, so
 // this only has to answer the question the resolver asks: is the declared series
 // inside the declared range. A prerelease never satisfies either: npm does not
-// let `2.278.0-beta.1` stand in for the release, or `10.8.1-beta.1` for `^10.8.1`.
+// let `2.279.0-beta.1` stand in for the release, or `10.8.1-beta.1` for `^10.8.1`.
 function satisfies(declared: string, range: string): boolean {
   const value = parseVersion(declared);
   const requirement = parseVersion(range);
@@ -297,7 +297,7 @@ test('the generator refuses a manifest version below the apptheory-cdk peer floo
 });
 
 test('the generator refuses a prerelease of the apptheory-cdk peer floor', () => {
-  // The signature semver error this control exists for: `2.278.0-beta.1` shares
+  // The signature semver error this control exists for: `2.279.0-beta.1` shares
   // the floor's numeric triple, so a numeric-tuple comparison calls it equal and
   // accepts it, but semver precedence ranks every prerelease below its release.
   const declared = packageManifestDependencyVersions();
@@ -410,7 +410,7 @@ test('the generator still renders an ordinary above-floor starter', () => {
     assert.equal(typeof floorOverride, 'object');
     assert.equal((floorOverride as Record<string, string>)['aws-cdk-lib'], floor);
 
-    // Build metadata is ignored for precedence: `2.278.0+build.5` is the floor.
+    // Build metadata is ignored for precedence: `2.279.0+build.5` is the floor.
     const metaManifest = starterManifest(adapter, { ...declared, 'aws-cdk-lib': `${floor}+build.5` });
     assert.equal(metaManifest.devDependencies?.['aws-cdk-lib'], `${floor}+build.5`);
 
