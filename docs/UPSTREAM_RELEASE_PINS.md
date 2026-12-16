@@ -7,20 +7,85 @@ This file records the currently pinned versions and the exact install strings we
 
 ## Pins
 
-- AppTheory (TypeScript): `v7.8.0`
-- AppTheory (CDK): `v7.9.0`
-- TableTheory (TypeScript): `v7.2.0`
+- AppTheory (TypeScript): `v7.11.0`
+- AppTheory (CDK): `v7.11.0`
+- TableTheory (TypeScript): `v7.2.2`
 - Go toolchain (`.go-version`): `1.27.5` — the `toolchain` line the pinned AppTheory release declares in its `go.mod`
 
-The two AppTheory pins are deliberately not the same tag. `@theory-cloud/apptheory-cdk` 7.8.0 declares an **exact**
-`aws-cdk-lib` peer, so `aws-cdk-lib` cannot move ahead of the CDK package; `v7.9.0` is the release whose peer is
-`2.279.0`, and the runtime pin stays at `v7.8.0` because this change moves nothing the runtime reaches. The Go floor
-follows the runtime release, so it does not move either.
+Both AppTheory pins are the same tag again. `v7.11.0` is the release whose CDK package declares
+`peerDependencies.aws-cdk-lib` **exactly** `2.279.0` and whose runtime package declares the TableTheory `v7.2.2`
+tarball, so the runtime, the CDK package, TableTheory and the `aws-cdk-lib` beneath them agree one tag apiece and no
+pin has to lag another. The Go floor follows the runtime release, and `v7.11.0` still asks for `go 1.27` with
+`toolchain go1.27.5`, so it does not move. The local harness runner pin in `scripts/local/examples-local.json` names
+the same tag.
 
 These are resolved at use time, not remembered: read `gh api repos/theory-cloud/<repo>/releases/latest`,
 require `"immutable": true`, pin the exact tag, take the asset names from that tag, and verify each
 asset against the release's own `SHA256SUMS.txt` (AppTheory) or `tabletheory-SHA256SUMS.txt`
 (TableTheory) before recording the integrity.
+
+## 7.11.0 (runtime + CDK) / 7.2.2 Compatibility Impact
+
+Two upstream releases landed after the 2026-12-13 wave and this change takes both: AppTheory `v7.9.0` -> `v7.11.0`
+for the runtime and the CDK package, and TableTheory `v7.2.0` -> `v7.2.2`. It is a pin move, not a shape change. No
+source, example, template or snapshot moves, and `aws-cdk-lib` stays at `2.279.0` because `v7.11.0`'s CDK package
+declares that exact peer. The same change carries the Dependabot round this wave had waiting (`#691`, `#692`, `#693`:
+the `ts` runtime tooling group, both infrastructure groups, and the `aws-cdk` CLI `2.1149.0` -> `2.1150.0`), none of
+which moves a template either.
+
+- AppTheory `v7.11.0`: published `2026-12-16T14:39:51Z` from `main` `27877cef6600da087d1f63e31d108c29c1ae50f8`
+  (`object.type = commit`, so the tag names the commit directly). `immutable: true`, not a draft, not a prerelease, and
+  `releases/latest` for the repository. Both `package.json` files report `7.11.0`.
+- TableTheory `v7.2.2`: published `2026-12-16T00:24:15Z` from `main` `413f60fd4650f1262b4204c2be5707d52be216e2`
+  (again a direct commit ref). `immutable: true`, not a draft, not a prerelease. `package.json` reports `7.2.2`.
+
+### The runtime pin moves, so its declaration gap closes
+
+`@theory-cloud/apptheory` `v7.8.0` declared `@theory-cloud/tabletheory-ts` as the `v7.1.0` tarball URL, which is why
+every lockfile mirrored a `v7.1.0` node inside `node_modules/@theory-cloud/apptheory` while the `overrides` entry
+resolved the node to `7.2.0` (§7.9.0 (CDK) / aws-cdk-lib 2.279.0 / 7.2.0 Compatibility Impact, "One upstream
+declaration, the pin still leads it"). `v7.11.0` declares the `v7.2.2` tarball, integrity and all, so the upstream
+declaration, the override and the pin name one release and the mirrored declaration is no longer behind the pin. The
+`overrides` entry stays: it is what stops a future runtime whose own declaration lags the pin from installing a second,
+older TableTheory beside it.
+
+### TableTheory `7.2.0` -> `7.2.2` is a version field and dev ranges
+
+Both tarballs were extracted and diffed (`diff -r`). The file inventory is identical — 348 files in each — and the
+entire difference is 27 lines of `package.json`: the version, three `devDependencies` `@aws-sdk/client-*` ranges
+`^3.1186.0` -> `^3.1189.0`, and four tooling ranges (`@types/node`, `@typescript-eslint/eslint-plugin`, `eslint`,
+`tsx`). No compiled output, type declaration, schema or peer range moves — `client-dynamodb`, `client-kms` and
+`client-sts` stay peers at `^3.1092.0` — so nothing FaceTheory compiles against or ships changes with it.
+
+### The AWS SDK closure re-resolves, and collapses in `ts`
+
+`v7.11.0` raises its `@aws-sdk/*` floor from `^3.1186.0` to `^3.1189.0`, so all three lockfiles re-resolve that
+closure: the same consequence the `v7.8.0` move had, and the one place to expect churn beyond the pinned nodes. In `ts`
+the closure also dedupes — nineteen nested `@aws-sdk/core`, `@smithy/core` and `xml-builder` copies collapse into the
+top-level ones — which is why that lockfile loses more lines than it gains while the installed package count falls from
+434 to 415. The two infrastructure lockfiles change the three pinned nodes and that closure only, adding and removing
+nothing.
+
+### What is synthesized does not move
+
+Both reference stacks were synthesized before and after the move and all four committed templates are byte-identical:
+`ssr-site-stack` 47771 bytes, `ssr-site-stack.legacy` 49742, `ssg-isr-site-stack` 60954, `ssg-isr-site-stack.legacy`
+62733. `npm test` passes 31 and 33 assertions with no snapshot change. That is the expected outcome rather than a lucky
+one: the only provider asset identity in either template comes from the `aws-cdk-lib` this repository pins, and that
+pin does not move, so `AwsCliLayer` and the other CDK-owned provider bundles stay at
+`5282dd8834f72989d02d8e1285759607802733a5bc576f84714b2e486d797fef.zip`,
+`6dba3da2af96b69a187d689b326e5272b9abc8671c0427845a8bed243e02877d.zip` and
+`a12efc822af4855efaddc35cac5d42dfa7a132ded579c17dbca95a4a89d0db43.zip`. Neither stack declares a `Mappings`
+section in either template, so the `aws-eusc` CloudFront partition entry the `2.279.0` pin added still never reaches
+them. A pin move that does change that `aws-cdk-lib` pin still owes both snapshots a regeneration; this one does not.
+
+### The harness runner moves with the runtime
+
+`scripts/local/examples-local.json` pins `apptheory-local` at the same tag as the runtime, as it did for `v7.8.0`, so
+the harness keeps one AppTheory tag end to end. Its `docker-profile` selection document is byte-identical at `v7.8.0`
+and `v7.11.0` on this host — same schema, same `unix://` endpoint, same considered-context list with the same
+per-context errors — so the container-bound evidence profiles select the daemon they selected before. Nothing here
+switches a docker context or starts or stops a container engine.
 
 ## 7.9.0 (CDK) / aws-cdk-lib 2.279.0 / 7.2.0 Compatibility Impact
 
@@ -32,7 +97,7 @@ downloaded and hashed here before a pin moved (see §Release Asset SHA-256).
 - AppTheory `v7.9.0`: published `2026-12-13T20:26:19Z` from `main` `beff628abb93cffdf718bfe20439095b60194254`
   (`object.type = commit`, so the tag names the commit directly). `immutable: true`, not a draft, not a prerelease.
   The CDK `package.json` reports `7.9.0`; the runtime `package.json` in the same release reports `7.9.0` too, but the
-  runtime pin stays at `v7.8.0` (see §Pins).
+  runtime pin stayed at `v7.8.0` for that wave (§Pins records the current pins, and §7.11.0 the move that closed the gap).
 - TableTheory `v7.2.0`: published `2026-12-13T13:46:37Z` from `main` `16cd2975dd956da17547e0df03db2bf8859a1108`
   (again a direct commit ref). `immutable: true`, not a draft, not a prerelease. `package.json` reports `7.2.0`.
 
@@ -101,7 +166,8 @@ mirrored by npm, not a FaceTheory pin: the `@theory-cloud/apptheory` -> `@theory
 entry in each manifest names `v7.2.0`, so the resolved node is `7.2.0` in all three projects
 (`sha512-im1Xa9UisJevpX+SLgIQWOyKLWeH6qiFgK8xveFeTz6PbxpWM8unmWmDh8Or9sBzmwLe6JgtbxzWXy7XOxx+Xw==`, the digest of
 the `v7.2.0` asset) and no second TableTheory copy is installed. Moving the runtime pin would move this declaration
-with it; that is a separate AppTheory pin decision, and it is not taken here.
+with it; that is a separate AppTheory pin decision, and it is not taken here. It was taken in §7.11.0 (runtime + CDK) /
+7.2.2 Compatibility Impact, where the runtime pin moved and this declaration followed it.
 
 ## 7.8.0 / 7.1.0 Minor Compatibility Impact
 
@@ -713,29 +779,35 @@ Each hash below is the SHA-256 of the downloaded GitHub Release asset, cross-che
 AppTheory `SHA256SUMS.txt` (runtime + CDK) and TableTheory `tabletheory-SHA256SUMS.txt` (all matched; a mismatch is a
 release-asset integrity stop condition).
 
-The current pins — AppTheory `v7.8.0` runtime (597189 bytes), AppTheory `v7.9.0` CDK (1007896 bytes) and TableTheory
-`v7.2.0` (237539 bytes). Each SHA-256 also equals the `digest` GitHub reports for the immutable release asset:
+The current pins — AppTheory `v7.11.0` runtime (597182 bytes), AppTheory `v7.11.0` CDK (1007927 bytes) and
+TableTheory `v7.2.2` (237544 bytes). Each SHA-256 also equals the `digest` GitHub reports for the immutable release
+asset, and the AppTheory `SHA256SUMS.txt` the sums come from is itself 592 bytes, SHA-256
+`9492b5a6d33cb47da9d61e22c3b9058b6ed60a77fab9252e7a6c275223549623`:
 
-- AppTheory runtime tarball: `d7eb6d95936526f271cc347d5cbdcf8a8e5e44b177633bc97ec5f2fc4f17b12a`
-- AppTheory CDK tarball: `582b801c8a10dcf332bc7a34ade44fb55a0dfa7b636d903e49cb8063f14012d2`
-- TableTheory TypeScript tarball: `3488e888defe58541950f2d10be8d92762152185ad3b1a0a98678cd14f9fc9f9`
+- AppTheory runtime tarball: `d7b8986c81f6f8105ed3d9a29cdfbf88139c86278c311aa493ebcbf31a3c06ca`
+- AppTheory CDK tarball: `790942511ad0438005d732f7b0bcb433da00c504c260e9a5912070824c19cd5c`
+- TableTheory TypeScript tarball: `4cbc90a5117e98736f9df1c5c48e0a35a6353dad71949c6600e41259ee729c5a`
 
-The matching SHA-512 lockfile integrities are
-`sha512-/3AqDw3Mp4iefkGnD1RBuh9rEgq9s6Gh3Xf/pFZRmcKpsOZPZQFPqY7eAb44dilBDP+7pNYT1OLCHU0uTibE6A==` (runtime),
-`sha512-/mv8QO5/cXjhz4UQnggPPYsjmvJKjQaqnQpdojF+3WJTJnH82+Lu2z5eloSRt/m33LVSQMrY+++850Zd+hckiQ==` (CDK)
-and `sha512-im1Xa9UisJevpX+SLgIQWOyKLWeH6qiFgK8xveFeTz6PbxpWM8unmWmDh8Or9sBzmwLe6JgtbxzWXy7XOxx+Xw==`
+The matching SHA-512 lockfile integrities, each re-computed from the downloaded tarball as well as read from the
+lockfiles, are `sha512-Vox6GoeM2e6wAWTqY+oOiIrS1DK3h+YQX/WCwtQ6t7tuShxgURATaTf0LG//BmOLxXU/qbbFDaZpMWklZCvPUw==`
+(runtime), `sha512-UTNfAXODVGPvHWJUmVoK5hZEMyklj9rexKZjRf+3Ws42ai5VWbV7pmQXxndpY6XmHA0it7H80+swwCL37Qopbg==` (CDK)
+and `sha512-e/l0ITBq+CjzkaVozP0M2LZet8wXhrkZQzBcDKtZXUC+FTKVnFyORABe7XRfYe0tCIvna/LZVey/vBumkt4/2Q==`
 (TableTheory). All three match byte-for-byte in `ts/package-lock.json`, `infra/apptheory-ssr-site/package-lock.json`
-and `infra/apptheory-ssg-isr-site/package-lock.json`.
+and `infra/apptheory-ssg-isr-site/package-lock.json`. The runtime's own declaration of TableTheory carries that same
+`sha512-e/l0ITBq…` value, which is why the mirror and the pin now agree.
 
 The `aws-cdk-lib` pin is a registry package rather than a release asset, so its integrity is the registry's
 `dist.integrity` for the version, re-computed from the downloaded tarball on 2026-12-13:
 `sha512-beYzen9rzw7GAtLypYJAC3jEGlH9jLtI0bx/dHt2EP74nZhvd3dJGSsUGSfxYRPzMo1ZngxMQKQEd/7/opUDNg==`
 (`39664505` bytes, SHA-256 `cf72720f30a837c4b0ab5ca59ca36ca7157dc6ecf9d8ad9c2d6c1538346559ca`).
 
-The previous pins, kept for reference: AppTheory `v7.8.0` CDK
+The previous pins, kept for reference: AppTheory `v7.8.0` runtime
+`d7eb6d95936526f271cc347d5cbdcf8a8e5e44b177633bc97ec5f2fc4f17b12a`, AppTheory `v7.9.0` CDK
+`582b801c8a10dcf332bc7a34ade44fb55a0dfa7b636d903e49cb8063f14012d2`, TableTheory `v7.2.0`
+`3488e888defe58541950f2d10be8d92762152185ad3b1a0a98678cd14f9fc9f9`, and — before that — AppTheory `v7.8.0` CDK
 `35ef52a7513a5428ad289d9c3a266b12a2de99f77462dc118549ffeeb83f2cb3`, TableTheory `v7.1.0`
-`583e57427014228c2da2c9decb9101af3721da36358eb88304e1f6bfc330efd0`, and — before that — AppTheory `v7.7.0`
-runtime `ae92bd62a75c1174eec22253028297d502330b398080a022af99dff83eb81563`, CDK
+`583e57427014228c2da2c9decb9101af3721da36358eb88304e1f6bfc330efd0`, AppTheory `v7.7.0` runtime
+`ae92bd62a75c1174eec22253028297d502330b398080a022af99dff83eb81563`, that release's CDK
 `c3176bd1e7bc7e66ff5a7d95eda2ea3644aeceffd20523217f83acd1e80b2c7f`, and TableTheory `v7.0.1`
 `83135c716834e50d5c98d27f9c599f48842e69393e6daec95332ea5e0fbd18fd`.
 
@@ -811,7 +883,7 @@ copy starts resisting it — which is the signal to delete the scoped entry.
 `aws-cdk-lib` `2.279.0` (published 2026-12-11) bundles `minimatch` **`11.0.12`** and `brace-expansion` **`5.1.4`** at
 `node_modules/aws-cdk-lib/node_modules/`. Both were read out of the registry tarball itself and then confirmed against
 the installed tree in all three audited projects, and `2.278.0` was re-read the same way to confirm it bundles
-`11.0.9`. `2.279.0` is the exact peer `@theory-cloud/apptheory-cdk` `v7.9.0` declares, so the copy that could not be
+`11.0.9`. `2.279.0` is the exact peer `@theory-cloud/apptheory-cdk` `v7.11.0` declares, so the copy that could not be
 reached from here is now the fixed one.
 
 The removal condition the entry recorded is therefore met, and the entry was deleted rather than extended: see
@@ -916,15 +988,15 @@ no stack shape, resource or property moved. A future pin move must regenerate bo
 ```bash
   # AppTheory (TS)
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.11.0/theory-cloud-apptheory-7.11.0.tgz
 
   # TableTheory (TS)
 npm install --save-exact \
-  https://github.com/theory-cloud/TableTheory/releases/download/v7.2.0/theory-cloud-tabletheory-ts-7.2.0.tgz
+  https://github.com/theory-cloud/TableTheory/releases/download/v7.2.2/theory-cloud-tabletheory-ts-7.2.2.tgz
 
   # AppTheory CDK (only for infra projects)
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.9.0/theory-cloud-apptheory-cdk-7.9.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.11.0/theory-cloud-apptheory-cdk-7.11.0.tgz
 
   # aws-cdk-lib: the CDK package's exact peer, from the registry
 npm install --save-exact aws-cdk-lib@2.279.0 constructs@10.8.1
@@ -938,18 +1010,18 @@ registry installs:
 ```json
 {
   "devDependencies": {
-    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz",
-    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.2.0/theory-cloud-tabletheory-ts-7.2.0.tgz"
+    "@theory-cloud/apptheory": "https://github.com/theory-cloud/AppTheory/releases/download/v7.11.0/theory-cloud-apptheory-7.11.0.tgz",
+    "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.2.2/theory-cloud-tabletheory-ts-7.2.2.tgz"
   },
   "overrides": {
     "@theory-cloud/apptheory": {
-      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.2.0/theory-cloud-tabletheory-ts-7.2.0.tgz"
+      "@theory-cloud/tabletheory-ts": "https://github.com/theory-cloud/TableTheory/releases/download/v7.2.2/theory-cloud-tabletheory-ts-7.2.2.tgz"
     }
   }
 }
 ```
 
-Note: AppTheory `v7.8.0` declares `@theory-cloud/tabletheory-ts` `v7.1.0` transitively, so each lockfile still mirrors that `v7.1.0` tarball URL inside the `node_modules/@theory-cloud/apptheory` node. FaceTheory pins the newer `v7.2.0` release, and the `overrides` block above is what makes the two agree: the resolved `@theory-cloud/tabletheory-ts` node is `7.2.0` in all three projects and no second TableTheory copy is installed. The `overrides` block is therefore load-bearing, not decorative — removing it would drop the resolved node back to AppTheory's declared `v7.1.0`. §7.9.0 (CDK) / aws-cdk-lib 2.279.0 / 7.2.0 Compatibility Impact records the move and the declaration gap; the `ts`, `ts-pack` and `examples-local` records prove the combination.
+Note: AppTheory `v7.11.0` declares `@theory-cloud/tabletheory-ts` as the `v7.2.2` tarball — the same release, with the same `sha512-` integrity this file pins — so the declaration mirrored inside `node_modules/@theory-cloud/apptheory` and the pin now name one release and each lockfile carries no older TableTheory URL at all. The `overrides` block above stays load-bearing in the other direction: it is what makes a runtime whose own declaration lags the pin unable to install a second, older TableTheory beside the pinned one. §7.11.0 (runtime + CDK) / 7.2.2 Compatibility Impact records the move and the closure of the gap, and the `ts`, `ts-pack` and `examples-local` records prove the combination.
 
 `facetheory create` and `facetheory doctor` carry no version constants: the create CLI derives the AppTheory, CDK, and
 TableTheory tarball URLs from `ts/package.json` at runtime, and the doctor CLI checks the generated project's override
