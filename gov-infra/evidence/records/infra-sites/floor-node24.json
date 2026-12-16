@@ -1,0 +1,64 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-infra-sites.sh"
+      ],
+      "durationSeconds": 33.874,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-16T17:23:04Z",
+      "id": "infra-sites",
+      "inputsDigest": "sha256:1a3dc6a2c5e945cbf94ae5cbafb4b95555e74dc22f023d85661df3bf008e51fa",
+      "logDigest": "sha256:3d067a1a371509fcf0dbf33588286f6d6aa80221ddd268eb5bbda27d5ba7fd9b",
+      "logRef": "gov-infra/evidence/local/infra-sites-infra-sites-20261216T172230Z-19.log",
+      "reused": false,
+      "startedAt": "2026-12-16T17:22:30Z"
+    }
+  ],
+  "consumed": [],
+  "description": "The two reference infrastructure projects' snapshot/synth suites as their own claim. Each of infra/apptheory-ssr-site and infra/apptheory-ssg-isr-site builds the FaceTheory package from ts/ and compares the CloudFormation it synthesizes against committed snapshots, so a pin move's \"the templates are byte-identical\" claim has an executed record of its own instead of riding inside the rubric's ** scope, where one record answers forty other questions too. Both projects declare engines.node >= 24, so the Node 24 floor on linux/arm64 is the claim this record carries; the suite builds ts/dist itself, which is why ts/ is declared scope.",
+  "environment": {
+    "go": "",
+    "node": "v24.22.3",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.11.2"
+  },
+  "gate": "infra-sites",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "floor-node24",
+  "reason": "",
+  "recordedAt": "2026-12-16T17:23:04Z",
+  "releaseOnly": {
+    "digest": "sha256:05e99451133ccde95c67fc17ccc3a4814d1fc7ea0b20fa21e911f672911b3610",
+    "fileCount": 16,
+    "normalizedDigest": "sha256:f6bfaf06074efe380820d534175dc0a8f233772f7142d8a4cb886cc725d6be25",
+    "version": "6.0.1"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:432cbf9cfae5b10f8656eb860dd0b589cd84cd3a658949b55a359da241923dcb",
+    "fileCount": 630,
+    "paths": [
+      "infra/apptheory-ssr-site/",
+      "infra/apptheory-ssg-isr-site/",
+      "ts/",
+      "scripts/verify-infra-sites.sh"
+    ],
+    "version": 1
+  },
+  "source": {
+    "digest": "sha256:45f4468ce15b28695272326e0cbf6626fecdbf6d1a9c68f801185202c1c658aa",
+    "fileCount": 931
+  },
+  "verdict": "PASS"
+}
