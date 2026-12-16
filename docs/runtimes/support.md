@@ -98,6 +98,6 @@ scripts/evidence/collect-in-container.sh --gate ts-pack --profile floor-node26 -
 scripts/evidence/verify-all.sh
 ```
 
-`scripts/evidence/collect-all.sh --force` re-executes every gate and profile in one run, including the `examples-local`, `deterministic-builds`, `theorycloud-subtree` and `rubric` records beside the Node lines.
+`scripts/evidence/collect-all.sh --force` re-executes every gate and profile in one run, including the `infra-sites`, `examples-local`, `deterministic-builds`, `theorycloud-subtree` and `rubric` records beside the Node lines.
 
 The gate matrix, the proof profiles and their digest-pinned images live in `scripts/evidence/validation-gates.json`; [Validation evidence](/development/validation-evidence/) explains how a record binds to its inputs and where verify ends and a fresh run begins.

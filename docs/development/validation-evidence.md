@@ -197,6 +197,14 @@ records commit.
 The report and logs are runtime output; the committed proof is the `rubric`
 record, whose input scope is `**`.
 
+The two reference infrastructure projects' snapshot/synth suites are also their
+own gate, `infra-sites` (`infra/apptheory-ssr-site` and
+`infra/apptheory-ssg-isr-site` at the Node 24 floor). The rubric runs those suites
+too, but a rubric record answers every question the `**` scope covers at once; the
+`infra-sites` record answers one — that a pin move left the synthesized templates
+byte-identical — and its declared scope is the two projects plus the `ts/`
+sources their suites build and bundle.
+
 Four items compose another gate's record instead of re-executing it:
 QUA-1 (`ts`), SEC-1 (`ts`), MAI-1 (`ts-pack`) and the shared Node/Lambda checks.
 When the record applies the item verifies it and runs nothing; when it does not

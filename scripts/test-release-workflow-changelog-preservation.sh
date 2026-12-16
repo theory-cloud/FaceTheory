@@ -152,8 +152,22 @@ grep -Fq 'Resolve draft release metadata' .github/workflows/prerelease.yml ||
 grep -Fq 'Recover missing current prerelease Release Please state' .github/workflows/prerelease.yml ||
   fail "prerelease.yml must recover missing tagged prerelease Release Please state"
 
-grep -Fq 'expected_title="chore(premain): release ${version}"' .github/workflows/prerelease.yml ||
-  fail "prerelease.yml must recover the merged premain Release Please PR for the current RC"
+# The recovery lookup is a fact lookup. Each release lane binds the merged
+# Release Please PR to release-please's own label and to the version its merge
+# commit records, through the REST pulls list. A title match through the search
+# API is what refused AppTheory's v7.11.0 release minutes after its release PR
+# merged (THE-3892), so its absence is asserted, not assumed.
+for workflow in .github/workflows/prerelease.yml .github/workflows/release.yml; do
+  grep -Fq 'scripts/release-recovery-pr.sh' "${workflow}" ||
+    fail "${workflow} must recover a merged Release Please PR through the fact-bound recovery lookup"
+  grep -Fq -- '--label "autorelease: pending"' "${workflow}" ||
+    fail "${workflow} recovery must bind the pending release PR by release-please's label"
+  grep -Fq -- '--label "autorelease: tagged"' "${workflow}" ||
+    fail "${workflow} recovery must bind the tagged release PR by release-please's label"
+  if grep -Eq 'gh pr list|--search|in:title|select\(\.title' "${workflow}"; then
+    fail "${workflow} must not look a merged release PR up through the search path or by title"
+  fi
+done
 
 grep -Fq 'Resolve draft release metadata' .github/workflows/release.yml ||
   fail "release.yml must resolve hidden draft release metadata before repo checkout"
@@ -429,6 +443,24 @@ from pathlib import Path
 text = Path(sys.argv[1]).read_text(encoding="utf-8")
 if not re.search(r"\n  build-existing-tag-assets:\n(?:.*\n)*?    permissions:\n      contents: read\n", text):
     raise SystemExit(1)
+PY
+
+python3 - .github/workflows/release.yml <<'PY' || fail "release.yml dispatch path must prove the released commit records the version it publishes"
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+parts = text.split("\n  build-existing-tag-assets:\n", 1)
+if len(parts) != 2:
+    raise SystemExit("missing build-existing-tag-assets job")
+body = parts[1].split("\n  build-release-assets:\n", 1)[0]
+call = '"${RUNNER_TEMP}/facetheory-release-scripts/verify-release-source-version.sh" "${TAG_NAME}" "${RELEASE_SOURCE_COMMIT}"'
+if call not in body:
+    raise SystemExit("dispatch build must prove the released commit's version")
+if "scripts/verify-release-source-version.sh \\\n" not in body:
+    raise SystemExit("dispatch build must stage the commit-version proof as a trusted script")
+if body.index(call) > body.index("# Normalize the workspace copy"):
+    raise SystemExit("the commit-version proof must run before the workspace normalization")
 PY
 
 python3 - <<'PY' || fail "release-capable tokens must not be passed to repo-controlled scripts"
