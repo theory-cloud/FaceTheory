@@ -1,5 +1,27 @@
 # Changelog
 
+## [6.0.1](https://github.com/theory-cloud/FaceTheory/compare/v6.0.0...v6.0.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **create:** raise the starter peer floor to aws-cdk-lib 2.279.0 ([7d37bde](https://github.com/theory-cloud/FaceTheory/commit/7d37bde84583fae0681336fed091ce68b463651e))
+* **deps:** adopt @theory-cloud/apptheory-cdk 7.9.0 and aws-cdk-lib 2.279.0 ([3413e6d](https://github.com/theory-cloud/FaceTheory/commit/3413e6d6ddc6990d0d595d169d9cf5cfddbbdc8e))
+* **deps:** adopt @theory-cloud/apptheory-cdk 7.9.0, aws-cdk-lib 2.279.0 and TableTheory v7.2.0; retire the bundled-minimatch exception ([307ad11](https://github.com/theory-cloud/FaceTheory/commit/307ad11904c9465fc897035289e459257617f1af))
+* **deps:** move AppTheory to 7.11.0 and TableTheory to 7.2.2, with Dependabot [#691](https://github.com/theory-cloud/FaceTheory/issues/691)-[#693](https://github.com/theory-cloud/FaceTheory/issues/693) ([7b515f0](https://github.com/theory-cloud/FaceTheory/commit/7b515f03e8b31836e739107d0a13ac89470f2df7))
+* **deps:** move the AppTheory and TableTheory pins to 7.11.0 and 7.2.2 ([3d46891](https://github.com/theory-cloud/FaceTheory/commit/3d46891b976049526f1c64b09831f69c47bd5df7))
+* **deps:** move the TableTheory pins to v7.2.0 ([7cb68bb](https://github.com/theory-cloud/FaceTheory/commit/7cb68bb62f5fa7e51b3000826c305f3f9a342c6d))
+* **docs:** name the current AppTheory CDK release in the install instructions ([fab99a9](https://github.com/theory-cloud/FaceTheory/commit/fab99a9498c4809b2fe1d7e6248bbaa666e3b1e1))
+* **docs:** state the AppTheory v7.11.0 and TableTheory v7.2.2 pins ([be765fe](https://github.com/theory-cloud/FaceTheory/commit/be765feedb9598ee5856615b2416150ebb285797))
+* **evidence:** re-produce every record the install-line correction stales ([88ae1d8](https://github.com/theory-cloud/FaceTheory/commit/88ae1d801490cecdd71803131859385dec6a3099))
+* **evidence:** re-produce every record the pin move stales ([63a60e9](https://github.com/theory-cloud/FaceTheory/commit/63a60e965c8e16a5b65c09ccc1fd0c0c1e9d82f4))
+* **evidence:** re-produce every record this change stales ([0fb98c5](https://github.com/theory-cloud/FaceTheory/commit/0fb98c5b09c5eb5569a81dd158b51e8bad8ad1d6))
+* **gov-infra:** retire the bundled-minimatch exception ([16b1ede](https://github.com/theory-cloud/FaceTheory/commit/16b1ede63d3d9c50e0eb051beee9741e4b1bbe17))
+* **infra:** regenerate the two stack snapshots for the provider asset ([d31e08e](https://github.com/theory-cloud/FaceTheory/commit/d31e08ebedf5af9af406f9d7bfa7725c6bdb1f5b))
+* **release:** back-merge FaceTheory 6.0.0 into staging ([d810faf](https://github.com/theory-cloud/FaceTheory/commit/d810faf1ea094140380f4acf3381ecfc5fd9d98f))
+* **release:** promote FaceTheory 6.0.1 to main for the stable release ([f230495](https://github.com/theory-cloud/FaceTheory/commit/f230495588affab257f71f6dffb6b15b8f3302a2))
+* **release:** promote FaceTheory's AppTheory 7.11.0 and TableTheory v7.2.2 pins and Dependabot round to premain ([5c1d818](https://github.com/theory-cloud/FaceTheory/commit/5c1d818b93b22f3c9faadd834977a3a629224ec2))
+
 ## [6.0.0](https://github.com/theory-cloud/FaceTheory/compare/v5.3.1...v6.0.0) (2026-12-12)
 
 
