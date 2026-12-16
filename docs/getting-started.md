@@ -25,7 +25,7 @@ Optional:
 Use the CLI from the pinned GitHub Release tarball to create an adapter-specific starter before hand-writing any hydration code:
 
 ```bash
-export FACETHEORY_VERSION=6.0.0-rc # x-release-please-version
+export FACETHEORY_VERSION=6.0.0 # x-release-please-version
 npx --package \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz" \
   facetheory create my-app --adapter react
@@ -57,7 +57,7 @@ Use the exact GitHub release asset so your application stays pinned to the publi
 ### Step 1: Install FaceTheory
 
 ```bash
-export FACETHEORY_VERSION=6.0.0-rc # x-release-please-version
+export FACETHEORY_VERSION=6.0.0 # x-release-please-version
 npm install --save-exact \
   "https://github.com/theory-cloud/FaceTheory/releases/download/v${FACETHEORY_VERSION}/theory-cloud-facetheory-${FACETHEORY_VERSION}.tgz"
 ```
@@ -83,21 +83,21 @@ These are only required if your application uses the corresponding integration s
 
 ```bash
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-7.8.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.11.0/theory-cloud-apptheory-7.11.0.tgz
 
 npm install --save-exact \
-  https://github.com/theory-cloud/TableTheory/releases/download/v7.1.0/theory-cloud-tabletheory-ts-7.1.0.tgz
+  https://github.com/theory-cloud/TableTheory/releases/download/v7.2.2/theory-cloud-tabletheory-ts-7.2.2.tgz
 ```
 
 Use AppTheory when you want its Lambda Function URL runtime as the AWS entrypoint. Use TableTheory when you want the documented production ISR metadata store adapter.
 
-To use the CDK stack in the deployment shape below, install the CDK companion and **both** of its peers. `@theory-cloud/apptheory-cdk` `v7.8.0` declares `aws-cdk-lib` as an **exact** peer (`2.278.0`) and `constructs` as `^10.8.1`, so a different `aws-cdk-lib` is refused by the resolver rather than warned about:
+To use the CDK stack in the deployment shape below, install the CDK companion and **both** of its peers. `@theory-cloud/apptheory-cdk` `v7.11.0` declares `aws-cdk-lib` as an **exact** peer (`2.279.0`) and `constructs` as `^10.8.1`, so a different `aws-cdk-lib` is refused by the resolver rather than warned about:
 
 ```bash
 npm install --save-exact \
-  https://github.com/theory-cloud/AppTheory/releases/download/v7.8.0/theory-cloud-apptheory-cdk-7.8.0.tgz
+  https://github.com/theory-cloud/AppTheory/releases/download/v7.11.0/theory-cloud-apptheory-cdk-7.11.0.tgz
 
-npm install --save-exact aws-cdk-lib@2.278.0
+npm install --save-exact aws-cdk-lib@2.279.0
 npm install --save-exact constructs@^10.8.1
 ```
 
@@ -667,7 +667,7 @@ Important ISR default:
 
 ## Reference Bundle
 
-The `v6.0.0-rc` GitHub release includes the matching `facetheory-reference-${FACETHEORY_VERSION}.tar.gz` bundle. It contains: <!-- x-release-please-version -->
+The `v6.0.0` GitHub release includes the matching `facetheory-reference-${FACETHEORY_VERSION}.tar.gz` bundle. It contains: <!-- x-release-please-version -->
 
 - `docs/` canonical consumer and operator docs
 - `ts/examples/` runnable React, Vue, Svelte, and SSG examples
@@ -698,8 +698,8 @@ It installs the released runner pinned in `scripts/local/examples-local.json`;
 the same install can be run on its own:
 
 ```bash
-GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.8.0/bin" \
-  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.8.0
+GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.11.0/bin" \
+  go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.11.0
 make examples-local
 ```
 

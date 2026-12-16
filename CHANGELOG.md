@@ -1,5 +1,243 @@
 # Changelog
 
+## [6.0.0](https://github.com/theory-cloud/FaceTheory/compare/v5.3.1...v6.0.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **rubric:** model what the judged job executes, not what it mentions
+* **evidence:** declare the collector's egress, then verify the declaration
+* **create:** rank a prerelease below the floor it precedes
+* **rubric:** make a hygiene root answer for itself, or report BLOCKED
+* **evidence:** refuse a nested split root, and probe --root against content
+* **release:** resolve the jobs map and judge every transitive needs condition
+* **attestation:** bind the protected class to a protected event and checkout
+* **evidence:** read the collector's containment back through the shared checks
+* **isolation:** judge the network by Internal and its options, not its gateway
+* **ci:** judge the rubric plan the shell runs, not the lines it has
+* **evidence:** prove --root by running the verifier, not by reading the flag
+* **create:** refuse a starter dependency below the CDK peer floor
+* **rubric:** tell an absent git from a .gitignore it cannot read
+* **attestation:** bind runner-kind facts to a re-read, and judge absence on
+* **release:** parse the whole review condition, not its polarity
+* **isolation:** encode the restricted network and read it from the daemon
+* **ci:** judge the rubric plan by parsed steps, not needles
+* **attestation:** derive the runner kind from the run API, not a label
+* **rubric:** tell a materialization violation from a git that cannot answer
+* **create:** make generated starters satisfy the CDK peer floor
+* **release:** make the release-note assertions discriminate, and prove it
+* **release:** bind each green context to the exact run, app and attempt
+* **release:** judge the review condition by polarity and refuse phantom filters
+* **pages:** require the provenance verifier to come from a protected ref
+* **evidence:** run gate commands under encoded, verifiable isolation
+* **ci:** judge the rubric by a parsed plan from the protected lane
+* **attestation:** enforce the network isolation the lane claims
+* **attestation:** write exported archive members instead of extracting them
+* **spa:** a caller that parsed a response without a policy and injected the snapshot is now refused. Pass the destination header (or `null` when the destination declares none) to `parseFaceNavigationSnapshot`, `snapshotFaceDocument` or `applyFaceNavigationSnapshot`.
+* **ssg:** a clean SSG build now refuses two conditions it previously accepted. `HOME` resolving to an empty value rejects with `SsgUnsafeOutDirError` ("the home directory could not be resolved"), and a `.git` entry that cannot be inspected rejects with the uninspectable reason instead of being read as absent. Point `outDir` at a dedicated build directory and run with a real `HOME` (or leave it unset); incremental builds never delete and are unaffected.
+* **ssg:** a clean SSG build additionally refuses an `outDir` that contains the home directory, the process working directory or a Git checkout, including a checkout nested below the destination. Point `outDir`/`--out` at a dedicated build directory, and move any checkout that sits below it out of the build tree.
+* **ssg:** a clean SSG build now refuses an `outDir` that is empty, the filesystem root, the home directory, the process working directory, an ancestor of the working directory, a Git checkout root, a symlink, or an existing non-directory path, rejecting with `SsgUnsafeOutDirError` instead of deleting it. Previously an empty value resolved to the working directory and `/`, the home directory or a checkout root were removed recursively. Point `outDir`/`--out` at a dedicated build directory; rendering, the manifest, incremental mode and the trailing-slash policy are unchanged. See Migration 14 in docs/migration-guide.md.
+
+### Features
+
+* **attestation:** adopt theorycloud_execution_attestation.v0.1 locally ([3787f65](https://github.com/theory-cloud/FaceTheory/commit/3787f65560f46c07a407937e2b37d0e92c0b41b8))
+* **attestation:** derive the runner kind from the run API, not a label ([3c15d8e](https://github.com/theory-cloud/FaceTheory/commit/3c15d8e4f0f26bc9973058cf2927743c91f9ba4f))
+* **attestation:** isolate execution behind a fresh allowlisted workspace ([cb27a64](https://github.com/theory-cloud/FaceTheory/commit/cb27a6412fb35f72432448a65cffca7dac1da080))
+* **attestation:** land the protected producer on the protected ref (R3-3b2) ([a35417e](https://github.com/theory-cloud/FaceTheory/commit/a35417e72c08fc58ae51b2615fad1a024ccf735f))
+* **attestation:** produce protected evidence on the protected ref ([6e9e993](https://github.com/theory-cloud/FaceTheory/commit/6e9e993a42f0dd151665ca6a6f3570c6bdf4c544))
+* **attestation:** refuse unattested evidence with a fail-closed consumer ([166cc4b](https://github.com/theory-cloud/FaceTheory/commit/166cc4bec7f9fe116c9e560bd7f952986da6aa5e))
+* **ci:** wire the review-only attestation lane without merge authority ([787a0a5](https://github.com/theory-cloud/FaceTheory/commit/787a0a50fe42dd54e4631efe19947a8d95e154ca))
+* **evidence:** let a protected verifier judge a candidate root ([07d1358](https://github.com/theory-cloud/FaceTheory/commit/07d135890d6c62603e8bea62c5948cd0d64b0c75))
+* **examples-lint:** refuse wildcard binds in runnable example servers ([b054c52](https://github.com/theory-cloud/FaceTheory/commit/b054c52e854a3e9589052c641a2b2bf03481c04b))
+* **local:** select the container daemon per command ([0926905](https://github.com/theory-cloud/FaceTheory/commit/09269052998ac437a6cc0a831d7898c40b672bab))
+* **release:** promote FaceTheory 6.0.0 to main for the stable release ([bce0f9c](https://github.com/theory-cloud/FaceTheory/commit/bce0f9c1fa6ffd633e39fb17bf228cbd1f57b0cf))
+* **release:** promote FaceTheory pins, daemon selection, CI consistency and subtree fix to premain ([3180569](https://github.com/theory-cloud/FaceTheory/commit/3180569e9dea5eb84df0a5e5ae124fbc1353a80d))
+* **trust:** R3-3a verifier bootstrap — split-root verifier and review-only attestation (no merge authority) ([3513aa8](https://github.com/theory-cloud/FaceTheory/commit/3513aa874ae9a2a2eac162aecd13ccd1a8cfdebd))
+
+
+### Bug Fixes
+
+* **attestation:** bind runner-kind facts to a re-read, and judge absence on ([c0a89e9](https://github.com/theory-cloud/FaceTheory/commit/c0a89e9634743d5d1bdb0aa04c9a1f0d59302861))
+* **attestation:** bind the protected class to a protected event and checkout ([34270d9](https://github.com/theory-cloud/FaceTheory/commit/34270d967c81536efa700f4144e7efa0e26c86b7))
+* **attestation:** describe NAT as what it is and pin its fence ([ee6f662](https://github.com/theory-cloud/FaceTheory/commit/ee6f6626f876e969c6fa5174bc21601833029dd7))
+* **attestation:** enforce the network isolation the lane claims ([f4a0f4c](https://github.com/theory-cloud/FaceTheory/commit/f4a0f4c57aa3e9ef7f46cc274e78674baa7fdd46))
+* **attestation:** keep the isolated workspace out of the host home ([0f69bea](https://github.com/theory-cloud/FaceTheory/commit/0f69beac8f824f841706573d3a9053830a7c7c11))
+* **attestation:** prove the fetched candidate is never materialised ([bf845a6](https://github.com/theory-cloud/FaceTheory/commit/bf845a660d06208e66872f2b407212cd16e57f24))
+* **attestation:** write exported archive members instead of extracting them ([757cd42](https://github.com/theory-cloud/FaceTheory/commit/757cd424ff76af500405fd7634fb09754f29903a))
+* **build:** restore the .PHONY prefix the target list lost ([f2f9da7](https://github.com/theory-cloud/FaceTheory/commit/f2f9da7cdb222262d8eac258fb0005be930b2095))
+* **ci:** bind the candidate head without checking out an untrusted ref ([8fb9d30](https://github.com/theory-cloud/FaceTheory/commit/8fb9d30f7cbf46c2f0a3b64172cf22d443c59f71))
+* **ci:** consolidate actions/setup-node 7.2.0 ([ad60925](https://github.com/theory-cloud/FaceTheory/commit/ad60925b1827de7b1d99e2b6c89cf2731ad29c78))
+* **ci:** judge the rubric by a parsed plan from the protected lane ([89bb7e2](https://github.com/theory-cloud/FaceTheory/commit/89bb7e2e7cceea019cb285679a0da35c9bf56a09))
+* **ci:** judge the rubric plan by parsed steps, not needles ([b1479f4](https://github.com/theory-cloud/FaceTheory/commit/b1479f4214fa8094c8a155107b1fe01501804c66))
+* **ci:** judge the rubric plan the shell runs, not the lines it has ([4488447](https://github.com/theory-cloud/FaceTheory/commit/44884475e800a7df620cf0fda623c53a7e93820f))
+* **ci:** keep the target event on the protected producer alone ([6c228ad](https://github.com/theory-cloud/FaceTheory/commit/6c228ad304de6f8c5b6c65709969ae6d9451cca3))
+* **ci:** pin the current github-actions group releases ([9332e2e](https://github.com/theory-cloud/FaceTheory/commit/9332e2e730ebb12ffaa07ec6d80afeeb2216aa79))
+* **ci:** remove the attestation lane and name the rubric check ([14635bc](https://github.com/theory-cloud/FaceTheory/commit/14635bc754265f4e65f8dee6a41cfc043f51ae81))
+* **ci:** take the candidate head from the checkout's parents, not a fetched ref ([7919836](https://github.com/theory-cloud/FaceTheory/commit/79198369859f687d32871815e340e286b24e974f))
+* **ci:** tighten the invocation reader's vocabulary ([84b6665](https://github.com/theory-cloud/FaceTheory/commit/84b6665a430bbd8b15e065a10b5c1682ac04bdc1))
+* **ci:** verify the rubric evidence in one checkout ([7f0ddc9](https://github.com/theory-cloud/FaceTheory/commit/7f0ddc934ba7d6df8984cf47dc60fbc5d82a97e2))
+* **create:** make generated starters satisfy the CDK peer floor ([0722b13](https://github.com/theory-cloud/FaceTheory/commit/0722b13191dc064ef3995358bd4671e1ff4947e9))
+* **create:** rank a prerelease below the floor it precedes ([9b2c01b](https://github.com/theory-cloud/FaceTheory/commit/9b2c01b24c124c3c6aa80eabd27ad179a239d295))
+* **create:** refuse a starter dependency below the CDK peer floor ([3de3f98](https://github.com/theory-cloud/FaceTheory/commit/3de3f98e7a6e00ef878c3a4410980f9aa571e444))
+* **csp:** close the consolidated strict-CSP follow-up (THE-3798, THE-3800) ([156811c](https://github.com/theory-cloud/FaceTheory/commit/156811c5c4957e988772d52f2a4d5801d5b6c422))
+* **csp:** compare the parsed annotation-xml encoding ([1ce1d46](https://github.com/theory-cloud/FaceTheory/commit/1ce1d4606b3e48b9f39b0e3a5b711c42ce8635d2))
+* **csp:** compare the parsed nonce value, not its raw markup ([e4b64f1](https://github.com/theory-cloud/FaceTheory/commit/e4b64f15de06c261f1043d15dbe42027888f87e5))
+* **csp:** decide and pin the `<template>` content disposition ([194ff2a](https://github.com/theory-cloud/FaceTheory/commit/194ff2a55ccaa87eb8456262aabfc2bcda630c58))
+* **csp:** disposition the strict-CSP over-rejections (THE-3802) ([de76ca2](https://github.com/theory-cloud/FaceTheory/commit/de76ca21802b3774b8738ac60ac7963e8f82dec4))
+* **csp:** drop the duplicated annotation-xml comment block ([a5fe03f](https://github.com/theory-cloud/FaceTheory/commit/a5fe03f173b21452410b4c1d8fa1fb66f520d2e9))
+* **csp:** read a MathML annotation-xml svg child as SVG ([6a2e1c1](https://github.com/theory-cloud/FaceTheory/commit/6a2e1c1919e389d372829319b0664e8c2f77670d))
+* **csp:** read a script element's namespace before its body ([b01fbe6](https://github.com/theory-cloud/FaceTheory/commit/b01fbe6ea1f7c18fce0f96cc04f70e3a518db88f))
+* **csp:** read a script type as the browser reads it ([726073a](https://github.com/theory-cloud/FaceTheory/commit/726073aded4a7b04aec25d611c650552b0f8cd70))
+* **csp:** read nonce and JSON-LD type as parsed values ([790b374](https://github.com/theory-cloud/FaceTheory/commit/790b3744104429314af9a8c82e0a54750e9b7b80))
+* **deps:** allowlist the bundled minimatch advisory by operator ruling ([50abea1](https://github.com/theory-cloud/FaceTheory/commit/50abea12b3a2308dabbe638fabb731dd0820d32d))
+* **deps:** clear the non-bundled SEC-1 advisories in ts ([62d8730](https://github.com/theory-cloud/FaceTheory/commit/62d8730dcaa7fca330bc41b8643de3bce437f450))
+* **deps:** move the resolved minimatch to the fixed release and pin GHSA-3924 ([652a124](https://github.com/theory-cloud/FaceTheory/commit/652a12445b9f702252aedbc06cb4051133a41dce))
+* **deps:** patch addressable to 2.10.0 in the docs site ([9548bd6](https://github.com/theory-cloud/FaceTheory/commit/9548bd64a45605f943412c446b521bad19640bcf))
+* **deps:** pin Go 1.27.5, AppTheory 7.8.0 and TableTheory 7.1.0 ([921dff1](https://github.com/theory-cloud/FaceTheory/commit/921dff156b9bd57bb84324897d2144ac86b26581))
+* **deps:** pin Go 1.27.5, AppTheory 7.8.0, TableTheory 7.1.0; select the container daemon per command ([6e4a79b](https://github.com/theory-cloud/FaceTheory/commit/6e4a79bee535e70653eedbeeec92293196f320b0))
+* **deps:** take the current infra site AWS SDK and node types lines ([32ded62](https://github.com/theory-cloud/FaceTheory/commit/32ded62a2212fef36982407729ed400f868ef5ac))
+* **deps:** take the current ts toolchain and runtime test dependencies ([19d858f](https://github.com/theory-cloud/FaceTheory/commit/19d858f9df862ae9e11a18b40aad75de8b4ad002))
+* **dev:** publish the dev server's body cap and bind default ([a9198d5](https://github.com/theory-cloud/FaceTheory/commit/a9198d54fb82f668e516f91e7c1b960e52893e9f))
+* **docs:** describe the containment the review-only lane enforces ([ddcf644](https://github.com/theory-cloud/FaceTheory/commit/ddcf644c734736a28a06c57a28581349469b4cec))
+* **docs:** describe the containment, the probe and the class this round implements ([089469b](https://github.com/theory-cloud/FaceTheory/commit/089469be32a64b6ef39cc3e5e15ab5d8767b7f5c))
+* **docs:** document the remediated example security contract ([1591e34](https://github.com/theory-cloud/FaceTheory/commit/1591e342f05a0b13ea1c767a9aac8a5e003ab260))
+* **docs:** record what ran, and where, in the acceptance evidence ([f69f98d](https://github.com/theory-cloud/FaceTheory/commit/f69f98d2a23e607c100027211f9ace0376578698))
+* **docs:** report this head's unit counts instead of a fixed total ([683e112](https://github.com/theory-cloud/FaceTheory/commit/683e112ab2cc0a906f69c3497a2bf8a04cd9a879))
+* **docs:** state the dev-server bounds without a padded table ([6b812ea](https://github.com/theory-cloud/FaceTheory/commit/6b812ea95f90d4c0faa6bc7d8fec0a51fb497839))
+* **docs:** state the head's own test totals, and keep the R2 head's as history ([a70c199](https://github.com/theory-cloud/FaceTheory/commit/a70c199f2f9a071229b0a60b5f4df2655fa8b08c))
+* **docs:** state the mglyph and annotation-xml readings on the policy surface ([2822fa0](https://github.com/theory-cloud/FaceTheory/commit/2822fa05afe2e09114460839c6f8a3cba199d528))
+* **docs:** state the parsed-value readings and this head's evidence ([aec8abf](https://github.com/theory-cloud/FaceTheory/commit/aec8abf6838cdbb1f2f6586456ba89dc14d328ae))
+* **docs:** state the script reading on the policy surface ([bf57d62](https://github.com/theory-cloud/FaceTheory/commit/bf57d6219c877057ff34ee9ef3054d714a1fda08))
+* **docs:** state this head's own suite totals ([1c44098](https://github.com/theory-cloud/FaceTheory/commit/1c44098fd8b7f4eec5c90718fccac4e0913add44))
+* **docs:** state this head's own suite totals ([e2c66aa](https://github.com/theory-cloud/FaceTheory/commit/e2c66aa8383b11e81464af2127d2cf5301fb411c))
+* **docs:** state this head's totals, and keep the R1 head's as history ([bf8d210](https://github.com/theory-cloud/FaceTheory/commit/bf8d210e20f0ae446fbc788ec7e51d3574584f52))
+* **evidence:** declare the collector's egress, then verify the declaration ([15952b3](https://github.com/theory-cloud/FaceTheory/commit/15952b36462ee9456415acda1b23251bc08e2cb1))
+* **evidence:** point the fixed_by pin at the commit that exists ([064d0bf](https://github.com/theory-cloud/FaceTheory/commit/064d0bfe97a64186a7ccc266c687cfb4139eefc4))
+* **evidence:** prove --root by running the verifier, not by reading the flag ([1d76f9a](https://github.com/theory-cloud/FaceTheory/commit/1d76f9a4ca733046f2128874d866c792f4114354))
+* **evidence:** prove the old wiring accepts a forged verifier; the new one does not ([ec1733f](https://github.com/theory-cloud/FaceTheory/commit/ec1733fec207696b1b4f1bb670abb877431fb371))
+* **evidence:** re-collect every record against the tree CI actually checks out ([f357ab4](https://github.com/theory-cloud/FaceTheory/commit/f357ab471425db641b0543290aef9807f836ebf3))
+* **evidence:** re-collect every record this change set stales ([48e7d6a](https://github.com/theory-cloud/FaceTheory/commit/48e7d6a6e53f889dbf9f4a4f9e6a6aaa23231fc1))
+* **evidence:** re-collect every record this change set stales ([ad4a297](https://github.com/theory-cloud/FaceTheory/commit/ad4a2971e16255064ac8ade2aec3ebd490f9c2a9))
+* **evidence:** re-collect every record this change set stales ([1f04b84](https://github.com/theory-cloud/FaceTheory/commit/1f04b84542c2fdfc931455cceb93254e3ec8ec00))
+* **evidence:** re-collect every record this cycle staled ([fce8c29](https://github.com/theory-cloud/FaceTheory/commit/fce8c291aea354335dd0a7cd934399003b74e1aa))
+* **evidence:** re-collect every record this cycle staled ([c7c525d](https://github.com/theory-cloud/FaceTheory/commit/c7c525de45db18de24693c1c7fc7f82ab1ae9626))
+* **evidence:** re-collect every record this cycle staled ([0976099](https://github.com/theory-cloud/FaceTheory/commit/097609966e15edb74370ffb6c0e49d8d75319af4))
+* **evidence:** re-collect every record this rework stales ([bc75293](https://github.com/theory-cloud/FaceTheory/commit/bc75293a567289088dbf122ba64581ba3d84c536))
+* **evidence:** re-collect every record this round staled ([10b4562](https://github.com/theory-cloud/FaceTheory/commit/10b4562809ff5a151514e93cd465b890bd0d9c78))
+* **evidence:** re-collect every record this round staled ([51092cf](https://github.com/theory-cloud/FaceTheory/commit/51092cf07e954a1d4a1054da519764d216cc93e3))
+* **evidence:** re-collect every record this round staled ([1281abd](https://github.com/theory-cloud/FaceTheory/commit/1281abd3180080e9a453bfa0b757463f47c3cbb1))
+* **evidence:** re-collect the records against the tree CI checks out ([51d1570](https://github.com/theory-cloud/FaceTheory/commit/51d1570b008e77420aa2552c8d6d272de14798b6))
+* **evidence:** re-collect the records the 0600 example files staled ([0734cd4](https://github.com/theory-cloud/FaceTheory/commit/0734cd482f849a8e12ba8c5a8f2dd5c1764825e8))
+* **evidence:** re-collect the records the cleanup-safety fixes stale ([a298758](https://github.com/theory-cloud/FaceTheory/commit/a2987585dd0407a9fea7c5b483974ff91f725d83))
+* **evidence:** re-collect the records the cleanup-safety rework stales ([a6dbc4a](https://github.com/theory-cloud/FaceTheory/commit/a6dbc4a8e10caf585ceca148befa8acdb8f82244))
+* **evidence:** re-collect the records the M3-FT examples remediation stales ([4d5f620](https://github.com/theory-cloud/FaceTheory/commit/4d5f620137d4efdbdba40e39dffcf8d5ab0d7b22))
+* **evidence:** re-collect the records the new file modes stale ([7821758](https://github.com/theory-cloud/FaceTheory/commit/7821758a2fe97486dc5fede16f0da2576c124cb4))
+* **evidence:** re-collect the records the R3 cleanup-safety fixes stale ([44384d0](https://github.com/theory-cloud/FaceTheory/commit/44384d05c7c27b0df0650597523111d83b145320))
+* **evidence:** re-collect the records the SEC-1 refresh stales ([d0202e4](https://github.com/theory-cloud/FaceTheory/commit/d0202e48b5af1b97297a5506dee6170d3a9d8931))
+* **evidence:** re-collect the records these changes staled ([7e229d3](https://github.com/theory-cloud/FaceTheory/commit/7e229d3c8670234782e8c650f4026d8c53b62f3f))
+* **evidence:** re-collect the records these changes staled ([ecb8e4f](https://github.com/theory-cloud/FaceTheory/commit/ecb8e4fe09bd4de097c290a02095a9b33fe82052))
+* **evidence:** re-collect the records this round staled ([1770570](https://github.com/theory-cloud/FaceTheory/commit/17705707f074579cdaeac7566e36312682feaef4))
+* **evidence:** re-collect the records this round staled ([59629dc](https://github.com/theory-cloud/FaceTheory/commit/59629dc5dbeef3abaee57eda75006a8d8c26f32a))
+* **evidence:** re-collect the rubric record the allowlist entry stales ([092e60d](https://github.com/theory-cloud/FaceTheory/commit/092e60dde08ee270b3a6b8793989464f36afbedf))
+* **evidence:** re-collect the six records the totals edit stales ([0722002](https://github.com/theory-cloud/FaceTheory/commit/072200225c41fe03445851a9dff8b72bdc7480cd))
+* **evidence:** re-collect the six records the totals edit stales ([10ad518](https://github.com/theory-cloud/FaceTheory/commit/10ad518971aa018fb8c0a35531b0140c2ec2e6d1))
+* **evidence:** re-collect the ten records the dependency consolidation stales ([1e296fc](https://github.com/theory-cloud/FaceTheory/commit/1e296fcc00a20c00d3b78e1c0581ffa3664915c3))
+* **evidence:** re-collect the ten records the ISR commit-clock fix stales ([a0b01e0](https://github.com/theory-cloud/FaceTheory/commit/a0b01e033ccc795a0a449ab7d199867b553aa3e5))
+* **evidence:** re-collect the ten records this change set stales ([44a4f27](https://github.com/theory-cloud/FaceTheory/commit/44a4f27fa7bb67314d7557da4faa413ff08d8891))
+* **evidence:** re-collect the ten records this change set stales ([2b42aef](https://github.com/theory-cloud/FaceTheory/commit/2b42aef945ab06c65bceee5cba81c439657f0351))
+* **evidence:** re-collect the ten records this change set stales ([ffc35d2](https://github.com/theory-cloud/FaceTheory/commit/ffc35d27077bbf8c3fd4ead11e546f87c0ea9dd9))
+* **evidence:** re-collect the three records this change staled ([8c23108](https://github.com/theory-cloud/FaceTheory/commit/8c231082e7ad3b9d3fb39ff255194d572f1a4778))
+* **evidence:** re-collect the two records the mode fix staled ([da487db](https://github.com/theory-cloud/FaceTheory/commit/da487db0a5fa5d900600cd7494b38700fecf6f83))
+* **evidence:** re-collect the two records this round staled ([aec896d](https://github.com/theory-cloud/FaceTheory/commit/aec896d4be486f9d81a700d13de21363fa7b92f9))
+* **evidence:** re-record the proofs for the recorded tree at this head ([086a172](https://github.com/theory-cloud/FaceTheory/commit/086a172e6f15a0f39092d8260100efcebd009d65))
+* **evidence:** read the collector's containment back through the shared checks ([9e8d2b5](https://github.com/theory-cloud/FaceTheory/commit/9e8d2b5b0e2f0846ebb53fca6197338fd5573fb6))
+* **evidence:** record the FT-5 tenant-boundary passing-after transcript ([1f747af](https://github.com/theory-cloud/FaceTheory/commit/1f747af545ca54e3b67f96bb1f3902a26bce50b8))
+* **evidence:** record the proofs for the checkout shape this head ships ([d0ea56b](https://github.com/theory-cloud/FaceTheory/commit/d0ea56baa5e21b69b2876a19e7dfeb485d8e3236))
+* **evidence:** record the proofs this change staled at this head ([82d40f8](https://github.com/theory-cloud/FaceTheory/commit/82d40f8187e7985e3083e970893cbe8c6f20712f))
+* **evidence:** record the proofs this change staled at this head ([8104aa9](https://github.com/theory-cloud/FaceTheory/commit/8104aa964a91d2057280be8dde34057d6d4a65a4))
+* **evidence:** record the R1 exactly-once decode finding and its closure ([d7d7d25](https://github.com/theory-cloud/FaceTheory/commit/d7d7d256a0ff6396069799aca507e7a340e76358))
+* **evidence:** record the SEC-1 round-1 audit before and after ([58e77cf](https://github.com/theory-cloud/FaceTheory/commit/58e77cf3427de87b1e88b3c224d479384dbb503a))
+* **evidence:** refuse a nested split root, and probe --root against content ([afe212b](https://github.com/theory-cloud/FaceTheory/commit/afe212bce6db4429c47d2d387e9d4c72224e81d5))
+* **evidence:** resolve the verifier root physically, not through a symlink ([ab18bb3](https://github.com/theory-cloud/FaceTheory/commit/ab18bb361e6007e63d9879418b9662890e69bbbd))
+* **evidence:** run gate commands under encoded, verifiable isolation ([a2307c1](https://github.com/theory-cloud/FaceTheory/commit/a2307c14b57a7dfebb247ad18c8a03d11505dab7))
+* **evidence:** strip stray trailing whitespace from the FT repro red logs ([04b7c08](https://github.com/theory-cloud/FaceTheory/commit/04b7c08d51c6032c2b4bf0576ca006e8af0c938c))
+* **evidence:** strip the last two padded lines from the FT-1 AppTheory log ([9695641](https://github.com/theory-cloud/FaceTheory/commit/9695641a0512bd9e4b96d0c8ea2e9c6929332c9c))
+* **examples-lint:** bind an annotation to the code state, not to line text ([d43d4b5](https://github.com/theory-cloud/FaceTheory/commit/d43d4b5865d107fdd4d18f9f39243f803c2f419a))
+* **examples-lint:** frame markup comments so a script keeps its annotations ([5acbbf5](https://github.com/theory-cloud/FaceTheory/commit/5acbbf50ccec63ede9258ae5a7bd2039983a2f17))
+* **examples-lint:** give every physical line exactly one start state ([5ff032b](https://github.com/theory-cloud/FaceTheory/commit/5ff032bf4887780e360f44fa21cbdaa6f3b6bea6))
+* **examples-lint:** honour an annotation only as its own line comment ([cc50ae5](https://github.com/theory-cloud/FaceTheory/commit/cc50ae5c19796575f63c3229497a2ad02e33c557))
+* **examples-lint:** honour an annotation that ends a CRLF line ([6d08795](https://github.com/theory-cloud/FaceTheory/commit/6d087952f200590eb5d3bc4d2ced58d0c5d1fd1c))
+* **examples-local:** synchronize the row cookie read on the runner log ([bcba32d](https://github.com/theory-cloud/FaceTheory/commit/bcba32db743d7cf090c752aabcc5de8c5582e5e5))
+* **examples:** bind the strict-CSP hydration sidecar to the rendering session ([001db98](https://github.com/theory-cloud/FaceTheory/commit/001db9801347187a33a3008ee59f518df9e50161))
+* **examples:** carry the hydration session cookie in the svelte strict-CSP journey test ([4c3ae24](https://github.com/theory-cloud/FaceTheory/commit/4c3ae24232126494f3bd2e5aa231477fc6b51a08))
+* **examples:** demonstrate real authentication and authorization on the gated examples ([cd94c6b](https://github.com/theory-cloud/FaceTheory/commit/cd94c6bcf88bb1917f918b417ff019fc4d8c5611))
+* **examples:** enforce the four shared example invariants with examples-lint ([ce0177a](https://github.com/theory-cloud/FaceTheory/commit/ce0177a30a757f39267a0ce7a6aad549b1fb0257))
+* **examples:** make the Lambda URL catch-all echo inert and add a CSP ([c87f24d](https://github.com/theory-cloud/FaceTheory/commit/c87f24d3cd8aa6636495a854e7342e11a2808c24))
+* **hydration:** degrade on a superseded sidecar instead of throwing ([49840b2](https://github.com/theory-cloud/FaceTheory/commit/49840b26b16692d82ebb1325c02b28f8d311e6ed))
+* **infra:** re-pin the synth snapshots the examples remediation moves ([87f0f88](https://github.com/theory-cloud/FaceTheory/commit/87f0f8848d186879d904396a8912b00d8fcf9c93))
+* **infra:** re-pin the synth snapshots the ISR commit-clock fix moves ([e026e7a](https://github.com/theory-cloud/FaceTheory/commit/e026e7af3d62a6035d05a8bb70d8dd1390485b4a))
+* **infra:** re-pin the synth snapshots this change set moves ([3369848](https://github.com/theory-cloud/FaceTheory/commit/3369848ff4ff23ac21ea00ee7cd71b7ef04f4922))
+* **infra:** re-pin the synth snapshots this change set moves ([47bfc26](https://github.com/theory-cloud/FaceTheory/commit/47bfc26a6dd6dddfb79da537fabd3d903073f1c9))
+* **infra:** re-pin the synth snapshots this change set moves ([d35569a](https://github.com/theory-cloud/FaceTheory/commit/d35569aaed111ec9e29c7000b11efe3619d41b7a))
+* **infra:** re-pin the synthesized asset keys ([4b6b0b7](https://github.com/theory-cloud/FaceTheory/commit/4b6b0b74d4e59b20d30866af14a365fcf081bbd3))
+* **infra:** retire the hydration data of a page the build no longer ships ([c82d1e9](https://github.com/theory-cloud/FaceTheory/commit/c82d1e9060ac4f318ebe386af7d183a19a97aec9))
+* **isolation:** encode the restricted network and read it from the daemon ([586c6ca](https://github.com/theory-cloud/FaceTheory/commit/586c6ca4dd4746ee89291bf9684841fe817fcddc))
+* **isolation:** judge the network by Internal and its options, not its gateway ([2f98404](https://github.com/theory-cloud/FaceTheory/commit/2f9840424e792f087f370f1163fccb14f9f4458c))
+* **isr:** bound path-parameter fan-out and read through on a budget refusal ([1da1682](https://github.com/theory-cloud/FaceTheory/commit/1da16823cb0512ca4ad937c2292a6edcb6db8fed))
+* **isr:** commit a generation on the clock its lease was acquired on ([1d8c1b4](https://github.com/theory-cloud/FaceTheory/commit/1d8c1b41c2bdafbe749e9132c7591d8e52f2ff61))
+* **isr:** drive the real ISR metadata store through the TableTheory testkit ([8f85e77](https://github.com/theory-cloud/FaceTheory/commit/8f85e77cded5520c31f9da3e2f8932a9b030e091))
+* **isr:** drive the real ISR metadata store through the TableTheory testkit ([728ee13](https://github.com/theory-cloud/FaceTheory/commit/728ee13fc35d18df1c455b235ee20705dfb3ee59))
+* **isr:** refuse an unconfigured ISR tenant with 400 instead of a 500 ([2e35415](https://github.com/theory-cloud/FaceTheory/commit/2e35415ea5a167a7d63344040e055ee809764e97))
+* **isr:** retire the generation a successful regeneration supersedes ([18dbfd8](https://github.com/theory-cloud/FaceTheory/commit/18dbfd81bda430ba37a2605cfff9559b7aa6003b))
+* **isr:** tag ISR metrics with a bounded, normalized method label ([a270e2b](https://github.com/theory-cloud/FaceTheory/commit/a270e2bc519686daa6aba429b2075b9d7ee3dade))
+* **lint:** clear the two unused bindings and one misplaced type import ([b24eee7](https://github.com/theory-cloud/FaceTheory/commit/b24eee7ed46ab7d0201570e797b61d602ac88a31))
+* **local:** fail closed on an unsafe examples-harness cache root ([c4c7d55](https://github.com/theory-cloud/FaceTheory/commit/c4c7d55cc7963407006e94acc6c827f6b79b223e))
+* **local:** hold the command path to the stated non-shell invariant ([d834e37](https://github.com/theory-cloud/FaceTheory/commit/d834e37fb2f17c122738a6e29fc8bde9e45b1b46))
+* **local:** let the runner select its own daemon architecture ([466151f](https://github.com/theory-cloud/FaceTheory/commit/466151fa283449d38d0f40519181eec23cabe191))
+* **local:** print the selected endpoint, not a child environment ([ec880f9](https://github.com/theory-cloud/FaceTheory/commit/ec880f900c84ad2a6d5c468db0ea85d832450dce))
+* **local:** read directory entries instead of stat-then-read ([88f947c](https://github.com/theory-cloud/FaceTheory/commit/88f947c4b13386f935f306d403855054c5a9b4b7))
+* **local:** state the non-shell invariant at the spawn, and hold it to a control ([2c0a415](https://github.com/theory-cloud/FaceTheory/commit/2c0a4154a04fb74ad8546da1a7ff6c90c5150dc9))
+* **pages:** require the provenance verifier to come from a protected ref ([8511cac](https://github.com/theory-cloud/FaceTheory/commit/8511cac2fabb9ccc7f568e71e70933c15b15efac))
+* R2-FT residual implementation (THE-3777) ([15cbd03](https://github.com/theory-cloud/FaceTheory/commit/15cbd0321195f364f490c62d532f318bb56c829b))
+* **r2b:** close the nine residual findings (THE-3785) ([d86fa32](https://github.com/theory-cloud/FaceTheory/commit/d86fa324555a682d611225c0de59914c8592a513))
+* **release:** back-merge published 5.3.1 into staging ([b0144ba](https://github.com/theory-cloud/FaceTheory/commit/b0144baca9b56b33a89363ebfefafa21036c0b37))
+* **release:** bind each green context to the exact run, app and attempt ([bd69447](https://github.com/theory-cloud/FaceTheory/commit/bd69447dfa9420a442d67a70b6e54767f0acdf6e))
+* **release:** judge the review condition by polarity and refuse phantom filters ([56573e1](https://github.com/theory-cloud/FaceTheory/commit/56573e1894c89de03e4ed8ead3893086d0293ea4))
+* **release:** make the release-note assertions discriminate, and prove it ([6dcbbad](https://github.com/theory-cloud/FaceTheory/commit/6dcbbadf0addf66ebf56a482e39e8f5116e68d3d))
+* **release:** parse the whole review condition, not its polarity ([1de4e8a](https://github.com/theory-cloud/FaceTheory/commit/1de4e8ad8e9abdc7082d760826aa6f2378394fba))
+* **release:** resolve the jobs map and judge every transitive needs condition ([432ae0d](https://github.com/theory-cloud/FaceTheory/commit/432ae0d528ad2493a21dc0b91153e45aeb64fb0b))
+* remediate the FaceTheory example security findings (M3-FT, THE-3761) ([4ed4b89](https://github.com/theory-cloud/FaceTheory/commit/4ed4b892e4069b1c1033cbd2e4037e0a15c8df52))
+* **rubric:** fence the probe root by mention parity with the trusted home ([b8d4e4e](https://github.com/theory-cloud/FaceTheory/commit/b8d4e4eeb21b236edd57ae628a75cea2ae024aee))
+* **rubric:** fence the protected tree by mention, not by write head ([b5c0394](https://github.com/theory-cloud/FaceTheory/commit/b5c0394580a0a535f29df3ce0e8aa6e3c3a04b8f))
+* **rubric:** make a hygiene root answer for itself, or report BLOCKED ([1f7cf38](https://github.com/theory-cloud/FaceTheory/commit/1f7cf382ecaf897fc264ef6df2ed60f3db674936))
+* **rubric:** model what the judged job executes, not what it mentions ([0bdc9fe](https://github.com/theory-cloud/FaceTheory/commit/0bdc9fe78ed7e1f2e0f10fee31b4bb402f664c08))
+* **rubric:** teach the registry parity check the declared egress mode ([144d38e](https://github.com/theory-cloud/FaceTheory/commit/144d38eba2afe9c07143627ae3d507dd78120283))
+* **rubric:** tell a materialization violation from a git that cannot answer ([ad9abed](https://github.com/theory-cloud/FaceTheory/commit/ad9abed8a4a743d2059d2aced6fb400796b73d85))
+* **rubric:** tell an absent git from a .gitignore it cannot read ([78bd777](https://github.com/theory-cloud/FaceTheory/commit/78bd7773673b7f4137d09d2819794c9f11a10b12))
+* **safety:** fail closed on unsafe cleanup targets in local, release and SSG paths ([f2c4aad](https://github.com/theory-cloud/FaceTheory/commit/f2c4aad139cbad4f8597e85b849bc066b8a176b5))
+* **scripts:** fail closed on an unsafe release-asset output directory ([b040031](https://github.com/theory-cloud/FaceTheory/commit/b0400310df1fc582564e3dd09239d023bea32d83))
+* **scripts:** fail closed when the release guard cannot name a home or a checkout ([7e93c9b](https://github.com/theory-cloud/FaceTheory/commit/7e93c9b49e2e5991d0aa30bdd5cfcd659926cc43))
+* **scripts:** refuse every symlink spelling of the release-asset output ([097228c](https://github.com/theory-cloud/FaceTheory/commit/097228cffc9ec0db2ab0b30d6201c6500986548b))
+* **security:** compare the annotation-xml encoding exactly as a browser does ([7c467c7](https://github.com/theory-cloud/FaceTheory/commit/7c467c7a3fb7d645c5af185172a0897ae342ef34))
+* **security:** consolidate FaceTheory dependency updates ([93b19ba](https://github.com/theory-cloud/FaceTheory/commit/93b19ba668cdcfe77b7663912df45ae0d25ee480))
+* **security:** decode a fetched-bytes attribute value exactly once ([56724da](https://github.com/theory-cloud/FaceTheory/commit/56724da2d43b1f136a58d1cdaca7fe40ef2e658f))
+* **security:** harden navigation and validation reproducibility ([983346a](https://github.com/theory-cloud/FaceTheory/commit/983346add79c2857fffa1b000464a22093c0316b))
+* **security:** harden navigation and validation reproducibility ([008bdec](https://github.com/theory-cloud/FaceTheory/commit/008bdec35aba733f268cefe3c624b436c52efbee))
+* **security:** keep mglyph and malignmark foreign in a text integration point ([3de7ded](https://github.com/theory-cloud/FaceTheory/commit/3de7ded67c7ac85a1f485672b3b75e73c0ccebcb))
+* **security:** read a src script body as the fallback it is ([12a1a70](https://github.com/theory-cloud/FaceTheory/commit/12a1a7008c1bdc2cc7216e435ecd7ab212bd0544))
+* **security:** scan a document's inert regions the way a browser tokenizes them ([5e95c5e](https://github.com/theory-cloud/FaceTheory/commit/5e95c5e11864c588c8ba6c6018012072d64e2225))
+* **security:** scan foreign content the way a browser tokenizes it ([ede59b1](https://github.com/theory-cloud/FaceTheory/commit/ede59b1dd58d6da58654f5f8b1eb1ab3aa11e597))
+* **spa:** match the nonce value the destination policy names ([52150aa](https://github.com/theory-cloud/FaceTheory/commit/52150aa6e9cec0ef1e290406664df3fe04dcfdd8))
+* **spa:** refuse an inline script the destination policy blocks ([775bab6](https://github.com/theory-cloud/FaceTheory/commit/775bab63fad82e8efa86e2bb2931129badb1d337))
+* **spa:** require a destination-policy verdict before injecting a snapshot ([0dcf2a8](https://github.com/theory-cloud/FaceTheory/commit/0dcf2a8e25329d105b069e2491985263c0543cab))
+* **ssg:** fail closed on an unsafe SSG output directory ([1c495f2](https://github.com/theory-cloud/FaceTheory/commit/1c495f244bff5d1cb261ad4b2a70086ca6a213b6))
+* **ssg:** refuse an outDir that contains the home or a checkout ([aeab14a](https://github.com/theory-cloud/FaceTheory/commit/aeab14a056a5d5d791c634b5518cf14e4df12f75))
+* **ssg:** refuse an unresolvable home and an uninspectable checkout probe ([9dfa895](https://github.com/theory-cloud/FaceTheory/commit/9dfa8959b6c5086ecb5ca8f3570d9230c733337f))
+* **test:** type the example-variant value in the ADV-666-01 repro ([40e4e7b](https://github.com/theory-cloud/FaceTheory/commit/40e4e7b1c986800e6bd5383c45b6e1a273d51159))
+* **test:** type the SPA repro's rejection predicate ([6d38942](https://github.com/theory-cloud/FaceTheory/commit/6d389420e14c28349c323af9dd5a5c85f43f0f2b))
+* **theorycloud:** exercise the staging default the gate does not pin ([36354e6](https://github.com/theory-cloud/FaceTheory/commit/36354e67573d837f85c056eec6af16c4dd0b1b4f))
+* **theorycloud:** stage the subtree under the runner temp dir ([40fe8fb](https://github.com/theory-cloud/FaceTheory/commit/40fe8fbefa3eccebff7c81ffabae954e912f776a))
+
 ## [5.3.1](https://github.com/theory-cloud/FaceTheory/compare/v5.3.0...v5.3.1) (2026-11-30)
 
 
