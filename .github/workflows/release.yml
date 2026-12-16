@@ -43,6 +43,7 @@ jobs:
             scripts/checkout-release-source.sh \
             scripts/verify-release-branch.sh \
             scripts/verify-release-draft-target.sh \
+            scripts/verify-release-source-version.sh \
             "${trusted_dir}/"
           chmod +x "${trusted_dir}"/*.sh
 
@@ -196,6 +197,15 @@ jobs:
           fi
           git fetch origin main:refs/remotes/origin/main --force
           git fetch origin premain:refs/remotes/origin/premain --force || true
+
+          # The committed tree this release points at must record the version it
+          # publishes. This reads the version out of the commit, before the
+          # workspace normalization below, so a draft released from a commit that
+          # records a different version is refused instead of being labeled with
+          # the requested tag. The push path proves the same fact from the
+          # checkout it releases from; this is the dispatch path's own proof.
+          RELEASE_SOURCE_COMMIT="${RELEASE_SOURCE_COMMIT}" \
+            "${RUNNER_TEMP}/facetheory-release-scripts/verify-release-source-version.sh" "${TAG_NAME}" "${RELEASE_SOURCE_COMMIT}"
 
           # Existing draft tags may predate synchronized version manifests.
           # Normalize the workspace copy so verification/build scripts use the requested tag version.

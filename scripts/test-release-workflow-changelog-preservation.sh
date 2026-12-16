@@ -445,6 +445,24 @@ if not re.search(r"\n  build-existing-tag-assets:\n(?:.*\n)*?    permissions:\n 
     raise SystemExit(1)
 PY
 
+python3 - .github/workflows/release.yml <<'PY' || fail "release.yml dispatch path must prove the released commit records the version it publishes"
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+parts = text.split("\n  build-existing-tag-assets:\n", 1)
+if len(parts) != 2:
+    raise SystemExit("missing build-existing-tag-assets job")
+body = parts[1].split("\n  build-release-assets:\n", 1)[0]
+call = '"${RUNNER_TEMP}/facetheory-release-scripts/verify-release-source-version.sh" "${TAG_NAME}" "${RELEASE_SOURCE_COMMIT}"'
+if call not in body:
+    raise SystemExit("dispatch build must prove the released commit's version")
+if "scripts/verify-release-source-version.sh \\\n" not in body:
+    raise SystemExit("dispatch build must stage the commit-version proof as a trusted script")
+if body.index(call) > body.index("# Normalize the workspace copy"):
+    raise SystemExit("the commit-version proof must run before the workspace normalization")
+PY
+
 python3 - <<'PY' || fail "release-capable tokens must not be passed to repo-controlled scripts"
 from pathlib import Path
 

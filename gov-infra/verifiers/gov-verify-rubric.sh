@@ -460,6 +460,11 @@ gov_check_compliance() {
   scripts/verify-release-pr-check-lane.sh --self-test
   scripts/test-ensure-release-branches.sh
   scripts/test-verify-release-draft-target.sh
+  # The dispatch recovery path proves the version from the commit it releases
+  # from, not from the workspace copy the build normalizes afterwards: a commit
+  # recording a different version, no version, or a disagreeing channel manifest
+  # is refused by name (THE-3894).
+  scripts/test-verify-release-source-version.sh
   # The recovery lookup is a fact lookup: the merged Release Please PR is bound by
   # release-please's label and by the version its merge commit records, through the
   # REST pulls list, with no search-path call and no title read. The self-test
