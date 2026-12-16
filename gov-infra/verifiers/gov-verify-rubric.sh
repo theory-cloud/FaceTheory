@@ -460,6 +460,13 @@ gov_check_compliance() {
   scripts/verify-release-pr-check-lane.sh --self-test
   scripts/test-ensure-release-branches.sh
   scripts/test-verify-release-draft-target.sh
+  # The recovery lookup is a fact lookup: the merged Release Please PR is bound by
+  # release-please's label and by the version its merge commit records, through the
+  # REST pulls list, with no search-path call and no title read. The self-test
+  # drives the shipped script against a stubbed gh whose search path answers
+  # nothing while the REST list holds the merged PR, and runs the base lane's
+  # title lookup on the same inputs as the control (THE-3892).
+  scripts/test-release-recovery-pr.sh
   scripts/test-check-release-baseline-ready.sh
   scripts/test-resolve-release-source-ref.sh
   scripts/test-publish-draft-release-assets.sh

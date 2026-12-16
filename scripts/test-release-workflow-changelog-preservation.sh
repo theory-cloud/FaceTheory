@@ -152,8 +152,22 @@ grep -Fq 'Resolve draft release metadata' .github/workflows/prerelease.yml ||
 grep -Fq 'Recover missing current prerelease Release Please state' .github/workflows/prerelease.yml ||
   fail "prerelease.yml must recover missing tagged prerelease Release Please state"
 
-grep -Fq 'expected_title="chore(premain): release ${version}"' .github/workflows/prerelease.yml ||
-  fail "prerelease.yml must recover the merged premain Release Please PR for the current RC"
+# The recovery lookup is a fact lookup. Each release lane binds the merged
+# Release Please PR to release-please's own label and to the version its merge
+# commit records, through the REST pulls list. A title match through the search
+# API is what refused AppTheory's v7.11.0 release minutes after its release PR
+# merged (THE-3892), so its absence is asserted, not assumed.
+for workflow in .github/workflows/prerelease.yml .github/workflows/release.yml; do
+  grep -Fq 'scripts/release-recovery-pr.sh' "${workflow}" ||
+    fail "${workflow} must recover a merged Release Please PR through the fact-bound recovery lookup"
+  grep -Fq -- '--label "autorelease: pending"' "${workflow}" ||
+    fail "${workflow} recovery must bind the pending release PR by release-please's label"
+  grep -Fq -- '--label "autorelease: tagged"' "${workflow}" ||
+    fail "${workflow} recovery must bind the tagged release PR by release-please's label"
+  if grep -Eq 'gh pr list|--search|in:title|select\(\.title' "${workflow}"; then
+    fail "${workflow} must not look a merged release PR up through the search path or by title"
+  fi
+done
 
 grep -Fq 'Resolve draft release metadata' .github/workflows/release.yml ||
   fail "release.yml must resolve hidden draft release metadata before repo checkout"
