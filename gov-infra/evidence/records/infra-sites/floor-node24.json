@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-infra-sites.sh"
       ],
-      "durationSeconds": 33.874,
+      "durationSeconds": 32.27,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-16T17:23:04Z",
+      "finishedAt": "2026-12-16T17:49:29Z",
       "id": "infra-sites",
       "inputsDigest": "sha256:1a3dc6a2c5e945cbf94ae5cbafb4b95555e74dc22f023d85661df3bf008e51fa",
-      "logDigest": "sha256:3d067a1a371509fcf0dbf33588286f6d6aa80221ddd268eb5bbda27d5ba7fd9b",
-      "logRef": "gov-infra/evidence/local/infra-sites-infra-sites-20261216T172230Z-19.log",
+      "logDigest": "sha256:141dfff495cfed2c291456431df6477be3b6c9300e95064a2127da84371d2f7e",
+      "logRef": "gov-infra/evidence/local/infra-sites-infra-sites-20261216T174857Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-16T17:22:30Z"
+      "startedAt": "2026-12-16T17:48:57Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-12-16T17:23:04Z",
+  "recordedAt": "2026-12-16T17:49:29Z",
   "releaseOnly": {
     "digest": "sha256:05e99451133ccde95c67fc17ccc3a4814d1fc7ea0b20fa21e911f672911b3610",
     "fileCount": 16,
@@ -57,7 +57,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:45f4468ce15b28695272326e0cbf6626fecdbf6d1a9c68f801185202c1c658aa",
+    "digest": "sha256:add5149715c8893d390a923ad88d3b96cbdbe33dee9ed0e718e5e8d28ba560d2",
     "fileCount": 931
   },
   "verdict": "PASS"

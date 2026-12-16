@@ -5,32 +5,32 @@
         "bash",
         "scripts/verify-ts-suite.sh"
       ],
-      "durationSeconds": 256.447,
+      "durationSeconds": 245.104,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-16T17:12:02Z",
+      "finishedAt": "2026-12-16T17:38:10Z",
       "id": "ts-suite",
       "inputsDigest": "sha256:1b895a1f7c9c9bc7a83a1928b61a03595c800cb0a1f505fb079a5d7d59dd20ab",
-      "logDigest": "sha256:51138105a0cd52b86cba075a0d86da06a6820f1189d46b4a412cefd5bd5a31a2",
-      "logRef": "gov-infra/evidence/local/ts-ts-suite-20261216T170745Z-18.log",
+      "logDigest": "sha256:9b0c74c53a13e730390015ea03e532b1d943d85d18e743e32a795535e3134907",
+      "logRef": "gov-infra/evidence/local/ts-ts-suite-20261216T173405Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-16T17:07:45Z"
+      "startedAt": "2026-12-16T17:34:05Z"
     },
     {
       "argv": [
         "bash",
         "scripts/verify-consumer-install.sh"
       ],
-      "durationSeconds": 13.169,
+      "durationSeconds": 18.631,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-16T17:12:15Z",
+      "finishedAt": "2026-12-16T17:38:29Z",
       "id": "consumer-install",
       "inputsDigest": "sha256:bf699f0d9d60cfce39c15ff326c5d2855ba15ecf6405e934622a1154e58bd97d",
-      "logDigest": "sha256:ee43d0a1852b044e2cae41587ac3c9063cbc315b41c305dcd02275ec04e08410",
-      "logRef": "gov-infra/evidence/local/ts-consumer-install-20261216T171202Z-18.log",
+      "logDigest": "sha256:7aa9ed66b2e7b9828ec2232d6cfae95e6ab3fe0a26df805272a75f885ad3df4c",
+      "logRef": "gov-infra/evidence/local/ts-consumer-install-20261216T173810Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-16T17:12:02Z"
+      "startedAt": "2026-12-16T17:38:10Z"
     }
   ],
   "consumed": [],
@@ -52,7 +52,7 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-12-16T17:12:15Z",
+  "recordedAt": "2026-12-16T17:38:29Z",
   "releaseOnly": {
     "digest": "sha256:05e99451133ccde95c67fc17ccc3a4814d1fc7ea0b20fa21e911f672911b3610",
     "fileCount": 16,
@@ -89,7 +89,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:45f4468ce15b28695272326e0cbf6626fecdbf6d1a9c68f801185202c1c658aa",
+    "digest": "sha256:add5149715c8893d390a923ad88d3b96cbdbe33dee9ed0e718e5e8d28ba560d2",
     "fileCount": 931
   },
   "verdict": "PASS"
