@@ -59,7 +59,7 @@ if grep -R -Fq 'secrets.GITHUB_TOKEN' .github/workflows; then
   fail "workflows must fall back to github.token, not a non-existent secrets.GITHUB_TOKEN"
 fi
 
-release_please_pin='googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0'
+release_please_pin='googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2'
 if grep -R -Fq 'googleapis/release-please-action@16a9c90856f42705d54a6fda1823352bdc62cf38' .github/workflows; then
   fail "workflows must not use the deprecated node20 release-please-action pin"
 fi
