@@ -28,14 +28,22 @@ import { renderToString } from 'vue/server-renderer';
 
 import {
   ActionStep as ReactActionStep,
+  AuditTrailPanel as ReactAuditTrailPanel,
   ComparisonTable as ReactComparisonTable,
+  CopyableCode as ReactCopyableCode,
   DisclosurePanel as ReactDisclosurePanel,
+  GuardedOperatorShell as ReactGuardedOperatorShell,
   PreActionDisclosurePanel as ReactPreActionDisclosurePanel,
   WizardReconciliationPlanPanel as ReactWizardReconciliationPlanPanel,
   WizardRecoveryStatusPanel as ReactWizardRecoveryStatusPanel,
 } from '../../src/react/stitch-admin/index.js';
+import { AsyncStateBoundary as ReactAsyncStateBoundary } from '../../src/react/responsive-primitives/index.js';
 import { ConsentItem as ReactConsentItem } from '../../src/react/stitch-hosted-auth/index.js';
 import { ActionStep as VueActionStep } from '../../src/vue/stitch-admin/action-step.js';
+import { AuditTrailPanel as VueAuditTrailPanel } from '../../src/vue/stitch-admin/audit-trail.js';
+import { CopyableCode as VueCopyableCode } from '../../src/vue/stitch-admin/copyable-code.js';
+import { GuardedOperatorShell as VueGuardedOperatorShell } from '../../src/vue/stitch-admin/operator-guard.js';
+import { AsyncStateBoundary as VueAsyncStateBoundary } from '../../src/vue/responsive-primitives/index.js';
 import { ComparisonTable as VueComparisonTable } from '../../src/vue/stitch-admin/comparison-table.js';
 import { DisclosurePanel as VueDisclosurePanel } from '../../src/vue/stitch-admin/audit-trail.js';
 import { PreActionDisclosurePanel as VuePreActionDisclosurePanel } from '../../src/vue/stitch-admin/pre-action-disclosure.js';
@@ -265,6 +273,297 @@ test('G2 parity: the unknown async state never offers a retry', () => {
   );
 });
 
+test('G2 parity: the unknown async state renders the same in three adapters', async () => {
+  const markup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactAsyncStateBoundary, { state: 'unknown' }),
+    ),
+    vue: await renderVue(() =>
+      vueH(VueAsyncStateBoundary, { state: 'unknown' }),
+    ),
+    svelte: await renderSvelteComponent(
+      'AsyncStateBoundary.svelte',
+      { state: 'unknown' },
+      'src/svelte/responsive-primitives',
+    ),
+  };
+
+  for (const [adapter, html] of Object.entries(markup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    const document = dom.window.document;
+    assert.notEqual(
+      document.querySelector('[data-state="unknown"]'),
+      null,
+      `${adapter}: the unknown state must be marked in the DOM`,
+    );
+    assert.equal(
+      document.querySelectorAll('button, a[href], [role="button"]').length,
+      0,
+      `${adapter}: the unknown state must offer no retry affordance`,
+    );
+    assert.match(
+      document.body.textContent ?? '',
+      /reconcile before retrying/i,
+      `${adapter}: the unknown state asks for reconciliation in words`,
+    );
+  }
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
+test('G3 parity: the unverified guard state and its help link look the same in three adapters', async () => {
+  const guard = {
+    state: 'unknown' as const,
+    reason: 'We could not verify your session.',
+    helpRoute: { label: 'Request access', href: '/help/access' },
+  };
+  const markup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactGuardedOperatorShell, { guard }),
+    ),
+    vue: await renderVue(() => vueH(VueGuardedOperatorShell, { guard })),
+    svelte: await renderSvelteComponent('GuardedOperatorShell.svelte', {
+      guard,
+    }),
+  };
+
+  for (const [adapter, html] of Object.entries(markup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    const document = dom.window.document;
+    assert.notEqual(
+      document.querySelector('[data-operator-guard-state="unknown"]'),
+      null,
+      `${adapter}: the guard state must be marked`,
+    );
+    assert.equal(
+      document
+        .querySelector('[data-operator-guard-state="unknown"]')
+        ?.getAttribute('data-operator-guard-unverified'),
+      'true',
+      `${adapter}: "we could not check" must not be marked as a denial`,
+    );
+    const help = Array.from(document.querySelectorAll('a[href]')).find(
+      (link) => (link.textContent ?? '').trim() === 'Request access',
+    );
+    assert.equal(
+      help?.getAttribute('href'),
+      '/help/access',
+      `${adapter}: the help route renders as a link with its safe href`,
+    );
+    assert.notEqual(
+      help,
+      undefined,
+      `${adapter}: a person who was not verified can still ask for help`,
+    );
+  }
+
+  // The unsafe-href case is parity too: no adapter may render the anchor.
+  const hostile = {
+    state: 'unknown' as const,
+    helpRoute: { label: 'Request access', href: 'javascript:alert(1)' },
+  };
+  const hostileMarkup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactGuardedOperatorShell, { guard: hostile }),
+    ),
+    vue: await renderVue(() => vueH(VueGuardedOperatorShell, { guard: hostile })),
+    svelte: await renderSvelteComponent('GuardedOperatorShell.svelte', {
+      guard: hostile,
+    }),
+  };
+  for (const [adapter, html] of Object.entries(hostileMarkup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    assert.equal(
+      dom.window.document.querySelectorAll('a[href^="javascript:"]').length,
+      0,
+      `${adapter}: an unsafe help href must never become a link`,
+    );
+  }
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
+test('G4 parity: the verified-locally audit trail renders the same evidence in three adapters', async () => {
+  const trail = {
+    groupId: 'parity-audit',
+    label: 'Audit trail',
+    description: 'Server-provided events.',
+    variant: 'detailed' as const,
+    safetyPolicy: 'no-secret-or-production-like-data' as const,
+    groups: [
+      {
+        id: 'parity-audit-group',
+        label: 'Parse',
+        description: 'Package parsing completed.',
+        expanded: true,
+        events: [
+          {
+            id: 'parity-audit-event',
+            timestamp: '2026-04-24T18:30:00.000Z',
+            actor: 'Fixture agent',
+            actorSource: 'Server-derived',
+            title: 'Manifest parsed',
+            body: 'Parsed deterministic fixture manifest.',
+            status: 'success' as const,
+            externalLink: { href: '/fixtures/audit/manifest', label: 'Manifest' },
+          },
+        ],
+      },
+    ],
+  };
+  const markup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactAuditTrailPanel, { trail }),
+    ),
+    vue: await renderVue(() => vueH(VueAuditTrailPanel, { trail })),
+    svelte: await renderSvelteComponent('AuditTrailPanel.svelte', { trail }),
+  };
+
+  for (const [adapter, html] of Object.entries(markup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    const document = dom.window.document;
+    assert.equal(
+      document
+        .querySelector('[data-safety-policy]')
+        ?.getAttribute('data-safety-policy'),
+      'no-secret-or-production-like-data',
+      `${adapter}: the safety policy is asserted in the DOM, not in prose`,
+    );
+    const text = document.body.textContent ?? '';
+    assert.match(text, /Audit trail/, `${adapter}: the trail is named`);
+    assert.match(text, /Parse/, `${adapter}: the group label renders`);
+    assert.match(
+      text,
+      /Manifest parsed/,
+      `${adapter}: the event title is the evidence`,
+    );
+    assert.match(
+      text,
+      /Fixture agent/,
+      `${adapter}: the event names who acted`,
+    );
+    const link = document.querySelector('a[href="/fixtures/audit/manifest"]');
+    assert.notEqual(
+      link,
+      null,
+      `${adapter}: a safe evidence link renders as a link`,
+    );
+    assert.equal(
+      document.querySelectorAll('a[href^="javascript:"]').length,
+      0,
+      `${adapter}: no evidence href may render as script`,
+    );
+  }
+
+  // An unsafe evidence link is dropped in every adapter, not escaped into one.
+  const hostileTrail = {
+    groupId: 'parity-audit',
+    label: 'Audit trail',
+    description: 'Server-provided events.',
+    variant: 'detailed' as const,
+    safetyPolicy: 'no-secret-or-production-like-data' as const,
+    groups: [
+      {
+        id: 'parity-audit-group',
+        label: 'Parse',
+        description: 'Package parsing completed.',
+        expanded: true,
+        events: [
+          {
+            id: 'parity-audit-event',
+            timestamp: '2026-04-24T18:30:00.000Z',
+            actor: 'Fixture agent',
+            actorSource: 'Server-derived',
+            title: 'Manifest parsed',
+            body: 'Parsed deterministic fixture manifest.',
+            status: 'success' as const,
+            externalLink: { href: 'javascript:alert(1)', label: 'Manifest' },
+          },
+        ],
+      },
+    ],
+  };
+  const hostileMarkup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactAuditTrailPanel, { trail: hostileTrail }),
+    ),
+    vue: await renderVue(() => vueH(VueAuditTrailPanel, { trail: hostileTrail })),
+    svelte: await renderSvelteComponent('AuditTrailPanel.svelte', {
+      trail: hostileTrail,
+    }),
+  };
+  for (const [adapter, html] of Object.entries(hostileMarkup)) {
+    assert.equal(
+      html.includes('javascript:'),
+      false,
+      `${adapter}: an unsafe evidence href must not survive into markup`,
+    );
+  }
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
+test('G5 parity: the copy primitive renders the same idle contract in three adapters', async () => {
+  const props = {
+    code: 'export const value = 1;',
+    copyLabel: 'Copy code',
+    idSeed: 'parity-copy',
+  };
+  const markup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactCopyableCode, props),
+    ),
+    vue: await renderVue(() => vueH(VueCopyableCode, props)),
+    svelte: await renderSvelteComponent('CopyableCode.svelte', props),
+  };
+
+  for (const [adapter, html] of Object.entries(markup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    const document = dom.window.document;
+    assert.equal(
+      document
+        .querySelector('.facetheory-stitch-copyable-code')
+        ?.getAttribute('data-copy-state'),
+      'idle',
+      `${adapter}: the primitive starts in the idle state`,
+    );
+    const regions = document.querySelectorAll('[role="status"], [aria-live]');
+    assert.equal(
+      regions.length,
+      1,
+      `${adapter}: exactly one polite status region, so nothing is duplicated`,
+    );
+    assert.equal(
+      regions[0]?.getAttribute('aria-live'),
+      'polite',
+      `${adapter}: the status region is polite`,
+    );
+    const button = document.querySelector(
+      '.facetheory-stitch-copyable-code-button',
+    );
+    assert.equal(
+      button?.getAttribute('aria-label'),
+      'Copy code',
+      `${adapter}: the button is named`,
+    );
+    assert.equal(
+      button?.getAttribute('aria-describedby'),
+      null,
+      `${adapter}: nothing is described before an outcome exists`,
+    );
+    assert.equal(
+      document
+        .querySelector('.facetheory-stitch-copyable-code-value')
+        ?.textContent?.trim(),
+      props.code,
+      `${adapter}: the visible payload is the raw code`,
+    );
+    assert.equal(
+      document.querySelector('[data-copy-fallback="true"]'),
+      null,
+      `${adapter}: no fallback is offered before a failure`,
+    );
+  }
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
 test('G6 parity: the disclosure renders the same markers in three adapters', async () => {
   const markup = {
     react: renderToStaticMarkup(
@@ -330,6 +629,13 @@ test('G7 parity: the consent review renders the same cue and detail rows', async
       React.createElement('ul', null, React.createElement(ReactConsentItem, props)),
     ),
     vue: await renderVue(() => vueH('ul', null, [vueH(VueConsentItem, props)])),
+    // Svelte's ConsentItem is the `<li>`; the list is the consumer's, so the
+    // row is wrapped the way a consumer wraps it.
+    svelte: `<ul>${await renderSvelteComponent(
+      'ConsentItem.svelte',
+      props,
+      'src/svelte/stitch-hosted-auth',
+    )}</ul>`,
   };
 
   for (const [adapter, html] of Object.entries(markup)) {
@@ -396,6 +702,10 @@ test('G8 parity: the recovery status says whether leaving stops the work', async
       React.createElement(ReactWizardRecoveryStatusPanel, { status }),
     ),
     vue: await renderVue(() => vueH(VueWizardRecoveryStatusPanel, { status })),
+    svelte: await renderSvelteComponent('WizardRecoveryStatusPanel.svelte', {
+      title: 'Wizard recovery',
+      status,
+    }),
   };
 
   for (const [adapter, html] of Object.entries(markup)) {
@@ -418,22 +728,50 @@ test('G8 parity: the recovery status says whether leaving stops the work', async
     );
   }
 
-  // Escalation: a failed or unknown recovery announces as an alert; an
-  // in-flight one announces politely.
-  assert.equal(
-    renderToStaticMarkup(
-      React.createElement(ReactWizardRecoveryStatusPanel, {
-        status: { state: 'failed', label: 'Failed' },
+  // Escalation is parity too: a failed or unknown recovery announces as an
+  // alert, an in-flight one announces politely, in each adapter.
+  const failed = { state: 'failed' as const, label: 'Failed' };
+  const escalation = {
+    react: {
+      failed: renderToStaticMarkup(
+        React.createElement(ReactWizardRecoveryStatusPanel, { status: failed }),
+      ),
+      polite: renderToStaticMarkup(
+        React.createElement(ReactWizardRecoveryStatusPanel, { status }),
+      ),
+    },
+    vue: {
+      failed: await renderVue(() =>
+        vueH(VueWizardRecoveryStatusPanel, { status: failed }),
+      ),
+      polite: await renderVue(() =>
+        vueH(VueWizardRecoveryStatusPanel, { status }),
+      ),
+    },
+    svelte: {
+      failed: await renderSvelteComponent('WizardRecoveryStatusPanel.svelte', {
+        title: 'Wizard recovery',
+        status: failed,
       }),
-    ).includes('role="alert"'),
-    true,
-  );
-  assert.equal(
-    renderToStaticMarkup(
-      React.createElement(ReactWizardRecoveryStatusPanel, { status }),
-    ).includes('role="status"'),
-    true,
-  );
+      polite: await renderSvelteComponent('WizardRecoveryStatusPanel.svelte', {
+        title: 'Wizard recovery',
+        status,
+      }),
+    },
+  };
+  for (const [adapter, rows] of Object.entries(escalation)) {
+    assert.equal(
+      rows.failed.includes('role="alert"'),
+      true,
+      `${adapter}: a failed recovery must announce as an alert`,
+    );
+    assert.equal(
+      rows.polite.includes('role="status"'),
+      true,
+      `${adapter}: an in-flight recovery must announce politely`,
+    );
+  }
+  await rm(svelteDir, { recursive: true, force: true });
 });
 
 test('G9 parity: the comparison table keeps its headers, units and unknowns', async () => {
