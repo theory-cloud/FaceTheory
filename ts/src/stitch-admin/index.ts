@@ -28,7 +28,7 @@ export type {
   WizardStep,
   WizardStepStatus,
 } from './wizard-types.js';
-export { WIZARD_LEAVING_BEHAVIOR_LABELS } from './wizard-types.js';
+export { resolveCapabilityReviewDetails, WIZARD_LEAVING_BEHAVIOR_LABELS } from './wizard-types.js';
 
 export type {
   WizardDiffList,
@@ -173,6 +173,7 @@ export {
 
 export type {
   DisclosureEstimate,
+  DisclosureEstimateSet,
   DisclosureSubject,
   PreActionDisclosure,
   PreActionDisclosureIds,
@@ -181,12 +182,27 @@ export type {
   ResolvedPreActionDisclosure,
 } from './pre-action-disclosure-types.js';
 export {
+  DISCLOSURE_ESTIMATE_LINK_LABEL,
+  DISCLOSURE_ESTIMATE_SUBJECTS,
   DISCLOSURE_NOT_ESTABLISHED_LABEL,
   DISCLOSURE_SECTION_LABELS,
   resolveDisclosureEstimate,
+  resolveDisclosureEstimates,
   resolvePreActionDisclosure,
   resolvePreActionDisclosureIds,
 } from './pre-action-disclosure-types.js';
+
+export type {
+  VerificationEvidenceInput,
+  VerificationEvidenceRow,
+  VerificationEvidenceSummary,
+} from './evidence-types.js';
+export {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from './evidence-types.js';
+
+export { safeMetadataHref } from './safe-url.js';
 
 export type { CopyOutcome, CopyableCodeIds } from './copyable-code-types.js';
 export {
