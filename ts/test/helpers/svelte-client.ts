@@ -150,7 +150,10 @@ async function ensureSvelteClientInit(): Promise<void> {
   await clientInitPromise;
 }
 
-const tempDir = path.resolve('.tmp-facetheory-svelte-client');
+// Per process: `node --test` runs one child per file, and a shared directory
+// would let one file's cleanup delete another file's freshly compiled module
+// mid-write. The pid also keeps a crashed run's leftovers from being adopted.
+const tempDir = path.resolve(`.tmp-facetheory-svelte-client-${process.pid}`);
 
 /**
  * Mounts a Svelte component from `src/svelte/**` into a fresh container in the
