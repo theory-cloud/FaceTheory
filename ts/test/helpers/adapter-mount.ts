@@ -154,7 +154,11 @@ export interface AdapterJourneyContext {
   update: (props: Record<string, unknown>) => Promise<void>;
 }
 
-async function mountOne(
+/**
+ * Mounts one adapter's surface. Exported for the reload journeys, which have to
+ * unmount and remount on purpose rather than stay mounted for the whole pass.
+ */
+export async function mountAdapter(
   adapter: AdapterName,
   surface: JourneySurface,
   props: Record<string, unknown>,
@@ -196,7 +200,7 @@ export async function forEachAdapter(
   const env = getDomEnvironment();
   for (const adapter of ADAPTER_NAMES) {
     env.reset();
-    const { mount, update } = await mountOne(adapter, surface, props);
+    const { mount, update } = await mountAdapter(adapter, surface, props);
     try {
       await run({
         adapter,
