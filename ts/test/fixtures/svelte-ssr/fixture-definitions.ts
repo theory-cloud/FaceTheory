@@ -1078,7 +1078,9 @@ export const svelteSsrFixtureDefinitions: SvelteSsrFixtureDefinition[] = [
       },
       exit: { href: '/fixtures/exit' },
     },
-    wrapperMarkup: `<Target {...fixtureProps}>
+    wrapperMarkup: `{#snippet forwardLabel()}Continue{/snippet}
+{#snippet exitLabel()}Exit without saving{/snippet}
+<Target {...fixtureProps} forward={{ ...fixtureProps.forward, label: forwardLabel }} exit={{ ...fixtureProps.exit, label: exitLabel }}>
   {#snippet heading()}Fixture action step{/snippet}
   {#snippet description()}One forward action with a visible reason.{/snippet}
 </Target>`,
