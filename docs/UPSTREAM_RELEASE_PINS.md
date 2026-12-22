@@ -87,6 +87,76 @@ and `v7.11.0` on this host — same schema, same `unix://` endpoint, same consid
 per-context errors — so the container-bound evidence profiles select the daemon they selected before. Nothing here
 switches a docker context or starts or stops a container engine.
 
+## 2026-12-22 Dependabot Consolidation (`rollup` 5.0.4) Compatibility Impact
+
+A `staging -> premain` promotion is blocked while a Dependabot PR is open against `staging` (the standing
+dependency-intake gate), so this change takes the three waiting Dependabot rounds — `#704` (the `ts` runtime tooling
+group), `#705` (the `infra/apptheory-ssg-isr-site` group) and `#706` (the `infra/apptheory-ssr-site` group) — into one
+steward PR cut from current `staging`. It is not an upstream pin move: AppTheory stays `v7.11.0`, TableTheory
+`v7.2.2`, `aws-cdk-lib` `2.279.0`, and the Go floor `1.27.5`.
+
+Taken verbatim from the three PRs:
+
+- `ts`: `@aws-sdk/client-s3` `^3.1189.0` -> `^3.1194.0`, `@types/react` `^19.3.3` -> `^19.3.4`,
+  `@vue/server-renderer` `^3.5.47` -> `^3.5.48`, `antd` `^6.7.3` -> `^6.7.4`, `prettier` `^3.10.2` -> `^3.10.3`,
+  `rollup` `4.70.2` -> `5.0.4` (major), `svelte` `^5.60.2` -> `^5.62.0`, `tsx` `^4.23.13` -> `^4.23.16`,
+  `vue` `^3.5.47` -> `^3.5.48`.
+- `infra/apptheory-ssg-isr-site`: `@aws-sdk/client-dynamodb` and `@aws-sdk/client-s3` `^3.1189.0` -> `^3.1194.0`,
+  `aws-cdk` `2.1150.0` -> `2.1151.0`, `tsx` `^4.23.13` -> `^4.23.16`, `typescript` `^7.0.2` -> `^7.1.2`.
+- `infra/apptheory-ssr-site`: `aws-cdk` `2.1150.0` -> `2.1151.0`, `tsx` `^4.23.13` -> `^4.23.16`,
+  `typescript` `^7.0.2` -> `^7.1.2`.
+
+All three lockfiles were regenerated on this tree with `npm install --package-lock-only` rather than cherry-picked
+from Dependabot's commits, so each closure re-resolves to what those ranges now admit: `ts` lands `svelte@5.63.0`
+(the `^5.62.0` range's current head) and `@aws-sdk/client-s3@3.1195.0`, and both infrastructure projects land
+`@aws-sdk/client-s3@3.1195.0` and `typescript@7.1.2`. The `overrides` are untouched and still resolve exactly as
+before — `brace-expansion` `5.0.12`, `glob` `14.0.8`, `minimatch` `11.0.12`, `postcss` `8.5.25` — and
+`scripts/verify-npm-audit.sh` passes for `ts` and both infrastructure projects with the allowlist unchanged.
+
+### `rollup` `4.70.2` -> `5.0.4` is the one major, and it was vetted on this tree
+
+`rollup` is a `ts` devDependency only; it reaches the build through `vite@8.4.4` and `rollup-plugin-svelte@7.2.3`,
+whose peer range `rollup: ">=2.0.0"` admits the major without any override. With rollup 5.0.4 installed, the
+following all ran green here:
+
+- every Svelte Vite build — `example:vite:svelte:build`, `example:vite:svelte:library:build`,
+  `example:vite:svelte:strict-csp:build`;
+- the Vue and React Vite builds (`example:vite:vue:build`, `example:vite:vue:strict-csp:build`,
+  `example:vite:ssr:build`, `example:vite:react:strict-csp:build`) and both SSG builds (`example:vue:ssg:build`,
+  `example:ssg:build`);
+- the generated-starter path, which is the consumer-visible one: `facetheory create` scaffolds the Svelte starter and
+  that starter's `vite build` runs under rollup 5.0.4 (`test/unit/create-cli.test.ts`);
+- the `ts` unit suite, the pack/consumer-install proofs, and the three evidence floors.
+
+No Rollup config or output option had to change. Every build here goes through Vite's rollup wrapper with the
+default output shape, and nothing in this repository uses a plugin hook or option the 5.0 line removed.
+
+Three version anchors record the *selected* replacement toolchain rather than a release under test, so they move
+with it — a generator that kept scaffolding the old major would be exactly the drift they exist to catch:
+
+- `ts/test/unit/svelte-toolchain-dependencies.test.ts`: `SELECTED_VERSIONS.rollup` `4.70.2` -> `5.0.4`, and the
+  manifest's `svelte` range assertion `^5.60.2` -> `^5.62.0`;
+- `ts/src/create-templates/index.ts`: the `rollup` fallback the generator renders when the manifest does not supply
+  the version, `4.70.2` -> `5.0.4`;
+- `ts/test/unit/create-cli.test.ts`: the generated Svelte starter's `rollup` pin, `4.70.2` -> `5.0.4`.
+
+### `prettier` `3.10.3` reformats nothing
+
+`npm run format:check` passes on the tracked package manifests, docs and workflows it guards, and
+`verify-format-gate` reports PASS over the same set, so this round carries no formatting-only diff.
+
+### `aws-cdk` CLI `2.1151.0` still pairs with `aws-cdk-lib` `2.279.0`, and the templates do not move
+
+`aws-cdk-lib` stays at `2.279.0` in all three projects, as it must: `@theory-cloud/apptheory-cdk` `v7.11.0`
+declares it as an exact peer. Both reference stacks were synthesized and compared against their committed
+snapshots — `npm test` passes 31 assertions in `infra/apptheory-ssr-site` and 33 in
+`infra/apptheory-ssg-isr-site` with no snapshot change, and the four committed templates are byte-identical to the
+round before (`ssr-site-stack` 47771 bytes, `ssr-site-stack.legacy` 49742, `ssg-isr-site-stack` 60954,
+`ssg-isr-site-stack.legacy` 62733). The CLI itself reports `2.1151.0 (build a163dc3)` in both projects.
+
+`typescript` `7.1.2` in those two projects is a compiler-only move: it typechecks the same stacks and changes no
+synthesized output, which the unchanged snapshots are the evidence for.
+
 ## 7.9.0 (CDK) / aws-cdk-lib 2.279.0 / 7.2.0 Compatibility Impact
 
 This is the AWS-CDK and TableTheory leg of the 2026-12-13 wave, and it is a pin move plus a retirement rather than a
