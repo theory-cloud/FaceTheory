@@ -8,12 +8,14 @@ import {
   handleResponsiveLinkClick,
   loadingStateClassName,
   normalizeAsyncViewState,
+  resolveBlockedActionDescriptor,
   sanitizeResponsiveLinkHref,
   skeletonClassName,
   spinnerClassName,
   spinnerSvgSize,
   suppressButtonActivation,
   type AsyncViewStateStatus,
+  type BlockedActionReason,
   type ButtonSize,
   type ButtonVariant,
   type LoadingPlacement,
@@ -226,6 +228,10 @@ export const AsyncStateBoundary = defineComponent({
       type: String as PropType<AsyncViewStateStatus>,
       required: true,
     },
+    /** Overrides the default `unknown` reconcile label (pattern G2). */
+    unknownLabel: { type: String, required: false },
+    /** Overrides the default `unknown` reconcile detail (pattern G2). */
+    unknownDetail: { type: String, required: false },
   },
   setup(props, { attrs, slots }) {
     return () => {
@@ -234,6 +240,12 @@ export const AsyncStateBoundary = defineComponent({
         error: props.errorValue,
         loadingMessage: props.loadingMessage,
         status: props.state,
+        ...(props.unknownLabel === undefined
+          ? {}
+          : { unknownLabel: props.unknownLabel }),
+        ...(props.unknownDetail === undefined
+          ? {}
+          : { unknownDetail: props.unknownDetail }),
       });
 
       let content: VNodeChild[];
@@ -245,6 +257,23 @@ export const AsyncStateBoundary = defineComponent({
         content = slots.idle?.() ?? [];
       } else if (descriptor.status === 'empty') {
         content = slots.empty?.() ?? [];
+      } else if (descriptor.status === 'unknown') {
+        // The reconcile branch (pattern G2): distinct from `error` and `empty`,
+        // and it renders no retry affordance.
+        content = slots.unknown?.() ?? [
+          h('div', { class: 'facetheory-rcp-async-boundary-unknown' }, [
+            h(
+              'p',
+              { class: 'facetheory-rcp-async-boundary-unknown-label' },
+              descriptor.announcement,
+            ),
+            h(
+              'p',
+              { class: 'facetheory-rcp-async-boundary-unknown-detail' },
+              descriptor.detail,
+            ),
+          ]),
+        ];
       } else if (descriptor.status === 'error') {
         content = slots.error?.({ error: descriptor.error }) ?? [
           'Something went wrong.',
@@ -259,8 +288,14 @@ export const AsyncStateBoundary = defineComponent({
           ...rest,
           class: ['facetheory-rcp-async-boundary', attrClass],
           'data-state': descriptor.status,
+          'data-reconcile-required': descriptor.reconcileRequired
+            ? 'true'
+            : undefined,
           'aria-busy': descriptor.ariaBusy,
-          'aria-live': descriptor.status === 'loading' ? 'polite' : undefined,
+          'aria-live':
+            descriptor.status === 'loading' || descriptor.status === 'unknown'
+              ? 'polite'
+              : undefined,
           role: descriptor.status === 'error' ? 'alert' : rest.role,
         },
         content,
@@ -273,6 +308,22 @@ export const Button = defineComponent({
   name: 'FaceTheoryResponsiveButton',
   inheritAttrs: false,
   props: {
+    /**
+     * Why this action cannot run yet (pattern G1). When supplied the button is
+     * NOT natively disabled: it stays in the tab order with aria-disabled,
+     * renders the reason visibly and suppresses activation.
+     */
+    blockedReason: {
+      type: [Object, String] as PropType<BlockedActionReason | string | null>,
+      default: null,
+    },
+    blockedReasons: {
+      type: Array as unknown as PropType<
+        ReadonlyArray<BlockedActionReason | string>
+      >,
+      default: undefined,
+    },
+    reasonIdSeed: { type: String, required: false },
     disabled: { type: Boolean, default: false },
     loading: { type: Boolean, default: false },
     loadingAnnouncement: { type: String, default: 'Loading' },
@@ -291,6 +342,7 @@ export const Button = defineComponent({
     return () => {
       const { attrClass, onClick, rest } = splitAttrs(attrs);
       const blocked = props.disabled || props.loading;
+      const blockedDescriptor = resolveVueButtonBlockedDescriptor(props);
       const spinner = slots.spinner?.() ?? [
         h(Spinner, {
           label: 'Loading',
@@ -300,20 +352,31 @@ export const Button = defineComponent({
       ];
 
       const handleClick = (event: MouseEvent): void => {
-        if (blocked) {
+        if (blocked || blockedDescriptor.blocked) {
           suppressButtonActivation(event);
           return;
         }
         callVueHandler(onClick, event);
       };
 
-      return h(
+      const describedBy = [
+        rest['aria-describedby'],
+        blockedDescriptor.describedBy,
+      ]
+        .filter(
+          (value): value is string =>
+            typeof value === 'string' && value !== '',
+        )
+        .join(' ');
+
+      const buttonNode = h(
         'button',
         {
           ...rest,
           type: props.type,
           class: [
             buttonClassName({
+              blocked: blockedDescriptor.blocked,
               className: normalizeClassValue(attrClass),
               disabled: props.disabled,
               loading: props.loading,
@@ -324,8 +387,10 @@ export const Button = defineComponent({
             typeof attrClass === 'string' ? undefined : attrClass,
           ],
           disabled: blocked,
-          'aria-disabled': blocked,
+          'aria-disabled': blocked || blockedDescriptor.blocked,
           'aria-busy': props.loading ? true : undefined,
+          'aria-describedby': describedBy === '' ? undefined : describedBy,
+          'data-blocked': blockedDescriptor.blocked ? 'true' : undefined,
           'data-loading': props.loading ? 'true' : undefined,
           onClick: handleClick,
         },
@@ -393,9 +458,63 @@ export const Button = defineComponent({
             : null,
         ],
       );
+
+      if (!blockedDescriptor.blocked) return buttonNode;
+
+      return h(Fragment, null, [
+        buttonNode,
+        h(
+          'div',
+          {
+            id: blockedDescriptor.reasonId,
+            class: 'facetheory-rcp-button-reason',
+            'data-blocked-reason': 'true',
+          },
+          [
+            h(
+              'p',
+              { class: 'facetheory-rcp-button-reason__label' },
+              blockedDescriptor.reasonLabel,
+            ),
+            blockedDescriptor.reasonDetail === undefined
+              ? null
+              : h(
+                  'p',
+                  { class: 'facetheory-rcp-button-reason__detail' },
+                  blockedDescriptor.reasonDetail,
+                ),
+            blockedDescriptor.extraReasonLabels.length === 0
+              ? null
+              : h(
+                  'ul',
+                  { class: 'facetheory-rcp-button-reason__list' },
+                  blockedDescriptor.extraReasonLabels.map((label, index) =>
+                    h('li', { key: `${blockedDescriptor.reasonId}-${index}` }, label),
+                  ),
+                ),
+          ],
+        ),
+      ]);
     };
   },
 });
+
+function resolveVueButtonBlockedDescriptor(props: {
+  blockedReason: BlockedActionReason | string | null;
+  blockedReasons?: ReadonlyArray<BlockedActionReason | string> | undefined;
+  reasonIdSeed?: string | undefined;
+}): ReturnType<typeof resolveBlockedActionDescriptor> {
+  const reason = props.blockedReason;
+  const blocked = reason !== undefined && reason !== null;
+  return resolveBlockedActionDescriptor({
+    blocked,
+    ...(blocked ? { blockedReason: reason } : {}),
+    ...(props.blockedReasons === undefined
+      ? {}
+      : { blockedReasons: props.blockedReasons }),
+    ...(props.reasonIdSeed === undefined ? {} : { id: props.reasonIdSeed }),
+  });
+}
 
 export const Link = defineComponent({
   name: 'FaceTheoryResponsiveLink',

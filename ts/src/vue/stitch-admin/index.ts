@@ -200,3 +200,15 @@ export {
   type WizardEditableTokenInputItem,
   type WizardEditableTokenInputTone,
 } from './wizard-editable-token-input.js';
+
+export { ActionStep } from './action-step.js';
+export type {
+  ActionStepExitProp,
+  ActionStepForwardProp,
+  ActionStepProps,
+} from './action-step.js';
+export type {
+  ActionStepExit,
+  ActionStepForwardAction,
+  ActionStepInspection,
+} from '../../stitch-admin/action-step-types.js';

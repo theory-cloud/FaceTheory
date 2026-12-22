@@ -2,15 +2,20 @@
   import type { Snippet } from 'svelte';
   import {
     buttonClassName,
+    resolveBlockedActionDescriptor,
     spinnerClassName,
     spinnerSvgSize,
     suppressButtonActivation,
+    type BlockedActionReason,
     type ButtonSize,
     type ButtonVariant,
     type LoadingPlacement,
   } from '../../responsive-primitives/index.js';
 
   let {
+    blockedReason = undefined,
+    blockedReasons = undefined,
+    reasonIdSeed = undefined,
     disabled = false,
     loading = false,
     loadingAnnouncement = 'Loading',
@@ -26,6 +31,10 @@
     children,
     ...rest
   }: {
+    /** Why this action cannot run yet (pattern G1). Must be `undefined` when the action is runnable. */
+    blockedReason?: BlockedActionReason | string | null | undefined;
+    blockedReasons?: ReadonlyArray<BlockedActionReason | string> | undefined;
+    reasonIdSeed?: string | undefined;
     disabled?: boolean;
     loading?: boolean;
     loadingAnnouncement?: unknown;
@@ -43,8 +52,29 @@
   } = $props();
 
   const blocked = $derived(disabled || loading);
+  const blockedDescriptor = $derived(
+    resolveBlockedActionDescriptor({
+      blocked: blockedReason !== undefined && blockedReason !== null,
+      ...(blockedReason !== undefined && blockedReason !== null
+        ? { blockedReason }
+        : {}),
+      ...(blockedReasons === undefined ? {} : { blockedReasons }),
+      ...(reasonIdSeed === undefined ? {} : { id: reasonIdSeed }),
+    }),
+  );
+  const describedBy = $derived(
+    [
+      rest['aria-describedby'],
+      blockedDescriptor.describedBy,
+    ]
+      .filter(
+        (value): value is string => typeof value === 'string' && value !== '',
+      )
+      .join(' '),
+  );
   const resolvedClass = $derived(
     buttonClassName({
+      blocked: blockedDescriptor.blocked,
       className,
       disabled,
       loading,
@@ -60,7 +90,7 @@
   const pixelSize = $derived(spinnerSvgSize(spinnerSize));
 
   function handleClick(event: MouseEvent): void {
-    if (blocked) {
+    if (blocked || blockedDescriptor.blocked) {
       suppressButtonActivation(event);
       return;
     }
@@ -74,8 +104,10 @@
   class={resolvedClass}
   {type}
   disabled={blocked}
-  aria-disabled={blocked}
+  aria-disabled={blocked || blockedDescriptor.blocked}
   aria-busy={loading ? 'true' : undefined}
+  aria-describedby={describedBy === '' ? undefined : describedBy}
+  data-blocked={blockedDescriptor.blocked ? 'true' : undefined}
   data-loading={loading ? 'true' : undefined}
   onclick={handleClick}
 >
@@ -170,3 +202,23 @@
     <span class="facetheory-rcp-visually-hidden" role="status" aria-live="polite">{loadingAnnouncement}</span>
   {/if}
 </button>
+
+{#if blockedDescriptor.blocked}
+  <div
+    id={blockedDescriptor.reasonId}
+    class="facetheory-rcp-button-reason"
+    data-blocked-reason="true"
+  >
+    <p class="facetheory-rcp-button-reason__label">{blockedDescriptor.reasonLabel}</p>
+    {#if blockedDescriptor.reasonDetail !== undefined}
+      <p class="facetheory-rcp-button-reason__detail">{blockedDescriptor.reasonDetail}</p>
+    {/if}
+    {#if blockedDescriptor.extraReasonLabels.length > 0}
+      <ul class="facetheory-rcp-button-reason__list">
+        {#each blockedDescriptor.extraReasonLabels as label, index (`${blockedDescriptor.reasonId}-${index}`)}
+          <li>{label}</li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/if}

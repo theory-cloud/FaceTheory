@@ -11,10 +11,13 @@
     errorValue = undefined,
     loadingMessage = undefined,
     state,
+    unknownLabel = undefined,
+    unknownDetail = undefined,
     class: className = '',
     loading,
     idle,
     empty,
+    unknown,
     error,
     children,
     ...rest
@@ -22,17 +25,26 @@
     errorValue?: unknown;
     loadingMessage?: string | undefined;
     state: AsyncViewStateStatus;
+    unknownLabel?: string | undefined;
+    unknownDetail?: string | undefined;
     class?: string;
     loading?: Snippet;
     idle?: Snippet;
     empty?: Snippet;
+    unknown?: Snippet;
     error?: Snippet;
     children?: Snippet;
     [key: string]: unknown;
   } = $props();
 
   const descriptor = $derived(
-    normalizeAsyncViewState({ error: errorValue, loadingMessage, status: state }),
+    normalizeAsyncViewState({
+      error: errorValue,
+      loadingMessage,
+      status: state,
+      ...(unknownLabel === undefined ? {} : { unknownLabel }),
+      ...(unknownDetail === undefined ? {} : { unknownDetail }),
+    }),
   );
   const embeddedSpinnerClass = $derived(
     spinnerClassName({ size: 'md', tone: 'primary' }),
@@ -44,8 +56,9 @@
   {...rest}
   class={['facetheory-rcp-async-boundary', className].filter(Boolean).join(' ')}
   data-state={descriptor.status}
+  data-reconcile-required={descriptor.reconcileRequired ? 'true' : undefined}
   aria-busy={descriptor.ariaBusy}
-  aria-live={descriptor.status === 'loading' ? 'polite' : undefined}
+  aria-live={descriptor.status === 'loading' || descriptor.status === 'unknown' ? 'polite' : undefined}
   role={descriptor.status === 'error' ? 'alert' : undefined}
 >
   {#if descriptor.status === 'loading'}
@@ -80,6 +93,15 @@
     {@render idle?.()}
   {:else if descriptor.status === 'empty'}
     {@render empty?.()}
+  {:else if descriptor.status === 'unknown'}
+    {#if unknown}
+      {@render unknown()}
+    {:else}
+      <div class="facetheory-rcp-async-boundary-unknown">
+        <p class="facetheory-rcp-async-boundary-unknown-label">{descriptor.announcement}</p>
+        <p class="facetheory-rcp-async-boundary-unknown-detail">{descriptor.detail}</p>
+      </div>
+    {/if}
   {:else if descriptor.status === 'error'}
     {#if error}{@render error()}{:else}Something went wrong.{/if}
   {:else}

@@ -1,6 +1,7 @@
 import type { Component } from 'svelte';
 import type {
   AsyncViewStateStatus,
+  BlockedActionReason,
   ButtonSize,
   ButtonVariant,
   LoadingPlacement,
@@ -43,10 +44,15 @@ export interface AsyncStateBoundaryProps {
   errorValue?: unknown;
   loadingMessage?: string;
   state: AsyncViewStateStatus;
+  unknownLabel?: string;
+  unknownDetail?: string;
   class?: string;
 }
 
 export interface ButtonProps {
+  blockedReason?: BlockedActionReason | string | null;
+  blockedReasons?: ReadonlyArray<BlockedActionReason | string>;
+  reasonIdSeed?: string;
   disabled?: boolean;
   loading?: boolean;
   loadingAnnouncement?: unknown;
@@ -79,6 +85,7 @@ export const Spinner: Component<SpinnerProps>;
 
 export type {
   AsyncViewStateStatus,
+  BlockedActionReason,
   ButtonSize,
   ButtonVariant,
   LoadingPlacement,
