@@ -107,6 +107,8 @@ const ENABLEMENT_LABEL: Record<WizardEnablementItemStatus, string> = {
 };
 
 const RECOVERY_LABEL: Record<WizardRecoveryState, string> = {
+  unsaved: 'Not saved yet',
+  'in-flight': 'Work in progress',
   fresh: 'Fresh session',
   resumable: 'Resumable',
   expired: 'Expired',
@@ -117,6 +119,7 @@ const RECOVERY_LABEL: Record<WizardRecoveryState, string> = {
 const EMPTY_INTENT_LABEL: Record<OperatorEmptyStateIntent, string> = {
   'no-data': 'No data',
   'not-authorized': 'Not authorized',
+  'not-verified': 'Not verified',
   'not-configured': 'Not configured',
   'filtered-empty': 'No matching results',
   loading: 'Loading',

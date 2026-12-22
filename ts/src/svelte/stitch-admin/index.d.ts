@@ -134,6 +134,11 @@ export interface NonAuthoritativeBannerProps {
   actions?: unknown;
 }
 
+export interface OperatorHelpRoute {
+  label: string;
+  href: string;
+}
+
 export interface OperatorEmptyStateProps {
   config: import('../../stitch-admin/operator-visibility-types.js').OperatorEmptyStateConfig;
   action?: unknown;
@@ -177,6 +182,25 @@ export interface StatusTagProps {
   label?: unknown;
 }
 
+export interface ActionStepProps {
+  stepKey: string;
+  heading?: unknown;
+  description?: unknown;
+  forward: {
+    label?: unknown;
+    blocked?: boolean;
+    reason?: import('../../responsive-primitives/index.js').BlockedActionReason | string | null;
+    additionalReasons?: ReadonlyArray<import('../../responsive-primitives/index.js').BlockedActionReason | string>;
+    id?: string;
+  };
+  exit: { label?: unknown; href?: string; description?: unknown };
+  inspection?: import('../../stitch-admin/action-step-types.js').ActionStepInspection;
+  safetyPolicy?: import('../../stitch-admin/wizard-types.js').WizardSafetyPolicy;
+  onForward?: () => void;
+  onExit?: () => void;
+  class?: string;
+}
+
 export interface DestructiveConfirmProps {
   title: unknown;
   description?: unknown;
@@ -186,6 +210,7 @@ export interface DestructiveConfirmProps {
   onCancel?: () => void;
   onConfirm?: () => void;
   loading?: boolean;
+  blockedReason?: string | null;
 }
 
 export interface TabsProps {
@@ -236,6 +261,7 @@ export declare const FormRow: Component<FormRowProps>;
 export declare const FormSection: Component<FormSectionProps>;
 export declare const SplitForm: Component<SplitFormProps>;
 export declare const StatusTag: Component<StatusTagProps>;
+export declare const ActionStep: Component<ActionStepProps>;
 export declare const DestructiveConfirm: Component<DestructiveConfirmProps>;
 export declare const Tabs: Component<TabsProps>;
 export declare const FilterChip: Component<FilterChipProps>;

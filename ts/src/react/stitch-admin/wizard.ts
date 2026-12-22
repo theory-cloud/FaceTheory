@@ -207,6 +207,18 @@ const ENABLEMENT_PALETTE: Record<WizardEnablementItemStatus, ChipPalette> = {
 };
 
 const RECOVERY_PALETTE: Record<WizardRecoveryState, ChipPalette> = {
+  unsaved: {
+    background: 'var(--stitch-color-secondary-container, #ffecc0)',
+    color: 'var(--stitch-color-on-secondary-container, #3f2e00)',
+    border: 'var(--stitch-color-secondary-container, #ffecc0)',
+    label: 'Not saved yet',
+  },
+  'in-flight': {
+    background: 'var(--stitch-color-primary-container, #e0e0ff)',
+    color: 'var(--stitch-color-on-primary-container, #000066)',
+    border: 'var(--stitch-color-primary-container, #e0e0ff)',
+    label: 'Work in progress',
+  },
   fresh: {
     background: 'var(--stitch-color-primary-container, #e0e0ff)',
     color: 'var(--stitch-color-on-primary-container, #000066)',
@@ -242,6 +254,7 @@ const RECOVERY_PALETTE: Record<WizardRecoveryState, ChipPalette> = {
 const INTENT_EMPTY_LABELS: Record<OperatorEmptyStateIntent, string> = {
   'no-data': 'No data',
   'not-authorized': 'Not authorized',
+  'not-verified': 'Not verified',
   'not-configured': 'Not configured',
   'filtered-empty': 'No matching results',
   loading: 'Loading',

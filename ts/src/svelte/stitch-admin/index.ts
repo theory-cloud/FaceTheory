@@ -1,3 +1,5 @@
+export { default as ActionStep } from './ActionStep.svelte';
+
 export { default as DataTable } from './DataTable.svelte';
 
 export { default as DetailPanel } from './DetailPanel.svelte';

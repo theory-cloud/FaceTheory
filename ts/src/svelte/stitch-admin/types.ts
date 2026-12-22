@@ -64,6 +64,7 @@ export type {
   OperatorEmptyStateIntent,
   OperatorGuardState,
   OperatorGuardStatus,
+  OperatorHelpRoute,
   OperatorHealthRow,
   OperatorHealthStatus,
   OperatorPlaceholderDataPolicy,

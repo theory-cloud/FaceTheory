@@ -74,6 +74,7 @@ const BADGE_PALETTE: Record<MetadataBadgeTone, BadgePalette> = {
 const INTENT_LABELS: Record<OperatorEmptyStateIntent, string> = {
   'no-data': 'No data',
   'not-authorized': 'Not authorized',
+  'not-verified': 'Not verified',
   'not-configured': 'Not configured',
   'filtered-empty': 'No matching results',
   loading: 'Loading',
@@ -229,6 +230,31 @@ export function OperatorEmptyState(
 ): React.ReactElement {
   const { config, action } = props;
   const actionNode = action ?? config.actionLabel;
+  // The help route is a real link whose href passes the safe-url guard; an
+  // unsafe target is dropped rather than rendered raw (pattern G3).
+  const helpHref = safeMetadataHref(config.helpRoute?.href);
+  const helpRouteNode =
+    config.helpRoute !== undefined && helpHref !== undefined
+      ? h(
+          'div',
+          {
+            className: 'facetheory-stitch-operator-empty-state-help',
+            style: { marginTop: '2px' },
+          },
+          h(
+            'a',
+            {
+              href: helpHref,
+              rel: 'noopener noreferrer',
+              style: {
+                fontSize: '14px',
+                color: 'var(--stitch-color-primary, #2f55d4)',
+              },
+            },
+            config.helpRoute.label,
+          ),
+        )
+      : null;
 
   return h(
     'section',
@@ -277,6 +303,7 @@ export function OperatorEmptyState(
           config.description,
         )
       : null,
+    helpRouteNode,
     actionNode !== undefined
       ? h(
           'div',
