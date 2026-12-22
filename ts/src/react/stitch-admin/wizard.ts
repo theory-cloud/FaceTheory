@@ -23,6 +23,8 @@ import type {
   WizardStep,
   WizardStepStatus,
 } from '../../stitch-admin/wizard-types.js';
+import { resolveCapabilityReviewDetails, WIZARD_LEAVING_BEHAVIOR_LABELS } from '../../stitch-admin/wizard-types.js';
+import { safeNavHref } from '../../stitch-shell/safe-nav-href.js';
 import type { OperatorEmptyStateIntent } from '../../stitch-admin/operator-visibility-types.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
 
@@ -1305,8 +1307,57 @@ function renderCapability(capability: WizardCapability): React.ReactElement {
                 capability.detail as React.ReactNode,
               )
             : null,
+      renderCapabilityDetails(capability),
     ),
     renderChip(palette, palette.label, { 'data-intent-chip': capability.intent }),
+  );
+}
+
+/**
+ * Consent-review rows for a capability (pattern G7): duration, expiry,
+ * revocation path, return destination, beneficiary and what stays separate.
+ * Rendered as definition rows; omitted entirely when the host supplies none.
+ */
+function renderCapabilityDetails(capability: WizardCapability): React.ReactElement | null {
+  const details = resolveCapabilityReviewDetails(capability);
+  if (details.length === 0) return null;
+  return h(
+    'dl',
+    {
+      className: 'facetheory-stitch-wizard-capability-details',
+      style: { display: 'flex', flexDirection: 'column', gap: '2px', margin: '4px 0 0' },
+    },
+    details.map((detail) => {
+      const href = detail.href === undefined ? undefined : safeNavHref(detail.href);
+      return h(
+        'div',
+        {
+          key: detail.key,
+          className: 'facetheory-stitch-wizard-capability-detail',
+          'data-consent-detail': detail.key,
+          style: { display: 'flex', gap: '6px', fontSize: '12px' },
+        },
+        h(
+          'dt',
+          { style: { color: 'var(--stitch-color-on-surface-variant, #464553)' } },
+          detail.label,
+        ),
+        h(
+          'dd',
+          { style: { margin: 0, color: 'var(--stitch-color-on-surface, #131b2e)' } },
+          href === undefined
+            ? detail.value
+            : h(
+                'a',
+                {
+                  href,
+                  style: { color: 'var(--stitch-color-primary, #1f108e)' },
+                },
+                detail.value,
+              ),
+        ),
+      );
+    }),
   );
 }
 
@@ -1484,6 +1535,11 @@ export interface WizardRecoveryStatusProps {
   title?: React.ReactNode;
   status: WizardRecoveryStatus;
   actions?: React.ReactNode;
+  /**
+   * Fallback copy rendered when the host supplies no label, description or age
+   * for the status (pattern G8). A durable status never renders as a bare chip.
+   */
+  emptyLabel?: React.ReactNode;
 }
 
 /**
@@ -1492,15 +1548,29 @@ export interface WizardRecoveryStatusProps {
  * one in by accident — it relies on the host marking the reference `redacted`.
  */
 export function WizardRecoveryStatusPanel(props: WizardRecoveryStatusProps): React.ReactElement {
-  const { title = 'Wizard recovery', status, actions } = props;
+  const {
+    title = 'Wizard recovery',
+    status,
+    actions,
+    emptyLabel = 'No recovery details available.',
+  } = props;
   const palette = RECOVERY_PALETTE[status.state];
+  const leavingLabel =
+    status.leavingBehavior === undefined
+      ? undefined
+      : WIZARD_LEAVING_BEHAVIOR_LABELS[status.leavingBehavior];
+  const hasSummary =
+    status.label !== undefined ||
+    status.description !== undefined ||
+    status.ageLabel !== undefined;
 
   return h(
     'section',
     {
       className: `facetheory-stitch-wizard-recovery facetheory-stitch-wizard-recovery-${status.state}`,
       'data-recovery-state': status.state,
-      role: status.state === 'failed' ? 'alert' : 'status',
+      'data-leaving-behavior': status.leavingBehavior,
+      role: status.state === 'failed' || status.state === 'unknown' ? 'alert' : 'status',
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -1538,6 +1608,36 @@ export function WizardRecoveryStatusPanel(props: WizardRecoveryStatusProps): Rea
           status.description,
         )
       : null,
+    leavingLabel === undefined
+      ? null
+      : h(
+          'p',
+          {
+            className: 'facetheory-stitch-wizard-recovery-leaving',
+            'data-leaving-behavior': status.leavingBehavior,
+            style: {
+              margin: 0,
+              fontSize: '13px',
+              lineHeight: 1.5,
+              color: 'var(--stitch-color-on-surface, #131b2e)',
+            },
+          },
+          leavingLabel,
+        ),
+    hasSummary
+      ? null
+      : h(
+          'p',
+          {
+            className: 'facetheory-stitch-wizard-recovery-empty',
+            style: {
+              margin: 0,
+              fontSize: '13px',
+              color: 'var(--stitch-color-on-surface-variant, #464553)',
+            },
+          },
+          emptyLabel,
+        ),
     status.lastSavedAt !== undefined || status.ageLabel !== undefined
       ? h(
           'dl',

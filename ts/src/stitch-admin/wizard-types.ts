@@ -13,6 +13,10 @@
  * node type but must not widen the rules below.
  */
 
+import {
+  resolveConsentDetails,
+  type ResolvedConsentDetail,
+} from '../stitch-hosted-auth/index.js';
 import type {
   OperatorEmptyStateIntent,
   OperatorVisibilityMetadata,
@@ -254,6 +258,34 @@ export interface WizardCapability {
 export interface WizardCapabilityReview {
   capabilities: WizardCapability[];
   safetyPolicy: WizardSafetyPolicy;
+}
+
+/**
+ * Consent-review detail rows for a capability (pattern G7).
+ *
+ * Uses the same resolver as `ConsentItem`, so a capability review and an OAuth
+ * consent screen name the same six fields the same way, and a field the host
+ * does not know is OMITTED rather than rendered blank.
+ */
+export function resolveCapabilityReviewDetails(
+  capability: WizardCapability,
+): ResolvedConsentDetail[] {
+  return resolveConsentDetails({
+    ...(capability.duration === undefined ? {} : { duration: capability.duration }),
+    ...(capability.expiresAt === undefined ? {} : { expiresAt: capability.expiresAt }),
+    ...(capability.revocationPath === undefined
+      ? {}
+      : { revocationPath: capability.revocationPath }),
+    ...(capability.returnDestination === undefined
+      ? {}
+      : { returnDestination: capability.returnDestination }),
+    ...(capability.beneficiary === undefined
+      ? {}
+      : { beneficiary: capability.beneficiary }),
+    ...(capability.whatStaysSeparate === undefined
+      ? {}
+      : { whatStaysSeparate: capability.whatStaysSeparate }),
+  });
 }
 
 /* -------------------------------------------------------------------------- */

@@ -40,6 +40,11 @@ import type {
   WizardStep,
   WizardStepStatus,
 } from '../../stitch-admin/wizard-types.js';
+import {
+  resolveCapabilityReviewDetails,
+  WIZARD_LEAVING_BEHAVIOR_LABELS,
+} from '../../stitch-admin/wizard-types.js';
+import { safeNavHref } from '../../stitch-shell/safe-nav-href.js';
 import type { OperatorEmptyStateIntent } from '../../stitch-admin/operator-visibility-types.js';
 import { renderPropContent, vnodeChildProp } from '../stitch-common.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
@@ -709,6 +714,7 @@ function renderCapability(capability: WizardCapability): VNodeChild {
             : capability.detail !== undefined
               ? h('span', null, renderPropContent(capability.detail as VNodeChild))
               : null,
+        renderCapabilityDetails(capability),
       ]),
       renderChip(
         `facetheory-stitch-wizard-capability-intent facetheory-stitch-wizard-capability-intent-${capability.intent}`,
@@ -716,6 +722,38 @@ function renderCapability(capability: WizardCapability): VNodeChild {
         INTENT_LABEL[capability.intent],
       ),
     ],
+  );
+}
+
+/**
+ * Consent-review rows for a capability (pattern G7) — the same six fields the
+ * consent screen renders, omitted when the host does not supply them.
+ */
+function renderCapabilityDetails(capability: WizardCapability): VNodeChild {
+  const details = resolveCapabilityReviewDetails(capability);
+  if (details.length === 0) return null;
+  return h(
+    'dl',
+    { class: 'facetheory-stitch-wizard-capability-details' },
+    details.map((detail) => {
+      const href = detail.href === undefined ? undefined : safeNavHref(detail.href);
+      return h(
+        'div',
+        {
+          key: detail.key,
+          class: 'facetheory-stitch-wizard-capability-detail',
+          'data-consent-detail': detail.key,
+        },
+        [
+          h('dt', null, detail.label),
+          h(
+            'dd',
+            null,
+            href === undefined ? detail.value : h('a', { href }, detail.value),
+          ),
+        ],
+      );
+    }),
   );
 }
 
@@ -827,6 +865,7 @@ export const WizardRecoveryStatusPanel = defineComponent({
     title: vnodeChildProp,
     status: { type: Object as PropType<WizardRecoveryStatus>, required: true },
     actions: vnodeChildProp,
+    emptyLabel: vnodeChildProp,
   },
   setup(props, { slots }) {
     return () => {
@@ -834,14 +873,29 @@ export const WizardRecoveryStatusPanel = defineComponent({
       const title = props.title !== undefined
         ? renderPropContent(props.title)
         : ['Wizard recovery'];
-      const role = status.state === 'failed' ? 'alert' : 'status';
+      const role =
+        status.state === 'failed' || status.state === 'unknown'
+          ? 'alert'
+          : 'status';
       const chipLabel = status.label ?? RECOVERY_LABEL[status.state];
       const actions = slots.actions?.() ?? renderPropContent(props.actions);
+      const leavingLabel =
+        status.leavingBehavior === undefined
+          ? undefined
+          : WIZARD_LEAVING_BEHAVIOR_LABELS[status.leavingBehavior];
+      const hasSummary =
+        status.label !== undefined ||
+        status.description !== undefined ||
+        status.ageLabel !== undefined;
+      const emptyLabel = props.emptyLabel !== undefined
+        ? renderPropContent(props.emptyLabel)
+        : ['No recovery details available.'];
       return h(
         'section',
         {
           class: `facetheory-stitch-wizard-recovery facetheory-stitch-wizard-recovery-${status.state}`,
           'data-recovery-state': status.state,
+          'data-leaving-behavior': status.leavingBehavior,
           role,
         },
         [
@@ -854,6 +908,23 @@ export const WizardRecoveryStatusPanel = defineComponent({
             ),
           ]),
           status.description !== undefined ? h('p', null, status.description) : null,
+          leavingLabel === undefined
+            ? null
+            : h(
+                'p',
+                {
+                  class: 'facetheory-stitch-wizard-recovery-leaving',
+                  'data-leaving-behavior': status.leavingBehavior,
+                },
+                leavingLabel,
+              ),
+          hasSummary
+            ? null
+            : h(
+                'p',
+                { class: 'facetheory-stitch-wizard-recovery-empty' },
+                emptyLabel,
+              ),
           status.lastSavedAt !== undefined || status.ageLabel !== undefined
             ? h(
                 'dl',

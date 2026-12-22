@@ -61,6 +61,15 @@
   {#if list.findings.length > 0}
     <ul role="list">
       {#each list.findings as finding (finding.id)}
+        {@const evidence = resolveVerificationEvidence({
+          ...(finding.version === undefined ? {} : { version: finding.version }),
+          ...(finding.environment === undefined
+            ? {}
+            : { environment: finding.environment }),
+          ...(finding.notEstablished === undefined
+            ? {}
+            : { notEstablished: finding.notEstablished }),
+        })}
         <li
           class={`facetheory-stitch-wizard-finding facetheory-stitch-wizard-finding-${finding.severity}`}
           data-finding-id={finding.id}
@@ -78,15 +87,6 @@
           {#if finding.evidence !== undefined}
             <code class="facetheory-stitch-wizard-finding-evidence">{finding.evidence}</code>
           {/if}
-          {@const evidence = resolveVerificationEvidence({
-            ...(finding.version === undefined ? {} : { version: finding.version }),
-            ...(finding.environment === undefined
-              ? {}
-              : { environment: finding.environment }),
-            ...(finding.notEstablished === undefined
-              ? {}
-              : { notEstablished: finding.notEstablished }),
-          })}
           {#if evidence.present}
             <div
               class="facetheory-stitch-wizard-finding-verification"
