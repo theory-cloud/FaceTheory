@@ -4,6 +4,12 @@ import type { PropType, VNode } from 'vue';
 import type { NavItem } from './nav-types.js';
 import { safeNavHref } from '../../stitch-shell/safe-nav-href.js';
 import {
+  NAV_ACTIVE_ARIA_CURRENT,
+  SKIP_LINK_CLASS_NAME,
+  SKIP_LINK_LABEL,
+  SKIP_LINK_TARGET_ID,
+} from '../../focus.js';
+import {
   renderDefaultSlot,
   renderPropContent,
   vnodeChildProp,
@@ -74,6 +80,9 @@ function renderNavItems(
               'a',
               {
                 href: safePath,
+                ...(active
+                  ? { 'aria-current': NAV_ACTIVE_ARIA_CURRENT }
+                  : {}),
                 onClick: (event: MouseEvent) => {
                   if (!onNavigate) return;
                   event.preventDefault();
@@ -375,6 +384,15 @@ export const Shell = defineComponent({
           },
         },
         [
+          h(
+            'a',
+            {
+              class: `${SKIP_LINK_CLASS_NAME} facetheory-rcp-visually-hidden`,
+              href: `#${SKIP_LINK_TARGET_ID}`,
+              'data-skip-link': 'true',
+            },
+            [SKIP_LINK_LABEL],
+          ),
           h(Sidebar, {
             nav: props.nav,
             collapsed: props.collapsed,
@@ -413,7 +431,9 @@ export const Shell = defineComponent({
               h(
                 'main',
                 {
+                  id: SKIP_LINK_TARGET_ID,
                   class: 'facetheory-stitch-shell-content',
+                  tabindex: '-1',
                   style: { padding: '0', overflow: 'auto', flex: 1 },
                 },
                 renderDefaultSlot(slots),

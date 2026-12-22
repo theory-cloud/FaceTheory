@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { NavItem } from './nav-types.js';
   import { safeNavHref } from '../../stitch-shell/safe-nav-href.js';
+  import { NAV_ACTIVE_ARIA_CURRENT } from '../../focus.js';
 
   let {
     items = [],
@@ -32,6 +33,7 @@
     {#if safePath}
       <a
         href={safePath}
+        aria-current={item.key === activeKey ? NAV_ACTIVE_ARIA_CURRENT : undefined}
         onclick={(event) => {
           if (!onNavigate) return;
           event.preventDefault();
