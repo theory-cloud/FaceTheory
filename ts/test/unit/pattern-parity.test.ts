@@ -91,7 +91,9 @@ async function renderSvelteComponent(
   const mod = (await import(pathToFileURL(target).href)) as {
     default: unknown;
   };
-  const rendered = renderSvelte(mod.default as never, { props });
+  const rendered = renderSvelte(mod.default as never, {
+    props: props as never,
+  });
   return rendered.body;
 }
 
@@ -205,7 +207,7 @@ test('G2 parity: the unknown async state never offers a retry', () => {
   assert.equal(unknown.status, 'unknown');
   assert.equal(unknown.retryAllowed, false, 'an unknown outcome must not offer a retry');
   assert.equal(unknown.reconcileRequired, true, 'an unknown outcome must ask for reconciliation');
-  assert.ok(unknown.announcement.length > 0);
+  assert.ok((unknown.announcement ?? '').length > 0);
 
   const error = normalizeAsyncViewState({ status: 'error' });
   assert.equal(error.retryAllowed, true, 'an error state keeps its retry');

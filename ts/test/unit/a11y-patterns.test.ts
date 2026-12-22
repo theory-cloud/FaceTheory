@@ -83,6 +83,7 @@ interface AxeResults {
 }
 
 interface AxeWindow extends Window {
+  eval: (code: string) => unknown;
   axe: {
     run: (
       context: Element | Document,
