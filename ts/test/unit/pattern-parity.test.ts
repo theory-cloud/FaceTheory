@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,13 +29,17 @@ import { renderToString } from 'vue/server-renderer';
 import {
   ActionStep as ReactActionStep,
   ComparisonTable as ReactComparisonTable,
+  DisclosurePanel as ReactDisclosurePanel,
   PreActionDisclosurePanel as ReactPreActionDisclosurePanel,
+  WizardReconciliationPlanPanel as ReactWizardReconciliationPlanPanel,
   WizardRecoveryStatusPanel as ReactWizardRecoveryStatusPanel,
 } from '../../src/react/stitch-admin/index.js';
 import { ConsentItem as ReactConsentItem } from '../../src/react/stitch-hosted-auth/index.js';
 import { ActionStep as VueActionStep } from '../../src/vue/stitch-admin/action-step.js';
 import { ComparisonTable as VueComparisonTable } from '../../src/vue/stitch-admin/comparison-table.js';
+import { DisclosurePanel as VueDisclosurePanel } from '../../src/vue/stitch-admin/audit-trail.js';
 import { PreActionDisclosurePanel as VuePreActionDisclosurePanel } from '../../src/vue/stitch-admin/pre-action-disclosure.js';
+import { WizardReconciliationPlanPanel as VueWizardReconciliationPlanPanel } from '../../src/vue/stitch-admin/wizard-reconciliation-plan.js';
 import { WizardRecoveryStatusPanel as VueWizardRecoveryStatusPanel } from '../../src/vue/stitch-admin/wizard.js';
 import { ConsentItem as VueConsentItem } from '../../src/vue/stitch-hosted-auth/consent.js';
 import {
@@ -52,6 +57,11 @@ import {
   resolveComparisonTable,
 } from '../../src/stitch-admin/comparison-types.js';
 import { DISCLOSURE_NOT_ESTABLISHED_LABEL } from '../../src/stitch-admin/pre-action-disclosure-types.js';
+import {
+  DISCLOSURE_ESTIMATE_SUBJECTS,
+  resolveDisclosureEstimates,
+  resolvePreActionDisclosure,
+} from '../../src/stitch-admin/pre-action-disclosure-types.js';
 import {
   CONSENT_GRANTED_LABEL,
   CONSENT_NOT_GRANTED_LABEL,
@@ -71,23 +81,59 @@ const svelteDir = path.resolve('.tmp-facetheory-pattern-parity');
 async function renderSvelteComponent(
   file: string,
   props: Record<string, unknown>,
+  directory = 'src/svelte/stitch-admin',
 ): Promise<string> {
-  const sourcePath = path.resolve('src/svelte/stitch-admin', file);
+  const sourcePath = path.resolve(directory, file);
   const source = await readFile(sourcePath, 'utf8');
+  const componentDir = path.dirname(sourcePath);
+  const suffix = `${process.pid}-${file.replace(/\.svelte$/, '')}`;
   const compiled = compile(source, {
     generate: 'server',
     filename: file,
   } as never);
   const dir = svelteDir;
   await mkdir(dir, { recursive: true });
-  const componentDir = path.dirname(sourcePath);
-  const code = compiled.js.code.replace(
-    /from\s+(['"])(\.{1,2}\/[^'"]+\.js)\1/g,
-    (full, quote: string, specifier: string) =>
-      `from ${quote}${pathToFileURL(path.resolve(componentDir, specifier).replace(/\.js$/, '.ts')).href}${quote}`,
-  );
-  const target = path.join(dir, `${file.replace(/\.svelte$/, '')}-${process.pid}.mjs`);
-  await writeFile(target, code, 'utf8');
+  const rewrite = (code: string): string =>
+    code
+      .replace(/(['"])(\.\/[A-Za-z0-9_-]+)\.svelte\1/g, '$1$2.mjs$1')
+      .replace(
+        /from\s+(['"])(\.{1,4}\/[^'"]+\.js)\1/g,
+        (full, quote: string, specifier: string) => {
+          const tsPath = path
+            .resolve(componentDir, specifier)
+            .replace(/\.js$/, '.ts');
+          return existsSync(tsPath)
+            ? `from ${quote}${pathToFileURL(tsPath).href}${quote}`
+            : (full as string);
+        },
+      );
+
+  // Sibling `.svelte` imports (e.g. WizardReconciliationPlanPanel →
+  // MetadataBadgeGroup) are compiled into the same temp dir so the component
+  // renders as a whole rather than failing to resolve under the temp dir.
+  const siblings = new Set<string>();
+  for (const match of source.matchAll(
+    /from\s+['"](\.\/[A-Za-z0-9_-]+\.svelte)['"]/g,
+  )) {
+    siblings.add(match[1] ?? '');
+  }
+  for (const sibling of siblings) {
+    if (sibling === '') continue;
+    const siblingPath = path.resolve(componentDir, sibling);
+    const siblingSource = await readFile(siblingPath, 'utf8');
+    const siblingCompiled = compile(siblingSource, {
+      generate: 'server',
+      filename: path.basename(siblingPath),
+    } as never);
+    await writeFile(
+      path.join(dir, path.basename(siblingPath).replace(/\.svelte$/, '.mjs')),
+      rewrite(siblingCompiled.js.code),
+      'utf8',
+    );
+  }
+
+  const target = path.join(dir, `${file.replace(/\.svelte$/, '')}-${suffix}.mjs`);
+  await writeFile(target, rewrite(compiled.js.code), 'utf8');
   const mod = (await import(pathToFileURL(target).href)) as {
     default: unknown;
   };
@@ -534,5 +580,378 @@ test('determinism: every adapter renders the same input byte-identically twice',
     table: comparison,
   });
   assert.equal(svelteOnce, svelteTwice, 'Svelte must render byte-identically twice');
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
+/* -------------------------------------------------------------------------- */
+/* G6 named panels: DisclosurePanel and WizardReconciliationPlanPanel         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The G6 estimates the round-0 Adversary found missing from the two panels the
+ * gap list named: `DisclosurePanel` (`audit-trail-types.ts`) and
+ * `WizardReconciliationPlanPanel` (`wizard-reconciliation-plan-types.ts`).
+ * Both now carry the same optional `cost` / `shared` / `reversibility` fields
+ * the pre-action composite does — the same `DisclosureEstimateSet`, resolved by
+ * the same `resolveDisclosureEstimates` — and both are exercised here in all
+ * three adapters.
+ */
+const namedPanelEstimates = {
+  cost: { kind: 'unknown' as const },
+  shared: {
+    kind: 'known' as const,
+    value: 'Nothing is shared with third parties.',
+  },
+  reversibility: {
+    kind: 'known' as const,
+    value: 'Reversible for 24 hours.',
+    detail: 'Undo from the audit trail.',
+    href: 'https://docs.example.com/reversible',
+  },
+};
+
+const namedPanelBase = {
+  panelId: 'parity-named-disclosure',
+  label: 'Before you continue',
+  expanded: true,
+  safetyPolicy: 'no-secret-or-production-like-data' as const,
+};
+
+const reconciliationPlanTotals = {
+  create: 0,
+  update: 0,
+  satisfied: 0,
+  conflict: 0,
+  blocked: 0,
+  external: 0,
+  noop: 0,
+};
+
+const reconciliationPlan = {
+  rows: [],
+  totals: reconciliationPlanTotals,
+  safetyPolicy: 'no-secret-or-production-like-data' as const,
+};
+
+function assertKnownEstimateBlock(
+  document: Document,
+  adapter: string,
+  surface: 'disclosure-panel' | 'reconciliation-plan',
+): void {
+  const block = document.querySelector('[data-disclosure-estimates="true"]');
+  assert.notEqual(block, null, `${adapter}: the estimates block must render`);
+  assert.equal(
+    block?.getAttribute('data-estimate-surface'),
+    surface,
+    `${adapter}: the estimates block must name the surface it renders on`,
+  );
+
+  const subjects = Array.from(
+    block?.querySelectorAll('[data-estimate-subject]') ?? [],
+  ).map((node) => node.getAttribute('data-estimate-subject'));
+  assert.deepEqual(
+    subjects,
+    ['cost', 'shared', 'reversibility'],
+    `${adapter}: every supplied estimate must render in the shared subject order`,
+  );
+
+  const cost = block?.querySelector('[data-estimate-subject="cost"]');
+  assert.equal(
+    cost?.getAttribute('data-estimate-known'),
+    'false',
+    `${adapter}: the unknown cost must be marked unknown`,
+  );
+  assert.ok(
+    cost?.textContent?.includes('not established'),
+    `${adapter}: an unknown estimate must say "not established"`,
+  );
+  assert.equal(
+    /(^|\D)0(\D|$)/.test(cost?.textContent ?? ''),
+    false,
+    `${adapter}: an unknown estimate must never read as a zero`,
+  );
+
+  const reversibility = block?.querySelector(
+    '[data-estimate-subject="reversibility"]',
+  );
+  assert.equal(
+    reversibility?.getAttribute('data-estimate-known'),
+    'true',
+    `${adapter}: a known estimate must be marked known`,
+  );
+  assert.ok(
+    reversibility?.textContent?.includes('Reversible for 24 hours.'),
+    `${adapter}: a known estimate must render its value`,
+  );
+  const link = reversibility?.querySelector('[data-estimate-href="true"]');
+  assert.equal(
+    link?.getAttribute('href'),
+    'https://docs.example.com/reversible',
+    `${adapter}: a safe estimate link must render as an anchor`,
+  );
+  assert.equal(
+    link?.getAttribute('rel'),
+    'noopener noreferrer',
+    `${adapter}: an estimate link must carry rel=noopener noreferrer`,
+  );
+  assert.equal(
+    link?.getAttribute('target'),
+    '_blank',
+    `${adapter}: an estimate link must open outside the current document`,
+  );
+}
+
+test('G6 named panels: DisclosurePanel renders cost/shared/reversibility in all three adapters', async () => {
+  const panel = { ...namedPanelBase, ...namedPanelEstimates };
+  const markup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactDisclosurePanel, { panel }),
+    ),
+    vue: await renderVue(() => vueH(VueDisclosurePanel, { panel })),
+    svelte: await renderSvelteComponent('DisclosurePanel.svelte', { panel }),
+  };
+
+  for (const [adapter, html] of Object.entries(markup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    assertKnownEstimateBlock(dom.window.document, adapter, 'disclosure-panel');
+  }
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
+test('G6 named panels: WizardReconciliationPlanPanel renders the same estimates in all three adapters', async () => {
+  const plan = { ...reconciliationPlan, ...namedPanelEstimates };
+  const markup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactWizardReconciliationPlanPanel, { plan }),
+    ),
+    vue: await renderVue(() => vueH(VueWizardReconciliationPlanPanel, { plan })),
+    svelte: await renderSvelteComponent('WizardReconciliationPlanPanel.svelte', {
+      plan,
+    }),
+  };
+
+  for (const [adapter, html] of Object.entries(markup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    assertKnownEstimateBlock(dom.window.document, adapter, 'reconciliation-plan');
+  }
+
+  // A panel-level estimate wins over the envelope, so a host can attach the
+  // disclosure without rebuilding the plan object — in every adapter.
+  const panelLevel = {
+    cost: { kind: 'unknown' as const },
+    shared: namedPanelEstimates.shared,
+    reversibility: namedPanelEstimates.reversibility,
+  };
+  const overrideMarkup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactWizardReconciliationPlanPanel, {
+        plan: reconciliationPlan,
+        ...panelLevel,
+      }),
+    ),
+    vue: await renderVue(() =>
+      vueH(VueWizardReconciliationPlanPanel, {
+        plan: reconciliationPlan,
+        ...panelLevel,
+      }),
+    ),
+    svelte: await renderSvelteComponent('WizardReconciliationPlanPanel.svelte', {
+      plan: reconciliationPlan,
+      ...panelLevel,
+    }),
+  };
+  for (const [adapter, html] of Object.entries(overrideMarkup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    assertKnownEstimateBlock(dom.window.document, adapter, 'reconciliation-plan');
+  }
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
+test('G6 control: omitting the estimate fields renders the pre-G6 panels unchanged', async () => {
+  // Backward-compatibility control. A caller written against the pre-G6 panels
+  // passes none of the new fields; nothing new may appear in the DOM, and the
+  // explicit-undefined form must be byte-identical to the omitted form.
+  const explicitUndefinedPanel = {
+    ...namedPanelBase,
+    cost: undefined,
+    shared: undefined,
+    reversibility: undefined,
+  };
+  const disclosureMarkup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactDisclosurePanel, { panel: namedPanelBase }),
+    ),
+    vue: await renderVue(() => vueH(VueDisclosurePanel, { panel: namedPanelBase })),
+    svelte: await renderSvelteComponent('DisclosurePanel.svelte', {
+      panel: namedPanelBase,
+    }),
+  };
+  const disclosureExplicitUndefined = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactDisclosurePanel, {
+        panel: explicitUndefinedPanel,
+      }),
+    ),
+    vue: await renderVue(() =>
+      vueH(VueDisclosurePanel, { panel: explicitUndefinedPanel }),
+    ),
+    svelte: await renderSvelteComponent('DisclosurePanel.svelte', {
+      panel: explicitUndefinedPanel,
+    }),
+  };
+
+  const planMarkup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactWizardReconciliationPlanPanel, {
+        plan: reconciliationPlan,
+      }),
+    ),
+    vue: await renderVue(() =>
+      vueH(VueWizardReconciliationPlanPanel, { plan: reconciliationPlan }),
+    ),
+    svelte: await renderSvelteComponent('WizardReconciliationPlanPanel.svelte', {
+      plan: reconciliationPlan,
+    }),
+  };
+  const planExplicitUndefined = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactWizardReconciliationPlanPanel, {
+        plan: reconciliationPlan,
+        cost: undefined,
+        shared: undefined,
+        reversibility: undefined,
+      }),
+    ),
+    vue: await renderVue(() =>
+      vueH(VueWizardReconciliationPlanPanel, {
+        plan: reconciliationPlan,
+        cost: undefined,
+        shared: undefined,
+        reversibility: undefined,
+      }),
+    ),
+    svelte: await renderSvelteComponent('WizardReconciliationPlanPanel.svelte', {
+      plan: reconciliationPlan,
+      cost: undefined,
+      shared: undefined,
+      reversibility: undefined,
+    }),
+  };
+
+  for (const [adapter, html] of Object.entries(disclosureMarkup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    assert.equal(
+      dom.window.document.querySelector('[data-disclosure-estimates]'),
+      null,
+      `${adapter}: DisclosurePanel without estimates must render no estimates block`,
+    );
+    assert.equal(
+      /not established/i.test(dom.window.document.body.textContent ?? ''),
+      false,
+      `${adapter}: DisclosurePanel without estimates must not claim anything is unknown`,
+    );
+    assert.equal(
+      html,
+      disclosureExplicitUndefined[
+        adapter as keyof typeof disclosureExplicitUndefined
+      ],
+      `${adapter}: omitted and explicitly-undefined estimates must render byte-identically`,
+    );
+  }
+  for (const [adapter, html] of Object.entries(planMarkup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    assert.equal(
+      dom.window.document.querySelector('[data-disclosure-estimates]'),
+      null,
+      `${adapter}: a plan without estimates must render no estimates block`,
+    );
+    assert.equal(
+      html,
+      planExplicitUndefined[adapter as keyof typeof planExplicitUndefined],
+      `${adapter}: omitted and explicitly-undefined plan estimates must render byte-identically`,
+    );
+  }
+  // The Svelte SSR fixtures additionally pin the no-estimate Svelte output
+  // byte-for-byte against the committed snapshots in
+  // `ts/test/fixtures/svelte-ssr/**`, so a regression to that render fails
+  // there too. (Svelte emits one hydration anchor comment for the empty
+  // estimates block; the snapshots record exactly that and nothing else.)
+  await rm(svelteDir, { recursive: true, force: true });
+});
+
+test('G6 one source of truth: every surface resolves estimates through the same resolver', () => {
+  assert.deepEqual(
+    [...DISCLOSURE_ESTIMATE_SUBJECTS],
+    ['cost', 'shared', 'reversibility'],
+    'the shared subject list is the render order every surface uses',
+  );
+
+  const resolved = resolveDisclosureEstimates(namedPanelEstimates);
+  assert.deepEqual(
+    resolved.map((estimate) => estimate.subject),
+    ['cost', 'shared', 'reversibility'],
+  );
+  assert.equal(resolved[0]?.unknown, true);
+  assert.equal(resolved[0]?.value, DISCLOSURE_NOT_ESTABLISHED_LABEL);
+  assert.equal(resolved[2]?.href, 'https://docs.example.com/reversible');
+  assert.equal(resolved[2]?.hrefLabel, 'Details');
+
+  // The composite delegates to the same resolver rather than formatting a
+  // second time.
+  const composite = resolvePreActionDisclosure({
+    changes: ['A new S3 assets bucket is created'],
+    ...namedPanelEstimates,
+  });
+  assert.deepEqual(
+    composite.estimates,
+    resolved,
+    'the composite must resolve estimates exactly as the named panels do',
+  );
+
+  // An empty known value is treated as unknown everywhere, so a blank can never
+  // look like a zero.
+  const blank = resolveDisclosureEstimates({
+    cost: { kind: 'known', value: '   ' },
+  });
+  assert.equal(blank[0]?.unknown, true);
+  assert.equal(blank[0]?.value, DISCLOSURE_NOT_ESTABLISHED_LABEL);
+
+  // An estimate the host did not supply resolves to nothing at all.
+  assert.deepEqual(resolveDisclosureEstimates({}), []);
+});
+
+test('G6 link safety: an unsafe estimate href never reaches an anchor in any adapter', async () => {
+  const panel = {
+    ...namedPanelBase,
+    cost: {
+      kind: 'known' as const,
+      value: 'No new charge.',
+      href: 'javascript:alert(1)',
+    },
+  };
+  const markup = {
+    react: renderToStaticMarkup(
+      React.createElement(ReactDisclosurePanel, { panel }),
+    ),
+    vue: await renderVue(() => vueH(VueDisclosurePanel, { panel })),
+    svelte: await renderSvelteComponent('DisclosurePanel.svelte', { panel }),
+  };
+  for (const [adapter, html] of Object.entries(markup)) {
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+    assert.equal(
+      dom.window.document.querySelector('[data-estimate-href]'),
+      null,
+      `${adapter}: an unsafe scheme must never render as an anchor`,
+    );
+    assert.equal(
+      html.includes('javascript:'),
+      false,
+      `${adapter}: the unsafe scheme must not survive into the markup`,
+    );
+    assert.ok(
+      dom.window.document.body.textContent?.includes('No new charge.'),
+      `${adapter}: the estimate itself still renders`,
+    );
+  }
   await rm(svelteDir, { recursive: true, force: true });
 });
