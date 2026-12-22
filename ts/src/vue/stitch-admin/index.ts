@@ -202,6 +202,9 @@ export {
 } from './wizard-editable-token-input.js';
 
 export { ActionStep } from './action-step.js';
+export { ComparisonTable } from './comparison-table.js';
+export { PreActionDisclosurePanel } from './pre-action-disclosure.js';
+export type { PreActionDisclosurePanelProps } from './pre-action-disclosure.js';
 export type {
   ActionStepExitProp,
   ActionStepForwardProp,

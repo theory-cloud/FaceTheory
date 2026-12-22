@@ -20,6 +20,7 @@ export type {
   WizardProgressState,
   WizardReconcileEntry,
   WizardReconcileSummary,
+  WizardLeavingBehavior,
   WizardRecoveryState,
   WizardRecoveryStatus,
   WizardResumeTokenReference,
@@ -27,6 +28,7 @@ export type {
   WizardStep,
   WizardStepStatus,
 } from './wizard-types.js';
+export { WIZARD_LEAVING_BEHAVIOR_LABELS } from './wizard-types.js';
 
 export type {
   WizardDiffList,
@@ -102,6 +104,12 @@ export type {
   WizardEditableTokenInputValidationResult,
 } from './wizard-editable-token-input-types.js';
 
+export {
+  appendOperatorGuardContext,
+  resolveOperatorGuardView,
+} from './operator-visibility-types.js';
+export type { OperatorGuardView, OperatorHelpRoute } from './operator-visibility-types.js';
+
 export type {
   AuthorityState,
   ConfidenceLevel,
@@ -124,3 +132,72 @@ export type {
   VisibilityMatrixEntity,
   VisibilityMatrixRow,
 } from './operator-visibility-types.js';
+
+export {
+  resolveBlockedActionDescriptor,
+  BLOCKED_ACTION_DEFAULT_REASON,
+  BLOCKED_ACTION_REASON_ID_PREFIX,
+} from '../responsive-primitives/index.js';
+export type {
+  BlockedActionDescriptor,
+  BlockedActionInput,
+  BlockedActionReason,
+} from '../responsive-primitives/index.js';
+
+export type {
+  ActionStep,
+  ActionStepExit,
+  ActionStepForwardAction,
+  ActionStepIds,
+  ActionStepInspection,
+} from './action-step-types.js';
+export {
+  resolveActionStepIds,
+  stableActionStepSuffix,
+} from './action-step-types.js';
+
+export type {
+  ComparisonCell,
+  ComparisonColumn,
+  ComparisonRow,
+  ComparisonTable,
+  ResolvedComparisonCell,
+  ResolvedComparisonRow,
+  ResolvedComparisonTable,
+} from './comparison-types.js';
+export {
+  COMPARISON_UNKNOWN_LABEL,
+  comparisonTableTextEquivalent,
+  resolveComparisonTable,
+} from './comparison-types.js';
+
+export type {
+  DisclosureEstimate,
+  DisclosureSubject,
+  PreActionDisclosure,
+  PreActionDisclosureIds,
+  PreActionDisclosurePanelProps,
+  ResolvedDisclosureEstimate,
+  ResolvedPreActionDisclosure,
+} from './pre-action-disclosure-types.js';
+export {
+  DISCLOSURE_NOT_ESTABLISHED_LABEL,
+  DISCLOSURE_SECTION_LABELS,
+  resolveDisclosureEstimate,
+  resolvePreActionDisclosure,
+  resolvePreActionDisclosureIds,
+} from './pre-action-disclosure-types.js';
+
+export type { CopyOutcome, CopyableCodeIds } from './copyable-code-types.js';
+export {
+  COPY_FAILED_MESSAGE,
+  COPY_FALLBACK_CLASS,
+  COPY_FALLBACK_LABEL,
+  COPY_IDLE_OUTCOME,
+  COPY_STATUS_REGION_CLASS,
+  COPY_SUCCESS_MESSAGE,
+  copyFailedOutcome,
+  copySucceededOutcome,
+  resolveCopyableCodeIds,
+  writeTextToClipboard,
+} from './copyable-code-types.js';

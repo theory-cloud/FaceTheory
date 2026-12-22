@@ -1,4 +1,6 @@
 export { default as ActionStep } from './ActionStep.svelte';
+export { default as ComparisonTable } from './ComparisonTable.svelte';
+export { default as PreActionDisclosurePanel } from './PreActionDisclosure.svelte';
 
 export { default as DataTable } from './DataTable.svelte';
 

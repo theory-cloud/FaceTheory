@@ -227,6 +227,40 @@ export {
 } from './wizard-editable-token-input.js';
 
 export { ActionStep, type ActionStepProps } from './action-step.js';
+export { ComparisonTable, type ComparisonTableProps } from './comparison-table.js';
+export {
+  COMPARISON_UNKNOWN_LABEL,
+  comparisonTableTextEquivalent,
+  resolveComparisonTable,
+} from '../../stitch-admin/comparison-types.js';
+export type {
+  ComparisonCell,
+  ComparisonColumn,
+  ComparisonRow,
+  ComparisonTable as ComparisonTableData,
+  ResolvedComparisonCell,
+  ResolvedComparisonRow,
+  ResolvedComparisonTable,
+} from '../../stitch-admin/comparison-types.js';
+export {
+  PreActionDisclosurePanel,
+  type PreActionDisclosurePanelProps as ReactPreActionDisclosurePanelProps,
+} from './pre-action-disclosure.js';
+export {
+  DISCLOSURE_NOT_ESTABLISHED_LABEL,
+  DISCLOSURE_SECTION_LABELS,
+  resolveDisclosureEstimate,
+  resolvePreActionDisclosure,
+  resolvePreActionDisclosureIds,
+} from '../../stitch-admin/pre-action-disclosure-types.js';
+export type {
+  DisclosureEstimate,
+  PreActionDisclosure,
+  PreActionDisclosureIds,
+  PreActionDisclosurePanelProps,
+  ResolvedDisclosureEstimate,
+  ResolvedPreActionDisclosure,
+} from '../../stitch-admin/pre-action-disclosure-types.js';
 export type {
   ActionStepExit,
   ActionStepForwardAction,

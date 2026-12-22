@@ -201,6 +201,24 @@ export interface ActionStepProps {
   class?: string;
 }
 
+export interface ComparisonTableProps {
+  table: import('../../stitch-admin/comparison-types.js').ComparisonTable;
+  textEquivalent?: unknown;
+  class?: string;
+}
+
+export interface PreActionDisclosurePanelProps {
+  panelId: string;
+  label?: unknown;
+  description?: unknown;
+  expanded: boolean;
+  disclosure: import('../../stitch-admin/pre-action-disclosure-types.js').PreActionDisclosure;
+  safetyPolicy: import('../../stitch-admin/wizard-types.js').WizardSafetyPolicy;
+  acknowledged?: boolean;
+  onToggle?: () => void;
+  action?: unknown;
+}
+
 export interface DestructiveConfirmProps {
   title: unknown;
   description?: unknown;
@@ -262,6 +280,8 @@ export declare const FormSection: Component<FormSectionProps>;
 export declare const SplitForm: Component<SplitFormProps>;
 export declare const StatusTag: Component<StatusTagProps>;
 export declare const ActionStep: Component<ActionStepProps>;
+export declare const PreActionDisclosurePanel: Component<PreActionDisclosurePanelProps>;
+export declare const ComparisonTable: Component<ComparisonTableProps>;
 export declare const DestructiveConfirm: Component<DestructiveConfirmProps>;
 export declare const Tabs: Component<TabsProps>;
 export declare const FilterChip: Component<FilterChipProps>;
