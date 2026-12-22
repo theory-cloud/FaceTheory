@@ -1,23 +1,16 @@
-const SAFE_HREF_BASE = 'https://facetheory.invalid';
+import { resolveSafeHref } from '../safe-href.js';
 
 /**
  * Normalizes clickable metadata hrefs to the schemes browsers can navigate to
- * without executing script. Relative URLs resolve against an inert HTTPS base;
- * `javascript:`, `data:`, and malformed values are omitted.
+ * without executing script.
+ *
+ * The policy itself lives in `../safe-href.ts` so stitch-admin, stitch-shell and
+ * the Svelte components cannot drift apart on it. That module decodes character
+ * references before deciding, because the browser does: `&#106;avascript:…`
+ * reaches the DOM as a script URL even though the raw string looks relative.
  */
 export function safeMetadataHref(
   href: string | null | undefined,
 ): string | undefined {
-  const value = String(href ?? '').trim();
-  if (!value) return undefined;
-
-  try {
-    const parsed = new URL(value, SAFE_HREF_BASE);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return undefined;
-    }
-    return value;
-  } catch {
-    return undefined;
-  }
+  return resolveSafeHref(href);
 }

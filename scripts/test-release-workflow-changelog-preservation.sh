@@ -169,6 +169,48 @@ for workflow in .github/workflows/prerelease.yml .github/workflows/release.yml; 
   fi
 done
 
+# --- negative census over the release postcondition verifiers --------------
+# THE-4109 / FT3894-ADV-4: the same census is machine-enforced over the two
+# postcondition verifiers, not only over the workflows. A merged release PR is
+# found by release-please's own label plus the version its merge commit records;
+# the search path and the title are not facts about a release, so their
+# reappearance in a lane that decides a release fails the census by name.
+#
+# `gh pr list --state open --base <branch> --head <release-branch> --json number`
+# stays allowed: it names an OPEN pull request by its head ref and reads only its
+# number — no search, no title, nothing about a merged release.
+release_forbidden_lookup() {
+  local file="$1"
+
+  grep -Eq -- '--search|in:title|select\(\.title' "${file}" && return 0
+  grep -Eq 'gh pr list[^|]*--state (merged|closed)' "${file}" && return 0
+  grep -Eq 'gh pr list[^|]*--json [^|]*title' "${file}" && return 0
+  return 1
+}
+
+for verifier in scripts/verify-release-pr-postcondition.sh scripts/verify-release-publish-postcondition.sh; do
+  if release_forbidden_lookup "${verifier}"; then
+    grep -En -- '--search|in:title|select\(\.title|--state (merged|closed)' "${verifier}" >&2 || true
+    fail "${verifier} must not look a release pull request up through the search path or by title"
+  fi
+done
+
+# Failing-first control: the census is exercised against a planted forbidden
+# construct, so a census that could never fire would fail this test.
+planted_dir="$(mktemp -d)"
+planted_search="${planted_dir}/planted-search.sh"
+planted_title="${planted_dir}/planted-title.sh"
+printf '%s\n' 'gh pr list --state merged --search "release" --json number,title' >"${planted_search}"
+printf '%s\n' "gh pr list --label 'autorelease: tagged' --json number,title --jq 'map(select(.title == env.EXPECTED_TITLE)) | .[0].number'" >"${planted_title}"
+if ! release_forbidden_lookup "${planted_search}"; then
+  fail "the release census must catch a planted search-lookup construct"
+fi
+if ! release_forbidden_lookup "${planted_title}"; then
+  fail "the release census must catch a planted title-lookup construct"
+fi
+rm -f "${planted_search}" "${planted_title}"
+rmdir "${planted_dir}" 2>/dev/null || true
+
 grep -Fq 'Resolve draft release metadata' .github/workflows/release.yml ||
   fail "release.yml must resolve hidden draft release metadata before repo checkout"
 

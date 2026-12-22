@@ -15,6 +15,8 @@ import type {
 import {
   canonicalizeWizardReconciliationPlanKind,
 } from '../../stitch-admin/wizard-reconciliation-plan-types.js';
+import { resolveDisclosureEstimates } from '../../stitch-admin/pre-action-disclosure-types.js';
+import type { DisclosureEstimate } from '../../stitch-admin/pre-action-disclosure-types.js';
 import type { WizardSafetyPolicy } from '../../stitch-admin/wizard-types.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
 
@@ -111,6 +113,18 @@ export interface WizardReconciliationPlanPanelProps {
   plan: WizardReconciliationPlan;
   emptyLabel?: React.ReactNode;
   /**
+   * Optional cost / shared / reversibility estimates (pattern G6). These are
+   * the same `DisclosureEstimate` fields the plan envelope carries
+   * (`plan.cost` …); a panel-level value wins over the envelope, so hosts can
+   * attach the disclosure without rebuilding the plan object. Resolved through
+   * the shared `resolveDisclosureEstimates`: `{ kind: 'unknown' }` renders the
+   * not-established label, never a zero. Omitting all three renders the panel
+   * byte-identically to the pre-G6 panel.
+   */
+  cost?: DisclosureEstimate | undefined;
+  shared?: DisclosureEstimate | undefined;
+  reversibility?: DisclosureEstimate | undefined;
+  /**
    * Optional caller-supplied callback fired when a row's toggle button is
    * activated. Hosts wire this to their state so the next render updates
    * `row.expanded`. The primitive itself never toggles state.
@@ -140,7 +154,16 @@ export function WizardReconciliationPlanPanel(
     plan,
     emptyLabel = 'No plan rows.',
     onToggleRow,
+    cost,
+    shared,
+    reversibility,
   } = props;
+
+  const estimates = resolveDisclosureEstimates({
+    cost: cost ?? plan.cost,
+    shared: shared ?? plan.shared,
+    reversibility: reversibility ?? plan.reversibility,
+  });
 
   return h(
     'section',
@@ -193,6 +216,60 @@ export function WizardReconciliationPlanPanel(
       ),
       renderCounts(plan.totals),
     ),
+    estimates.length === 0
+      ? null
+      : h(
+          'div',
+          {
+            className: 'facetheory-stitch-disclosure-estimates',
+            'data-disclosure-estimates': 'true',
+            'data-estimate-surface': 'reconciliation-plan',
+            'data-has-unknown-estimate': estimates.some(
+              (estimate) => estimate.unknown,
+            )
+              ? 'true'
+              : 'false',
+            style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+          },
+          estimates.map((estimate) =>
+            h(
+              'p',
+              {
+                key: estimate.subject,
+                className: 'facetheory-stitch-disclosure-estimate',
+                'data-estimate-subject': estimate.subject,
+                'data-estimate-known': estimate.unknown ? 'false' : 'true',
+                style: { margin: 0, fontSize: '13px' },
+              },
+              [
+                h('strong', { key: 'label' }, `${estimate.label}: `),
+                h('span', { key: 'value' }, estimate.value),
+                estimate.href === undefined
+                  ? null
+                  : h(
+                      'a',
+                      {
+                        key: 'href',
+                        href: estimate.href,
+                        className: 'facetheory-stitch-disclosure-estimate-link',
+                        'data-estimate-href': 'true',
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        style: { marginLeft: '6px' },
+                      },
+                      estimate.hrefLabel ?? '',
+                    ),
+                estimate.detail === undefined
+                  ? null
+                  : h(
+                      'span',
+                      { key: 'detail', style: { opacity: 0.9 } },
+                      ` — ${estimate.detail}`,
+                    ),
+              ],
+            ),
+          ),
+        ),
     plan.rows.length > 0
       ? h(
           'ul',

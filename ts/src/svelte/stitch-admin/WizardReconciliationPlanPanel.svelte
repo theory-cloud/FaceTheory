@@ -6,6 +6,8 @@
     WizardReconciliationPlanRow,
   } from './types.js';
   import MetadataBadgeGroup from './MetadataBadgeGroup.svelte';
+  import { resolveDisclosureEstimates } from '../../stitch-admin/pre-action-disclosure-types.js';
+  import type { DisclosureEstimate } from '../../stitch-admin/pre-action-disclosure-types.js';
 
   let {
     title = 'Reconciliation plan',
@@ -13,13 +15,28 @@
     plan,
     emptyLabel = 'No plan rows.',
     onToggleRow = undefined,
+    cost = undefined,
+    shared = undefined,
+    reversibility = undefined,
   }: {
     title?: unknown;
     description?: unknown;
     plan?: WizardReconciliationPlan;
     emptyLabel?: unknown;
     onToggleRow?: ((rowKey: string, nextExpanded: boolean) => void) | undefined;
+    /** Pattern G6 estimates; same fields as `plan.cost` …; panel-level wins. */
+    cost?: DisclosureEstimate | undefined;
+    shared?: DisclosureEstimate | undefined;
+    reversibility?: DisclosureEstimate | undefined;
   } = $props();
+
+  const estimates = $derived(
+    resolveDisclosureEstimates({
+      cost: cost ?? plan?.cost,
+      shared: shared ?? plan?.shared,
+      reversibility: reversibility ?? plan?.reversibility,
+    }),
+  );
 
   const REDACTED_MARKER = '[redacted]';
 
@@ -90,6 +107,38 @@
       {/each}
     </div>
   </header>
+  {#if estimates.length > 0}
+    <div
+      class="facetheory-stitch-disclosure-estimates"
+      data-disclosure-estimates="true"
+      data-estimate-surface="reconciliation-plan"
+      data-has-unknown-estimate={estimates.some((estimate) => estimate.unknown)
+        ? 'true'
+        : 'false'}
+    >
+      {#each estimates as estimate (estimate.subject)}
+        <p
+          class="facetheory-stitch-disclosure-estimate"
+          data-estimate-subject={estimate.subject}
+          data-estimate-known={estimate.unknown ? 'false' : 'true'}
+        >
+          <strong>{estimate.label}: </strong><span>{estimate.value}</span>
+          {#if estimate.href !== undefined}
+            <a
+              href={estimate.href}
+              class="facetheory-stitch-disclosure-estimate-link"
+              data-estimate-href="true"
+              target="_blank"
+              rel="noopener noreferrer">{estimate.hrefLabel ?? ''}</a
+            >
+          {/if}
+          {#if estimate.detail !== undefined}
+            <span> — {estimate.detail}</span>
+          {/if}
+        </p>
+      {/each}
+    </div>
+  {/if}
   {#if plan.rows.length > 0}
     <ul role="list">
       {#each plan.rows as row (row.key)}

@@ -84,7 +84,10 @@ test('stitch-hosted-auth shared core contract resolves deterministic values', ()
     authConsentItemBackground(false),
     AUTH_SURFACE_CONTAINER_LOWEST_BACKGROUND,
   );
-  assert.equal(authConsentItemOpacity(true), 0.7);
+  // Pattern G7 raised the granted-row opacity from 0.7 (which composited the
+  // 12px on-surface-variant text to ~3.87:1, below the AA 4.5:1 floor) to
+  // 0.85 (~5.67:1). See test/unit/a11y-contrast.test.ts.
+  assert.equal(authConsentItemOpacity(true), 0.85);
   assert.equal(authConsentItemOpacity(false), 1);
   assert.equal(authStateRole('warning'), 'alert');
   assert.equal(authStateRole('success'), undefined);

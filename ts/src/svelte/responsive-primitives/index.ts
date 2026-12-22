@@ -7,6 +7,7 @@ export { default as Spinner } from './Spinner.svelte';
 
 export type {
   AsyncViewStateStatus,
+  BlockedActionReason,
   ButtonSize,
   ButtonVariant,
   LoadingPlacement,

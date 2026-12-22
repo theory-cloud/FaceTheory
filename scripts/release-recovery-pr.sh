@@ -25,7 +25,10 @@
 #
 # A pull request that fails any of 1-4 is refused by name, because resetting the
 # label of a pull request whose merge commit this tree cannot prove is exactly
-# the kind of unproven state the lane exists to stop. When no merged pull request
+# the kind of unproven state the lane exists to stop. The same rule holds for
+# every OTHER candidate in the ambiguity check: when a candidate's merge commit
+# or its manifest/VERSION cannot be read, the lane refuses instead of silently
+# treating that candidate as a non-match. When no merged pull request
 # on the branch carries the label at all, the script prints nothing and exits 0:
 # the caller decides what that means for the version it is recovering.
 #
@@ -105,6 +108,7 @@ trap cleanup EXIT
 # fact the lane needs. The loop ends when a page is short, so this costs one
 # request in the ordinary case.
 page=1
+window_exhausted="0"
 while [[ "${page}" -le "${max_pages}" ]]; do
   out="${list_dir}/page-${page}.json"
   if ! "${gh_bin}" api \
@@ -124,8 +128,18 @@ PY
   if [[ "${count}" -lt "${per_page}" ]]; then
     break
   fi
+  if [[ "${page}" -eq "${max_pages}" ]]; then
+    # Every page in the window came back full: there may be more closed pull
+    # requests than the ${max_pages} x ${per_page} most-recently-updated window
+    # holds, so the oldest matching release PR may be outside it.
+    window_exhausted="1"
+  fi
   page=$((page + 1))
 done
+
+if [[ "${window_exhausted}" == "1" ]]; then
+  fail "the closed pull request window for ${branch} is exhausted: ${max_pages} pages of ${per_page} most-recently-updated closed pull requests all came back full, so a merged release pull request older than the $((max_pages * per_page)) most recently updated ones cannot be seen; re-run with --max-pages higher than ${max_pages}"
+fi
 
 selection="$(LABEL="${label}" LIST_DIR="${list_dir}" python3 - <<'PY'
 import json
@@ -150,8 +164,8 @@ if not candidates:
     raise SystemExit(0)
 
 candidates.sort(key=lambda pull: (pull.get("merged_at") or "", pull.get("number") or 0), reverse=True)
-chosen = candidates[0]
-print(int(chosen["number"]), chosen.get("merge_commit_sha") or "")
+for pull in candidates:
+    print(int(pull["number"]), pull.get("merge_commit_sha") or "")
 PY
 )" || fail "could not select a merged pull request from the closed ${branch} list"
 
@@ -159,9 +173,22 @@ if [[ -z "${selection}" ]]; then
   exit 0
 fi
 
+# Every merged pull request carrying the label, newest first. The newest one is
+# the candidate the lane has always read; the rest are kept so the lane can
+# refuse rather than silently pick when a SECOND merged release pull request
+# records the same version (FT3894-ADV-2).
+candidate_numbers=()
+candidate_shas=()
+while read -r candidate_number candidate_sha; do
+  [[ -n "${candidate_number}" ]] || continue
+  candidate_numbers+=("${candidate_number}")
+  candidate_shas+=("${candidate_sha}")
+done <<<"${selection}"
+
 # `read` rather than `mapfile`: the release lanes run this on bash 5, and a
 # producing host may hand it bash 3.2, where `mapfile` does not exist.
-read -r pr_number merge_commit_sha <<<"${selection}"
+pr_number="${candidate_numbers[0]}"
+merge_commit_sha="${candidate_shas[0]}"
 
 if [[ ! "${pr_number}" =~ ^[0-9]+$ ]]; then
   fail "the closed pull request list for ${branch} did not yield a pull request number"
@@ -175,8 +202,9 @@ fi
 
 git_show_version() {
   local path="$1"
+  local commit="${2:-${merge_commit_sha}}"
 
-  git show "${merge_commit_sha}:${path}" 2>/dev/null
+  git show "${commit}:${path}" 2>/dev/null
 }
 
 manifest_text="$(git_show_version "${manifest}")" \
@@ -210,6 +238,63 @@ PY
 )"
 if [[ "${recorded_version_file}" != "${version}" ]]; then
   fail "merged PR #${pr_number} (label ${label}) merge commit ${merge_commit_sha} records VERSION ${recorded_version_file:-<empty>}, not ${version}"
+fi
+
+# --- ambiguity (FT3894-ADV-2) ----------------------------------------------
+# A SECOND merged pull request carrying the label that also records this version
+# makes the recovery target ambiguous. Picking the newest one would let the lane
+# hang a release tag on a guess, so refuse and name every candidate instead.
+matching_prs=("${pr_number}")
+candidate_index=1
+while [[ "${candidate_index}" -lt "${#candidate_numbers[@]}" ]]; do
+  other_number="${candidate_numbers[${candidate_index}]}"
+  other_sha="${candidate_shas[${candidate_index}]}"
+  candidate_index=$((candidate_index + 1))
+  # Every fact needed to decide whether this candidate ALSO records the version
+  # is read, or the lane refuses by name. A fact this lane cannot read is never
+  # read as absence: skipping an unreadable candidate would let the lane
+  # conclude "only one pull request records this version" when it simply could
+  # not see the other one, which is how an ambiguous recovery becomes a guessed
+  # one (ADV-FT703-R0-F8).
+  if [[ ! "${other_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+    fail "merged pull request #${other_number} carrying label ${label} reports merge commit ${other_sha:-<empty>}, which is not an immutable commit, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
+  fi
+  if ! git cat-file -e "${other_sha}^{commit}" 2>/dev/null; then
+    fail "merged pull request #${other_number} carrying label ${label} reports merge commit ${other_sha}, which is not in this checkout, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
+  fi
+  other_manifest="$(git_show_version "${manifest}" "${other_sha}")" \
+    || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has no readable ${manifest}, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
+  other_manifest_version="$(MANIFEST_TEXT="${other_manifest}" python3 - <<'PY'
+import json
+import os
+
+try:
+    data = json.loads(os.environ["MANIFEST_TEXT"])
+except json.JSONDecodeError:
+    raise SystemExit(1)
+print(str(data.get(".", "")).strip())
+PY
+)" || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has an unreadable ${manifest}, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
+  other_version_text="$(git_show_version VERSION "${other_sha}")" \
+    || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has no readable VERSION, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
+  other_version="$(VERSION_TEXT="${other_version_text}" python3 - <<'PY'
+import os
+
+line = os.environ["VERSION_TEXT"].splitlines()[0] if os.environ["VERSION_TEXT"] else ""
+print(line.split("#", 1)[0].strip())
+PY
+)" || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has an unreadable VERSION, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
+  if [[ "${other_manifest_version}" == "${version}" && "${other_version}" == "${version}" ]]; then
+    matching_prs+=("${other_number}")
+  fi
+done
+
+if [[ "${#matching_prs[@]}" -gt 1 ]]; then
+  joined=""
+  for matching in "${matching_prs[@]}"; do
+    joined="${joined:+${joined}, }#${matching}"
+  done
+  fail "more than one merged pull request carrying label ${label} records version ${version} (${joined}); refusing to reset a label on an ambiguous candidate"
 fi
 
 printf '%s\n' "${pr_number}"

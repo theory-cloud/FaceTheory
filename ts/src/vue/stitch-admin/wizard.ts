@@ -1,3 +1,7 @@
+import {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from '../../stitch-admin/evidence-types.js';
 /**
  * Vue parity backfill for the THE-1458 wizard primitive family. Mirrors the
  * React adapter's class names, data-* attributes, ARIA wiring, role markers,
@@ -36,6 +40,11 @@ import type {
   WizardStep,
   WizardStepStatus,
 } from '../../stitch-admin/wizard-types.js';
+import {
+  resolveCapabilityReviewDetails,
+  WIZARD_LEAVING_BEHAVIOR_LABELS,
+} from '../../stitch-admin/wizard-types.js';
+import { safeNavHref } from '../../stitch-shell/safe-nav-href.js';
 import type { OperatorEmptyStateIntent } from '../../stitch-admin/operator-visibility-types.js';
 import { renderPropContent, vnodeChildProp } from '../stitch-common.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
@@ -107,6 +116,8 @@ const ENABLEMENT_LABEL: Record<WizardEnablementItemStatus, string> = {
 };
 
 const RECOVERY_LABEL: Record<WizardRecoveryState, string> = {
+  unsaved: 'Not saved yet',
+  'in-flight': 'Work in progress',
   fresh: 'Fresh session',
   resumable: 'Resumable',
   expired: 'Expired',
@@ -117,6 +128,7 @@ const RECOVERY_LABEL: Record<WizardRecoveryState, string> = {
 const EMPTY_INTENT_LABEL: Record<OperatorEmptyStateIntent, string> = {
   'no-data': 'No data',
   'not-authorized': 'Not authorized',
+  'not-verified': 'Not verified',
   'not-configured': 'Not configured',
   'filtered-empty': 'No matching results',
   loading: 'Loading',
@@ -451,9 +463,63 @@ function renderFinding(finding: WizardFinding): VNodeChild {
             finding.evidence,
           )
         : null,
+      renderFindingEvidence(finding),
       finding.metadata !== undefined
         ? h(MetadataBadgeGroup, { metadata: finding.metadata })
         : null,
+    ],
+  );
+}
+
+function renderFindingEvidence(finding: WizardFinding): VNodeChild {
+  const evidence = resolveVerificationEvidence({
+    ...(finding.version === undefined ? {} : { version: finding.version }),
+    ...(finding.environment === undefined
+      ? {}
+      : { environment: finding.environment }),
+    ...(finding.notEstablished === undefined
+      ? {}
+      : { notEstablished: finding.notEstablished }),
+  });
+  if (!evidence.present) return null;
+  return h(
+    'div',
+    {
+      class: 'facetheory-stitch-wizard-finding-verification',
+      'data-not-established-count': String(evidence.notEstablished.length),
+    },
+    [
+      ...evidence.rows.map((row) =>
+        h(
+          'p',
+          {
+            class: 'facetheory-stitch-wizard-finding-verification-row',
+            'data-evidence-key': row.key,
+            key: row.key,
+          },
+          `${row.label}: ${row.value}`,
+        ),
+      ),
+      evidence.notEstablished.length === 0
+        ? null
+        : h(
+            'div',
+            {
+              class: 'facetheory-stitch-wizard-finding-not-established',
+              'data-not-established': 'true',
+              key: 'not-established',
+            },
+            [
+              h('span', { key: 'label' }, VERIFICATION_EVIDENCE_LABELS.notEstablished),
+              h(
+                'ul',
+                { key: 'list' },
+                evidence.notEstablished.map((entry, index) =>
+                  h('li', { key: `${index}-${entry}` }, entry),
+                ),
+              ),
+            ],
+          ),
     ],
   );
 }
@@ -648,6 +714,7 @@ function renderCapability(capability: WizardCapability): VNodeChild {
             : capability.detail !== undefined
               ? h('span', null, renderPropContent(capability.detail as VNodeChild))
               : null,
+        renderCapabilityDetails(capability),
       ]),
       renderChip(
         `facetheory-stitch-wizard-capability-intent facetheory-stitch-wizard-capability-intent-${capability.intent}`,
@@ -655,6 +722,38 @@ function renderCapability(capability: WizardCapability): VNodeChild {
         INTENT_LABEL[capability.intent],
       ),
     ],
+  );
+}
+
+/**
+ * Consent-review rows for a capability (pattern G7) — the same six fields the
+ * consent screen renders, omitted when the host does not supply them.
+ */
+function renderCapabilityDetails(capability: WizardCapability): VNodeChild {
+  const details = resolveCapabilityReviewDetails(capability);
+  if (details.length === 0) return null;
+  return h(
+    'dl',
+    { class: 'facetheory-stitch-wizard-capability-details' },
+    details.map((detail) => {
+      const href = detail.href === undefined ? undefined : safeNavHref(detail.href);
+      return h(
+        'div',
+        {
+          key: detail.key,
+          class: 'facetheory-stitch-wizard-capability-detail',
+          'data-consent-detail': detail.key,
+        },
+        [
+          h('dt', null, detail.label),
+          h(
+            'dd',
+            null,
+            href === undefined ? detail.value : h('a', { href }, detail.value),
+          ),
+        ],
+      );
+    }),
   );
 }
 
@@ -766,6 +865,7 @@ export const WizardRecoveryStatusPanel = defineComponent({
     title: vnodeChildProp,
     status: { type: Object as PropType<WizardRecoveryStatus>, required: true },
     actions: vnodeChildProp,
+    emptyLabel: vnodeChildProp,
   },
   setup(props, { slots }) {
     return () => {
@@ -773,14 +873,29 @@ export const WizardRecoveryStatusPanel = defineComponent({
       const title = props.title !== undefined
         ? renderPropContent(props.title)
         : ['Wizard recovery'];
-      const role = status.state === 'failed' ? 'alert' : 'status';
+      const role =
+        status.state === 'failed' || status.state === 'unknown'
+          ? 'alert'
+          : 'status';
       const chipLabel = status.label ?? RECOVERY_LABEL[status.state];
       const actions = slots.actions?.() ?? renderPropContent(props.actions);
+      const leavingLabel =
+        status.leavingBehavior === undefined
+          ? undefined
+          : WIZARD_LEAVING_BEHAVIOR_LABELS[status.leavingBehavior];
+      const hasSummary =
+        status.label !== undefined ||
+        status.description !== undefined ||
+        status.ageLabel !== undefined;
+      const emptyLabel = props.emptyLabel !== undefined
+        ? renderPropContent(props.emptyLabel)
+        : ['No recovery details available.'];
       return h(
         'section',
         {
           class: `facetheory-stitch-wizard-recovery facetheory-stitch-wizard-recovery-${status.state}`,
           'data-recovery-state': status.state,
+          'data-leaving-behavior': status.leavingBehavior,
           role,
         },
         [
@@ -793,6 +908,23 @@ export const WizardRecoveryStatusPanel = defineComponent({
             ),
           ]),
           status.description !== undefined ? h('p', null, status.description) : null,
+          leavingLabel === undefined
+            ? null
+            : h(
+                'p',
+                {
+                  class: 'facetheory-stitch-wizard-recovery-leaving',
+                  'data-leaving-behavior': status.leavingBehavior,
+                },
+                leavingLabel,
+              ),
+          hasSummary
+            ? null
+            : h(
+                'p',
+                { class: 'facetheory-stitch-wizard-recovery-empty' },
+                emptyLabel,
+              ),
           status.lastSavedAt !== undefined || status.ageLabel !== undefined
             ? h(
                 'dl',

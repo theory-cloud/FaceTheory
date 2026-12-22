@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Button, Input } from 'antd';
 import type { ButtonProps } from 'antd';
+import { stableIdSuffix } from '../../responsive-primitives/index.js';
 import type { StatusVariant } from '../../stitch-admin/status-types.js';
 
 const h = React.createElement;
@@ -107,6 +108,14 @@ export interface DestructiveConfirmProps {
   onCancel?: () => void;
   onConfirm?: () => void;
   loading?: boolean;
+  /**
+   * Why the confirmation cannot proceed yet (pattern G1). When supplied — and
+   * whenever the `requireText` guard has not been satisfied — the confirm
+   * control is NOT natively disabled: it stays in the tab order with
+   * `aria-disabled`, renders the reason visibly, wires `aria-describedby` to it
+   * and suppresses activation.
+   */
+  blockedReason?: string | null;
 }
 
 /**
@@ -127,10 +136,21 @@ export function DestructiveConfirm(
     onCancel,
     onConfirm,
     loading,
+    blockedReason,
   } = props;
 
   const [typed, setTyped] = React.useState('');
   const confirmable = requireText === undefined || typed === requireText;
+  const reasonText =
+    blockedReason === null || blockedReason === undefined
+      ? requireText !== undefined && !confirmable
+        ? `Type "${requireText}" to confirm to continue.`
+        : undefined
+      : blockedReason;
+  const blocked = reasonText !== undefined;
+  const reasonId = blocked
+    ? `facetheory-stitch-destructive-confirm-reason-${stableIdSuffix(reasonText)}`
+    : undefined;
 
   return h(
     'div',
@@ -211,9 +231,34 @@ export function DestructiveConfirm(
       h(Button, buildCancelProps(onCancel, loading, cancelLabel)),
       h(
         Button,
-        buildConfirmProps(onConfirm, loading, !confirmable, confirmLabel),
+        buildConfirmProps({
+          blocked,
+          confirmable,
+          label: confirmLabel,
+          loading,
+          onConfirm,
+          ...(reasonId === undefined ? {} : { reasonId }),
+        }),
       ),
     ),
+    blocked
+      ? h(
+          'p',
+          {
+            id: reasonId,
+            className: 'facetheory-stitch-destructive-confirm-reason',
+            'data-blocked-reason': 'true',
+            style: {
+              margin: 0,
+              fontSize: '13px',
+              lineHeight: 1.5,
+              color: 'var(--stitch-color-on-surface-variant, #464553)',
+              textAlign: 'right',
+            },
+          },
+          reasonText,
+        )
+      : null,
   );
 }
 
@@ -228,19 +273,33 @@ function buildCancelProps(
   return out;
 }
 
-function buildConfirmProps(
-  onConfirm: (() => void) | undefined,
-  loading: boolean | undefined,
-  disabled: boolean,
-  label: React.ReactNode,
-): ButtonProps {
+function buildConfirmProps(input: {
+  blocked: boolean;
+  confirmable: boolean;
+  label: React.ReactNode;
+  loading: boolean | undefined;
+  onConfirm: (() => void) | undefined;
+  reasonId?: string;
+}): ButtonProps {
   const out: ButtonProps = {
     type: 'primary',
     danger: true,
-    disabled,
-    children: label,
+    children: input.label,
   };
-  if (onConfirm !== undefined) out.onClick = onConfirm;
-  if (loading === true) out.loading = true;
+  // A blocked confirm keeps its place in the tab order so the reason is
+  // reachable; `aria-disabled` plus a suppressed handler carries the state.
+  if (input.blocked) {
+    out['aria-disabled'] = true;
+    if (input.reasonId !== undefined) out['aria-describedby'] = input.reasonId;
+  } else if (!input.confirmable) {
+    out.disabled = true;
+  }
+  if (input.onConfirm !== undefined) {
+    out.onClick = input.blocked ? undefined : input.onConfirm;
+  }
+  if (input.loading === true) {
+    out.disabled = true;
+    out.loading = true;
+  }
   return out;
 }

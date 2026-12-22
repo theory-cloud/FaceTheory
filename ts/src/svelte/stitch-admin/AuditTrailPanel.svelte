@@ -1,4 +1,8 @@
 <script lang="ts">
+  import {
+    resolveVerificationEvidence,
+    VERIFICATION_EVIDENCE_LABELS,
+  } from '../../stitch-admin/evidence-types.js';
   import type {
     AuditTrail,
     AuditTrailEvent,
@@ -7,6 +11,7 @@
     AuditTrailEventTone,
     AuditTrailVariant,
   } from '../../stitch-admin/audit-trail-types.js';
+  import { safeMetadataHref } from '../../stitch-admin/safe-url.js';
   import MetadataBadgeGroup from './MetadataBadgeGroup.svelte';
 
   let {
@@ -39,22 +44,12 @@
   function eventRole(event: AuditTrailEvent): 'alert' | 'listitem' {
     return event.status === 'error' ? 'alert' : 'listitem';
   }
-  // Mirrors `stitch-admin/safe-url.ts#safeMetadataHref` — kept inline so the
-  // Svelte SSR test harness doesn't need to resolve sibling JS modules across
-  // the temp-dir boundary used by the unit-test compiler shim.
-  const SAFE_HREF_BASE = 'https://facetheory.invalid';
+  // The shared navigable-href policy. This used to be an inline copy, which
+  // meant a hostile value could be refused by the React and Vue adapters and
+  // accepted here; the harness resolves sibling `.js` imports, so the copy is
+  // gone and the policy has one home (`src/safe-href.ts`).
   function safeLinkHref(href: string): string | undefined {
-    const value = String(href ?? '').trim();
-    if (value === '') return undefined;
-    try {
-      const parsed = new URL(value, SAFE_HREF_BASE);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return undefined;
-      }
-      return value;
-    } catch {
-      return undefined;
-    }
+    return safeMetadataHref(href);
   }
   function groupErrorCount(group: AuditTrailEventGroup): number {
     return group.events.filter((e) => e.status === 'error').length;
@@ -221,6 +216,42 @@
                     {:else}
                       {#if event.body !== undefined && variant === 'detailed'}
                         <p class="facetheory-stitch-audit-event-body">{event.body}</p>
+                      {/if}
+                      {@const evidence = resolveVerificationEvidence({
+                        ...(event.version === undefined ? {} : { version: event.version }),
+                        ...(event.environment === undefined
+                          ? {}
+                          : { environment: event.environment }),
+                        ...(event.notEstablished === undefined
+                          ? {}
+                          : { notEstablished: event.notEstablished }),
+                      })}
+                      {#if evidence.present}
+                        <div
+                          class="facetheory-stitch-audit-event-evidence"
+                          data-evidence-rows={String(evidence.rows.length)}
+                          data-not-established-count={String(evidence.notEstablished.length)}
+                        >
+                          {#each evidence.rows as row (row.key)}
+                            <p
+                              class="facetheory-stitch-audit-event-evidence-row"
+                              data-evidence-key={row.key}
+                            >{`${row.label}: ${row.value}`}</p>
+                          {/each}
+                          {#if evidence.notEstablished.length > 0}
+                            <div
+                              class="facetheory-stitch-audit-event-not-established"
+                              data-not-established="true"
+                            >
+                              <span>{VERIFICATION_EVIDENCE_LABELS.notEstablished}</span>
+                              <ul>
+                                {#each evidence.notEstablished as entry, index (`${index}-${entry}`)}
+                                  <li>{entry}</li>
+                                {/each}
+                              </ul>
+                            </div>
+                          {/if}
+                        </div>
                       {/if}
                       {#if event.metadata !== undefined && event.metadata.length > 0 && variant === 'detailed'}
                         <dl

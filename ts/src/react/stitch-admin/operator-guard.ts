@@ -1,7 +1,7 @@
 import * as React from 'react';
 
+import { resolveOperatorGuardView } from '../../stitch-admin/operator-visibility-types.js';
 import type {
-  OperatorEmptyStateConfig,
   OperatorGuardState,
   OperatorGuardStatus,
   OperatorPlaceholderDataPolicy,
@@ -23,6 +23,12 @@ export interface GuardedOperatorShellProps {
   loading?: React.ReactNode;
   /** Optional caller-rendered replacement for the default error state. */
   error?: React.ReactNode;
+  /**
+   * Optional caller-rendered replacement for the default `unknown` state —
+   * "we could not check" (pattern G3). Distinct from `unauthorized`: a failed
+   * read is not proof of denial.
+   */
+  unknown?: React.ReactNode;
   /** Optional deterministic placeholder policy marker for generated states. */
   placeholderDataPolicy?: OperatorPlaceholderDataPolicy;
 }
@@ -41,14 +47,17 @@ export function GuardedOperatorShell(
     unauthorized,
     loading,
     error,
+    unknown,
     placeholderDataPolicy = 'no-production-like-data',
   } = props;
+  const view = resolveOperatorGuardView(guard, placeholderDataPolicy);
 
   return h(
     'section',
     {
       className: `facetheory-stitch-guarded-operator-shell facetheory-stitch-guarded-operator-shell-${guard.state}`,
       'data-operator-guard-state': guard.state,
+      'data-operator-guard-unverified': view.unverified ? 'true' : undefined,
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -58,93 +67,35 @@ export function GuardedOperatorShell(
     },
     renderGuardContent({
       guard,
+      view,
       children,
       unauthorized,
       loading,
       error,
-      placeholderDataPolicy,
+      unknown,
     }),
   );
 }
 
-function renderGuardContent(
-  props: Required<
-    Pick<GuardedOperatorShellProps, 'guard' | 'placeholderDataPolicy'>
-  > &
-    Pick<
-      GuardedOperatorShellProps,
-      'children' | 'unauthorized' | 'loading' | 'error'
-    >,
-): React.ReactNode {
-  const {
-    guard,
-    children,
-    unauthorized,
-    loading,
-    error,
-    placeholderDataPolicy,
-  } = props;
+function renderGuardContent(props: {
+  guard: OperatorGuardStatus;
+  view: ReturnType<typeof resolveOperatorGuardView>;
+  children?: React.ReactNode;
+  unauthorized?: React.ReactNode;
+  loading?: React.ReactNode;
+  error?: React.ReactNode;
+  unknown?: React.ReactNode;
+}): React.ReactNode {
+  const { guard, view, children, unauthorized, loading, error, unknown } =
+    props;
 
   if (guard.state === 'authorized') return children;
   if (guard.state === 'unauthorized' && unauthorized !== undefined) {
     return unauthorized;
   }
+  if (guard.state === 'unknown' && unknown !== undefined) return unknown;
   if (guard.state === 'loading' && loading !== undefined) return loading;
   if (guard.state === 'error' && error !== undefined) return error;
 
-  return h(OperatorEmptyState, {
-    config: guardToEmptyStateConfig(guard, placeholderDataPolicy),
-  });
-}
-
-function guardToEmptyStateConfig(
-  guard: OperatorGuardStatus,
-  placeholderDataPolicy: OperatorPlaceholderDataPolicy,
-): OperatorEmptyStateConfig {
-  if (guard.state === 'loading') {
-    return {
-      intent: 'loading',
-      title: 'Checking operator access',
-      description: appendGuardContext(
-        'Operator access is being verified before this dashboard renders.',
-        guard,
-      ),
-      placeholderDataPolicy,
-    };
-  }
-
-  if (guard.state === 'error') {
-    return {
-      intent: 'error',
-      title: 'Operator access unavailable',
-      description: appendGuardContext(
-        guard.reason ?? 'The operator access check could not be completed.',
-        guard,
-      ),
-      placeholderDataPolicy,
-    };
-  }
-
-  return {
-    intent: 'not-authorized',
-    title: 'Operator access required',
-    description: appendGuardContext(
-      guard.reason ??
-        'The signed-in principal is not authorized to view this operator surface.',
-      guard,
-    ),
-    placeholderDataPolicy,
-  };
-}
-
-function appendGuardContext(base: string, guard: OperatorGuardStatus): string {
-  const details: string[] = [];
-  if (guard.principalLabel !== undefined) {
-    details.push(`Principal: ${guard.principalLabel}`);
-  }
-  if (guard.requestId !== undefined) {
-    details.push(`Request: ${guard.requestId}`);
-  }
-  if (details.length === 0) return base;
-  return `${base} ${details.join(' · ')}.`;
+  return h(OperatorEmptyState, { config: view.config });
 }

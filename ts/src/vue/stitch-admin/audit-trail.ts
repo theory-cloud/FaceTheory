@@ -1,3 +1,7 @@
+import {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from '../../stitch-admin/evidence-types.js';
 /**
  * Vue parity for `AuditTrailPanel` and standalone `DisclosurePanel`. Mirrors
  * the React adapter's class names, data-* attributes, ARIA wiring, role
@@ -13,6 +17,7 @@ import { defineComponent, h } from 'vue';
 import type { PropType, VNodeChild } from 'vue';
 
 import { safeMetadataHref } from '../../stitch-admin/safe-url.js';
+import { resolveDisclosureEstimates } from '../../stitch-admin/pre-action-disclosure-types.js';
 import type {
   AuditTrail,
   AuditTrailEvent,
@@ -130,6 +135,52 @@ function renderActorRow(event: AuditTrailEvent): VNodeChild {
   ]);
 }
 
+function renderEvidence(
+  evidence: ReturnType<typeof resolveVerificationEvidence>,
+): VNodeChild {
+  return h(
+    'div',
+    {
+      class: 'facetheory-stitch-audit-event-evidence',
+      'data-evidence-rows': String(evidence.rows.length),
+      'data-not-established-count': String(evidence.notEstablished.length),
+    },
+    [
+      ...evidence.rows.map((row) =>
+        h(
+          'p',
+          {
+            class: 'facetheory-stitch-audit-event-evidence-row',
+            'data-evidence-key': row.key,
+            key: row.key,
+          },
+          `${row.label}: ${row.value}`,
+        ),
+      ),
+      evidence.notEstablished.length === 0
+        ? null
+        : h(
+            'div',
+            {
+              class: 'facetheory-stitch-audit-event-not-established',
+              'data-not-established': 'true',
+              key: 'not-established',
+            },
+            [
+              h('span', { key: 'label' }, VERIFICATION_EVIDENCE_LABELS.notEstablished),
+              h(
+                'ul',
+                { key: 'list' },
+                evidence.notEstablished.map((entry, index) =>
+                  h('li', { key: `${index}-${entry}` }, entry),
+                ),
+              ),
+            ],
+          ),
+    ],
+  );
+}
+
 function renderMetadata(metadata: AuditTrailEventMetadataEntry[]): VNodeChild {
   return h(
     'dl',
@@ -209,6 +260,16 @@ function renderEventBody(
     variant === 'detailed'
   ) {
     out.push(renderMetadata(event.metadata));
+    const evidence = resolveVerificationEvidence({
+      ...(event.version === undefined ? {} : { version: event.version }),
+      ...(event.environment === undefined
+        ? {}
+        : { environment: event.environment }),
+      ...(event.notEstablished === undefined
+        ? {}
+        : { notEstablished: event.notEstablished }),
+    });
+    if (evidence.present) out.push(renderEvidence(evidence));
   }
   if (event.externalLink !== undefined) {
     const link = renderExternalLink(event.externalLink);
@@ -485,6 +546,7 @@ export const DisclosurePanel = defineComponent({
       const error = panel.status === 'error';
       const stateRole: 'alert' | undefined = error ? 'alert' : undefined;
       const panelContentId = `${panel.panelId}-region`;
+      const estimates = resolveDisclosureEstimates(panel);
       const body = panel.expanded
         ? (slots.default?.() ??
           (props.default !== undefined ? renderPropContent(props.default) : []))
@@ -556,7 +618,65 @@ export const DisclosurePanel = defineComponent({
               'aria-hidden': panel.expanded ? 'false' : 'true',
               hidden: !panel.expanded,
             },
-            body,
+            [
+              estimates.length === 0
+                ? null
+                : h(
+                    'div',
+                    {
+                      class: 'facetheory-stitch-disclosure-estimates',
+                      'data-disclosure-estimates': 'true',
+                      'data-estimate-surface': 'disclosure-panel',
+                      style: {
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
+                      },
+                    },
+                    estimates.map((estimate) =>
+                      h(
+                        'p',
+                        {
+                          key: estimate.subject,
+                          class: 'facetheory-stitch-disclosure-estimate',
+                          'data-estimate-subject': estimate.subject,
+                          'data-estimate-known': estimate.unknown
+                            ? 'false'
+                            : 'true',
+                          style: { margin: '0', fontSize: '13px' },
+                        },
+                        [
+                          h('strong', { key: 'label' }, `${estimate.label}: `),
+                          h('span', { key: 'value' }, estimate.value),
+                          estimate.href === undefined
+                            ? null
+                            : h(
+                                'a',
+                                {
+                                  key: 'href',
+                                  href: estimate.href,
+                                  class:
+                                    'facetheory-stitch-disclosure-estimate-link',
+                                  'data-estimate-href': 'true',
+                                  target: '_blank',
+                                  rel: 'noopener noreferrer',
+                                  style: { marginLeft: '6px' },
+                                },
+                                estimate.hrefLabel ?? '',
+                              ),
+                          estimate.detail === undefined
+                            ? null
+                            : h(
+                                'span',
+                                { key: 'detail', style: { opacity: '0.9' } },
+                                ` — ${estimate.detail}`,
+                              ),
+                        ],
+                      ),
+                    ),
+                  ),
+              body,
+            ],
           ),
           renderSafetyFootnote(panel.safetyPolicy),
         ],

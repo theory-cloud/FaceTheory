@@ -1068,4 +1068,72 @@ export const svelteSsrFixtureDefinitions: SvelteSsrFixtureDefinition[] = [
   {#snippet right()}Right{/snippet}
 </Target>`,
   },
+  {
+    componentPath: 'src/svelte/stitch-admin/ActionStep.svelte',
+    props: {
+      stepKey: 'confirm-package',
+      forward: {
+        blocked: true,
+        reason: 'fixture-forward-invalid',
+      },
+      exit: { href: '/fixtures/exit' },
+    },
+    wrapperMarkup: `{#snippet forwardLabel()}Continue{/snippet}
+{#snippet exitLabel()}Exit without saving{/snippet}
+<Target {...fixtureProps} forward={{ ...fixtureProps.forward, label: forwardLabel }} exit={{ ...fixtureProps.exit, label: exitLabel }}>
+  {#snippet heading()}Fixture action step{/snippet}
+  {#snippet description()}One forward action with a visible reason.{/snippet}
+</Target>`,
+  },
+  {
+    componentPath: 'src/svelte/stitch-admin/ComparisonTable.svelte',
+    props: {
+      table: {
+        tableId: 'fixture-comparison',
+        caption: 'Fixture comparison',
+        zeroBaseline: true,
+        columns: [
+          { key: 'current', label: 'Current release' },
+          { key: 'next', label: 'Next release' },
+        ],
+        rows: [
+          {
+            key: 'cost',
+            label: 'Monthly cost',
+            unit: 'USD',
+            basis: 'list price',
+            cells: {
+              current: { value: '12.00' },
+              next: { value: null },
+            },
+          },
+        ],
+      },
+    },
+  },
+  {
+    componentPath: 'src/svelte/stitch-admin/HelpLink.svelte',
+    props: {
+      route: { label: 'Fixture help', href: '/fixtures/help' },
+    },
+  },
+  {
+    componentPath: 'src/svelte/stitch-admin/PreActionDisclosure.svelte',
+    props: {
+      panelId: 'fixture-disclosure',
+      expanded: true,
+      safetyPolicy,
+      acknowledged: false,
+      disclosure: {
+        changes: ['Fixture change one'],
+        cost: { kind: 'unknown' },
+        shared: { kind: 'known', value: 'Nothing is shared.' },
+        reversibility: { kind: 'known', value: 'Reversible for 24 hours.' },
+      },
+    },
+    wrapperMarkup: `<Target {...fixtureProps}>
+  {#snippet label()}Fixture pre-action disclosure{/snippet}
+  {#snippet action()}<button type="button">Fixture action</button>{/snippet}
+</Target>`,
+  },
 ];

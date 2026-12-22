@@ -55,6 +55,20 @@ function emitStitchVars(
     out[`${prefix}-surface`] = tokens.surface;
   }
 
+  // Optional focus/motion tokens. Emitted only when supplied, so a token set
+  // without them produces exactly the variable record it produced before.
+  if (tokens.focus !== undefined) {
+    out[`${prefix}-focus-ring-width`] = tokens.focus.ringWidth;
+    out[`${prefix}-focus-ring-color`] = tokens.focus.ringColor;
+    out[`${prefix}-focus-ring-offset`] = tokens.focus.ringOffset;
+  }
+
+  if (tokens.motion !== undefined) {
+    out[`${prefix}-motion-duration-fast`] = tokens.motion.durationFast;
+    out[`${prefix}-motion-duration-slow`] = tokens.motion.durationSlow;
+    out[`${prefix}-motion-easing-standard`] = tokens.motion.easingStandard;
+  }
+
   return out;
 }
 

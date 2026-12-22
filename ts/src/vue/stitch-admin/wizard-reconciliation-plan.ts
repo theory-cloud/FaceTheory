@@ -20,6 +20,8 @@ import type {
   WizardReconciliationPlanRow,
 } from '../../stitch-admin/wizard-reconciliation-plan-types.js';
 import { canonicalizeWizardReconciliationPlanKind } from '../../stitch-admin/wizard-reconciliation-plan-types.js';
+import { resolveDisclosureEstimates } from '../../stitch-admin/pre-action-disclosure-types.js';
+import type { DisclosureEstimate } from '../../stitch-admin/pre-action-disclosure-types.js';
 import type { WizardSafetyPolicy } from '../../stitch-admin/wizard-types.js';
 import { renderPropContent, vnodeChildProp } from '../stitch-common.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
@@ -75,6 +77,16 @@ export interface WizardReconciliationPlanPanelProps {
   plan: WizardReconciliationPlan;
   emptyLabel?: VNodeChild;
   onToggleRow?: (rowKey: string, nextExpanded: boolean) => void;
+  /**
+   * Optional cost / shared / reversibility estimates (pattern G6). Same
+   * `DisclosureEstimate` fields the plan envelope carries (`plan.cost` …); a
+   * panel-level value wins over the envelope. `{ kind: 'unknown' }` renders the
+   * not-established label, never a zero. Omitting all three renders the panel
+   * byte-identically to the pre-G6 panel.
+   */
+  cost?: DisclosureEstimate | undefined;
+  shared?: DisclosureEstimate | undefined;
+  reversibility?: DisclosureEstimate | undefined;
 }
 
 function renderSafetyFootnote(policy: WizardSafetyPolicy): VNodeChild {
@@ -271,6 +283,18 @@ export const WizardReconciliationPlanPanel = defineComponent({
       type: Function as PropType<(rowKey: string, nextExpanded: boolean) => void>,
       required: false,
     },
+    cost: {
+      type: Object as PropType<DisclosureEstimate | undefined>,
+      required: false,
+    },
+    shared: {
+      type: Object as PropType<DisclosureEstimate | undefined>,
+      required: false,
+    },
+    reversibility: {
+      type: Object as PropType<DisclosureEstimate | undefined>,
+      required: false,
+    },
   },
   setup(props) {
     return () => {
@@ -279,6 +303,11 @@ export const WizardReconciliationPlanPanel = defineComponent({
         props.title !== undefined
           ? renderPropContent(props.title)
           : ['Reconciliation plan'];
+      const estimates = resolveDisclosureEstimates({
+        cost: props.cost ?? plan.cost,
+        shared: props.shared ?? plan.shared,
+        reversibility: props.reversibility ?? plan.reversibility,
+      });
       return h(
         'section',
         {
@@ -299,6 +328,56 @@ export const WizardReconciliationPlanPanel = defineComponent({
             ]),
             renderCounts(plan.totals),
           ]),
+          estimates.length === 0
+            ? null
+            : h(
+                'div',
+                {
+                  class: 'facetheory-stitch-disclosure-estimates',
+                  'data-disclosure-estimates': 'true',
+                  'data-estimate-surface': 'reconciliation-plan',
+                  'data-has-unknown-estimate': estimates.some(
+                    (estimate) => estimate.unknown,
+                  )
+                    ? 'true'
+                    : 'false',
+                },
+                estimates.map((estimate) =>
+                  h(
+                    'p',
+                    {
+                      key: estimate.subject,
+                      class: 'facetheory-stitch-disclosure-estimate',
+                      'data-estimate-subject': estimate.subject,
+                      'data-estimate-known': estimate.unknown
+                        ? 'false'
+                        : 'true',
+                    },
+                    [
+                      h('strong', { key: 'label' }, `${estimate.label}: `),
+                      h('span', { key: 'value' }, estimate.value),
+                      estimate.href === undefined
+                        ? null
+                        : h(
+                            'a',
+                            {
+                              key: 'href',
+                              href: estimate.href,
+                              class:
+                                'facetheory-stitch-disclosure-estimate-link',
+                              'data-estimate-href': 'true',
+                              target: '_blank',
+                              rel: 'noopener noreferrer',
+                            },
+                            estimate.hrefLabel ?? '',
+                          ),
+                      estimate.detail === undefined
+                        ? null
+                        : h('span', { key: 'detail' }, ` — ${estimate.detail}`),
+                    ],
+                  ),
+                ),
+              ),
           plan.rows.length > 0
             ? h(
                 'ul',

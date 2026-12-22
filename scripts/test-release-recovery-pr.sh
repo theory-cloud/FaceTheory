@@ -199,6 +199,89 @@ empty_found="$(run_lookup "${empty_payload}" 6.0.1)"
   fail "no merged pull request carrying the label must print nothing, got '${empty_found}'"
 echo "test-release-recovery-pr: PASS (no merged pull request carrying the label prints nothing and exits 0)"
 
+# --- control: two merged pull requests recording the same version -----------
+# FT3894-ADV-2: the lane used to silently take the newest match and reset the
+# label. With two merged release pull requests recording the same version the
+# target is ambiguous, so it must refuse by name and name both candidates.
+amb_fixture="${work_dir}/fixture-ambiguous"
+git init --quiet "${amb_fixture}"
+(
+  cd "${amb_fixture}"
+  git config user.email self-test@example.invalid
+  git config user.name "FaceTheory Release Self Test"
+  export GIT_AUTHOR_DATE="2026-06-20T00:00:00Z" GIT_COMMITTER_DATE="2026-06-20T00:00:00Z"
+
+  printf 'seed\n' >seed.txt
+  git add seed.txt
+  git commit --quiet -m 'chore: seed ambiguous baseline'
+
+  printf '6.0.1 # x-release-please-version\n' >VERSION
+  printf '{".\": "6.0.1"}\n' >.release-please-manifest.json
+  git add VERSION .release-please-manifest.json
+  git commit --quiet -m 'chore(main): release 6.0.1'
+  git rev-parse HEAD >"${work_dir}/amb-first"
+
+  printf '6.0.1 # x-release-please-version\n' >VERSION
+  printf '{".\": "6.0.1"}\n' >.release-please-manifest.json
+  printf 'second\n' >second.txt
+  git add VERSION .release-please-manifest.json second.txt
+  git commit --quiet -m 'chore(main): release 6.0.1 (re-covered)'
+  git rev-parse HEAD >"${work_dir}/amb-second"
+)
+amb_first="$(cat "${work_dir}/amb-first")"
+amb_second="$(cat "${work_dir}/amb-second")"
+
+ambiguous_payload="${work_dir}/pulls-ambiguous.json"
+write_payload "${ambiguous_payload}" \
+  "201|2026-12-10T00:00:00Z|autorelease: tagged|${amb_first}" \
+  "202|2026-12-16T00:00:00Z|autorelease: tagged|${amb_second}"
+
+if output="$(
+  STUB_PAYLOAD="${ambiguous_payload}" \
+  GH_BIN="${stub_dir}/gh" \
+  REPO_ROOT="${amb_fixture}" \
+    bash "${repo_root}/scripts/release-recovery-pr.sh" \
+      --branch main \
+      --label "autorelease: tagged" \
+      --manifest .release-please-manifest.json \
+      --version 6.0.1 \
+      --repository theory-cloud/FaceTheory \
+      2>&1
+)"; then
+  fail "two merged pull requests recording the same version must be refused, got '${output}'"
+fi
+[[ "${output}" == *"more than one merged pull request"* ]] ||
+  fail "two merged pull requests recording the same version must be refused by name, got '${output}'"
+[[ "${output}" == *"#201"* && "${output}" == *"#202"* ]] ||
+  fail "the ambiguity refusal must name both candidate pull requests, got '${output}'"
+echo "test-release-recovery-pr: PASS (two merged pull requests recording the same version are refused by name)"
+
+# --- control: an exhausted closed-PR window (FT3894-ADV-3) ------------------
+# A window of one page of one pull request that comes back full means there may
+# be older matches outside the window; the lane must refuse by name instead of
+# reporting "no merged release PR".
+short_payload="${work_dir}/pulls-short.json"
+write_payload "${short_payload}" "301|2026-12-16T00:00:00Z|unrelated-label|${match_sha}"
+if output="$(
+  STUB_PAYLOAD="${short_payload}" \
+  GH_BIN="${stub_dir}/gh" \
+  REPO_ROOT="${fixture}" \
+    bash "${repo_root}/scripts/release-recovery-pr.sh" \
+      --branch main \
+      --label "autorelease: tagged" \
+      --manifest .release-please-manifest.json \
+      --version 6.0.1 \
+      --repository theory-cloud/FaceTheory \
+      --per-page 1 \
+      --max-pages 1 \
+      2>&1
+)"; then
+  fail "an exhausted closed-PR window must be refused, got '${output}'"
+fi
+[[ "${output}" == *"window"*"is exhausted"* ]] ||
+  fail "an exhausted closed-PR window must be refused by name, got '${output}'"
+echo "test-release-recovery-pr: PASS (an exhausted closed-PR window is refused by name)"
+
 # --- the shipped release lanes carry no lookup at all ----------------------
 for workflow in .github/workflows/release.yml .github/workflows/prerelease.yml; do
   if grep -Eq 'gh pr list|--search|in:title|select\(\.title' "${workflow}"; then
@@ -207,4 +290,38 @@ for workflow in .github/workflows/release.yml .github/workflows/prerelease.yml; 
 done
 echo "test-release-recovery-pr: PASS (neither release lane carries a title or search lookup)"
 
+# --- control: an unreadable ambiguity candidate (ADV-FT703-R0-F8) -----------
+# 202 records 6.0.1 and is readable. 203 carries the same label but reports a
+# merge commit this checkout does not have, so whether 203 also records 6.0.1
+# cannot be read. Before the fix the lane `continue`d past 203 as if it were a
+# non-match and printed 202; a fact this lane cannot read is never read as
+# absence, so it must refuse by name and say why.
+unreadable_payload="${work_dir}/pulls-ambiguity-unreadable.json"
+write_payload "${unreadable_payload}" \
+  "202|2026-12-16T00:00:00Z|autorelease: tagged|${amb_second}" \
+  "203|2026-12-10T00:00:00Z|autorelease: tagged|${absent_sha}"
+
+if output="$(
+  STUB_PAYLOAD="${unreadable_payload}" \
+  GH_BIN="${stub_dir}/gh" \
+  REPO_ROOT="${amb_fixture}" \
+    bash "${repo_root}/scripts/release-recovery-pr.sh" \
+      --branch main \
+      --label "autorelease: tagged" \
+      --manifest .release-please-manifest.json \
+      --version 6.0.1 \
+      --repository theory-cloud/FaceTheory \
+      2>&1
+)"; then
+  fail "a labelled candidate whose merge commit is absent from the checkout must be refused, got '${output}'"
+fi
+[[ "${output}" == *"#203"* ]] ||
+  fail "the refusal must name the unreadable candidate pull request, got '${output}'"
+[[ "${output}" == *"cannot be read"* ]] ||
+  fail "the refusal must say the candidate's version cannot be read, got '${output}'"
+[[ "${output}" == *"rather than treating an unreadable candidate as a non-matching one"* ]] ||
+  fail "the refusal must state the fail-closed rule, got '${output}'"
+echo "test-release-recovery-pr: PASS (an unreadable ambiguity candidate is refused, never skipped)"
+
 echo "test-release-recovery-pr: PASS"
+
