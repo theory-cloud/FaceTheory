@@ -46,7 +46,10 @@
     </caption>
     <thead>
       <tr>
-        <th scope="col" style="text-align:left;padding:8px 10px;"></th>
+        <td
+          class="facetheory-stitch-comparison-corner"
+          style="padding:8px 10px;"
+        ></td>
         {#each resolved.columns as column (column.key)}
           <th
             scope="col"

@@ -107,7 +107,10 @@ export function ComparisonTable(props: ComparisonTableProps): React.ReactElement
         h(
           'tr',
           null,
-          h('th', { scope: 'col', style: { textAlign: 'left', padding: '8px 10px' } }, ''),
+          h('td', {
+            className: 'facetheory-stitch-comparison-corner',
+            style: { padding: '8px 10px' },
+          }),
           resolved.columns.map((column) =>
             h(
               'th',

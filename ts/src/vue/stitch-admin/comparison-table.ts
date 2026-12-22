@@ -81,7 +81,7 @@ export const ComparisonTable = defineComponent({
               ),
               h('thead', null, [
                 h('tr', null, [
-                  h('th', { scope: 'col' }, ''),
+                  h('td', { class: 'facetheory-stitch-comparison-corner' }),
                   ...resolved.columns.map((column) =>
                     h(
                       'th',
