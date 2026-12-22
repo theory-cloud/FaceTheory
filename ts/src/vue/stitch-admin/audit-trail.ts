@@ -1,3 +1,7 @@
+import {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from '../../stitch-admin/evidence-types.js';
 /**
  * Vue parity for `AuditTrailPanel` and standalone `DisclosurePanel`. Mirrors
  * the React adapter's class names, data-* attributes, ARIA wiring, role
@@ -130,6 +134,52 @@ function renderActorRow(event: AuditTrailEvent): VNodeChild {
   ]);
 }
 
+function renderEvidence(
+  evidence: ReturnType<typeof resolveVerificationEvidence>,
+): VNodeChild {
+  return h(
+    'div',
+    {
+      class: 'facetheory-stitch-audit-event-evidence',
+      'data-evidence-rows': String(evidence.rows.length),
+      'data-not-established-count': String(evidence.notEstablished.length),
+    },
+    [
+      ...evidence.rows.map((row) =>
+        h(
+          'p',
+          {
+            class: 'facetheory-stitch-audit-event-evidence-row',
+            'data-evidence-key': row.key,
+            key: row.key,
+          },
+          `${row.label}: ${row.value}`,
+        ),
+      ),
+      evidence.notEstablished.length === 0
+        ? null
+        : h(
+            'div',
+            {
+              class: 'facetheory-stitch-audit-event-not-established',
+              'data-not-established': 'true',
+              key: 'not-established',
+            },
+            [
+              h('span', { key: 'label' }, VERIFICATION_EVIDENCE_LABELS.notEstablished),
+              h(
+                'ul',
+                { key: 'list' },
+                evidence.notEstablished.map((entry, index) =>
+                  h('li', { key: `${index}-${entry}` }, entry),
+                ),
+              ),
+            ],
+          ),
+    ],
+  );
+}
+
 function renderMetadata(metadata: AuditTrailEventMetadataEntry[]): VNodeChild {
   return h(
     'dl',
@@ -209,6 +259,16 @@ function renderEventBody(
     variant === 'detailed'
   ) {
     out.push(renderMetadata(event.metadata));
+    const evidence = resolveVerificationEvidence({
+      ...(event.version === undefined ? {} : { version: event.version }),
+      ...(event.environment === undefined
+        ? {}
+        : { environment: event.environment }),
+      ...(event.notEstablished === undefined
+        ? {}
+        : { notEstablished: event.notEstablished }),
+    });
+    if (evidence.present) out.push(renderEvidence(evidence));
   }
   if (event.externalLink !== undefined) {
     const link = renderExternalLink(event.externalLink);

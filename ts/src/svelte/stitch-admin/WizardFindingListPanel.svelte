@@ -1,4 +1,8 @@
 <script lang="ts">
+  import {
+    resolveVerificationEvidence,
+    VERIFICATION_EVIDENCE_LABELS,
+  } from '../../stitch-admin/evidence-types.js';
   import type { WizardFinding, WizardFindingList, WizardFindingSeverity } from './types.js';
   import MetadataBadgeGroup from './MetadataBadgeGroup.svelte';
 
@@ -73,6 +77,41 @@
           {#if finding.description !== undefined}<p>{finding.description}</p>{/if}
           {#if finding.evidence !== undefined}
             <code class="facetheory-stitch-wizard-finding-evidence">{finding.evidence}</code>
+          {/if}
+          {@const evidence = resolveVerificationEvidence({
+            ...(finding.version === undefined ? {} : { version: finding.version }),
+            ...(finding.environment === undefined
+              ? {}
+              : { environment: finding.environment }),
+            ...(finding.notEstablished === undefined
+              ? {}
+              : { notEstablished: finding.notEstablished }),
+          })}
+          {#if evidence.present}
+            <div
+              class="facetheory-stitch-wizard-finding-verification"
+              data-not-established-count={String(evidence.notEstablished.length)}
+            >
+              {#each evidence.rows as row (row.key)}
+                <p
+                  class="facetheory-stitch-wizard-finding-verification-row"
+                  data-evidence-key={row.key}
+                >{`${row.label}: ${row.value}`}</p>
+              {/each}
+              {#if evidence.notEstablished.length > 0}
+                <div
+                  class="facetheory-stitch-wizard-finding-not-established"
+                  data-not-established="true"
+                >
+                  <span>{VERIFICATION_EVIDENCE_LABELS.notEstablished}</span>
+                  <ul>
+                    {#each evidence.notEstablished as entry, index (`${index}-${entry}`)}
+                      <li>{entry}</li>
+                    {/each}
+                  </ul>
+                </div>
+              {/if}
+            </div>
           {/if}
           {#if finding.metadata !== undefined}
             <MetadataBadgeGroup metadata={finding.metadata} />

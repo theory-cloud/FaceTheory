@@ -1,3 +1,7 @@
+import {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from '../../stitch-admin/evidence-types.js';
 /**
  * Vue parity backfill for the THE-1458 wizard primitive family. Mirrors the
  * React adapter's class names, data-* attributes, ARIA wiring, role markers,
@@ -454,9 +458,63 @@ function renderFinding(finding: WizardFinding): VNodeChild {
             finding.evidence,
           )
         : null,
+      renderFindingEvidence(finding),
       finding.metadata !== undefined
         ? h(MetadataBadgeGroup, { metadata: finding.metadata })
         : null,
+    ],
+  );
+}
+
+function renderFindingEvidence(finding: WizardFinding): VNodeChild {
+  const evidence = resolveVerificationEvidence({
+    ...(finding.version === undefined ? {} : { version: finding.version }),
+    ...(finding.environment === undefined
+      ? {}
+      : { environment: finding.environment }),
+    ...(finding.notEstablished === undefined
+      ? {}
+      : { notEstablished: finding.notEstablished }),
+  });
+  if (!evidence.present) return null;
+  return h(
+    'div',
+    {
+      class: 'facetheory-stitch-wizard-finding-verification',
+      'data-not-established-count': String(evidence.notEstablished.length),
+    },
+    [
+      ...evidence.rows.map((row) =>
+        h(
+          'p',
+          {
+            class: 'facetheory-stitch-wizard-finding-verification-row',
+            'data-evidence-key': row.key,
+            key: row.key,
+          },
+          `${row.label}: ${row.value}`,
+        ),
+      ),
+      evidence.notEstablished.length === 0
+        ? null
+        : h(
+            'div',
+            {
+              class: 'facetheory-stitch-wizard-finding-not-established',
+              'data-not-established': 'true',
+              key: 'not-established',
+            },
+            [
+              h('span', { key: 'label' }, VERIFICATION_EVIDENCE_LABELS.notEstablished),
+              h(
+                'ul',
+                { key: 'list' },
+                evidence.notEstablished.map((entry, index) =>
+                  h('li', { key: `${index}-${entry}` }, entry),
+                ),
+              ),
+            ],
+          ),
     ],
   );
 }

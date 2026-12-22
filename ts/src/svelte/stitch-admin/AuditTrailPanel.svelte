@@ -1,4 +1,8 @@
 <script lang="ts">
+  import {
+    resolveVerificationEvidence,
+    VERIFICATION_EVIDENCE_LABELS,
+  } from '../../stitch-admin/evidence-types.js';
   import type {
     AuditTrail,
     AuditTrailEvent,
@@ -221,6 +225,42 @@
                     {:else}
                       {#if event.body !== undefined && variant === 'detailed'}
                         <p class="facetheory-stitch-audit-event-body">{event.body}</p>
+                      {/if}
+                      {@const evidence = resolveVerificationEvidence({
+                        ...(event.version === undefined ? {} : { version: event.version }),
+                        ...(event.environment === undefined
+                          ? {}
+                          : { environment: event.environment }),
+                        ...(event.notEstablished === undefined
+                          ? {}
+                          : { notEstablished: event.notEstablished }),
+                      })}
+                      {#if evidence.present}
+                        <div
+                          class="facetheory-stitch-audit-event-evidence"
+                          data-evidence-rows={String(evidence.rows.length)}
+                          data-not-established-count={String(evidence.notEstablished.length)}
+                        >
+                          {#each evidence.rows as row (row.key)}
+                            <p
+                              class="facetheory-stitch-audit-event-evidence-row"
+                              data-evidence-key={row.key}
+                            >{`${row.label}: ${row.value}`}</p>
+                          {/each}
+                          {#if evidence.notEstablished.length > 0}
+                            <div
+                              class="facetheory-stitch-audit-event-not-established"
+                              data-not-established="true"
+                            >
+                              <span>{VERIFICATION_EVIDENCE_LABELS.notEstablished}</span>
+                              <ul>
+                                {#each evidence.notEstablished as entry, index (`${index}-${entry}`)}
+                                  <li>{entry}</li>
+                                {/each}
+                              </ul>
+                            </div>
+                          {/if}
+                        </div>
                       {/if}
                       {#if event.metadata !== undefined && event.metadata.length > 0 && variant === 'detailed'}
                         <dl

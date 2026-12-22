@@ -147,6 +147,19 @@ export interface WizardFinding {
    * primitive does not parse or fetch it.
    */
   evidence?: string;
+  /** "Verified locally" evidence (pattern G4): the version that was checked. */
+  version?: string;
+  /**
+   * "Verified locally" evidence (pattern G4): the environment the check ran
+   * in, e.g. "local Node 24 / darwin-arm64".
+   */
+  environment?: string;
+  /**
+   * "Verified locally" evidence (pattern G4): what the check did NOT
+   * establish. Rendered as a separate list, never folded into the finding body
+   * so an unverified part cannot read as passed.
+   */
+  notEstablished?: readonly string[];
   metadata?: OperatorVisibilityMetadata;
 }
 
@@ -220,6 +233,22 @@ export interface WizardCapability {
   sensitivity: WizardCapabilitySensitivity;
   /** Optional caller-supplied detail (only shown when sensitivity = "public"). */
   detail?: unknown;
+  /**
+   * Consent-review fields (pattern G7). Each is rendered when the host supplies
+   * it and omitted (never blanked) when the host does not know it.
+   */
+  /** How long the grant lasts, e.g. "12 hours". */
+  duration?: string;
+  /** ISO-8601 expiry timestamp. Rendered verbatim; never computed. */
+  expiresAt?: string;
+  /** Where the person revokes this grant. Adapters sanitize the href. */
+  revocationPath?: string;
+  /** Where the person is returned after approving. Adapters sanitize the href. */
+  returnDestination?: string;
+  /** Who benefits from the grant, e.g. "TheoryMCP control plane". */
+  beneficiary?: string;
+  /** What stays separate from this grant, e.g. "Billing stays in your account". */
+  whatStaysSeparate?: string;
 }
 
 export interface WizardCapabilityReview {
@@ -268,6 +297,8 @@ export interface WizardEnablementChecklist {
 /** Recovery state for a wizard session. */
 export type WizardRecoveryState =
   | 'fresh'
+  | 'unsaved'
+  | 'in-flight'
   | 'resumable'
   | 'expired'
   | 'failed'
@@ -288,6 +319,21 @@ export interface WizardResumeTokenReference {
   redacted: true;
 }
 
+/**
+ * Whether leaving the surface stops the work (pattern G8). The host decides;
+ * FaceTheory renders it. Never inferred: "closing the browser" must never be
+ * implied to stop active work unless the host says it does.
+ */
+export type WizardLeavingBehavior = 'stops-work' | 'keeps-working';
+
+/** Rendered copy for each leaving behaviour. */
+export const WIZARD_LEAVING_BEHAVIOR_LABELS: Readonly<
+  Record<WizardLeavingBehavior, string>
+> = {
+  'keeps-working': 'Leaving this page does not stop the work.',
+  'stops-work': 'Leaving this page stops the work.',
+};
+
 export interface WizardRecoveryStatus {
   state: WizardRecoveryState;
   /** Optional human-readable label, e.g. "Resume previous wizard?". */
@@ -298,6 +344,12 @@ export interface WizardRecoveryStatus {
   lastSavedAt?: string;
   /** Optional caller-supplied stable age label, e.g. "saved 2 minutes ago". */
   ageLabel?: string;
+  /**
+   * Whether leaving stops the work (pattern G8). Required in spirit for the
+   * in-flight states: a durable status that does not say whether the work
+   * survives the page is not durable.
+   */
+  leavingBehavior?: WizardLeavingBehavior;
   resumeTokenReference?: WizardResumeTokenReference;
   metadata?: OperatorVisibilityMetadata;
 }

@@ -15,6 +15,11 @@ import type { WizardSafetyPolicy } from '../../stitch-admin/wizard-types.js';
 import { safeMetadataHref } from '../../stitch-admin/safe-url.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
 
+import {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from '../../stitch-admin/evidence-types.js';
+
 const h = React.createElement;
 
 export type {
@@ -317,6 +322,71 @@ function renderEventBody(
     variant === 'detailed'
   ) {
     children.push(renderMetadata(event.metadata));
+  }
+  const evidence = resolveVerificationEvidence({
+    ...(event.version === undefined ? {} : { version: event.version }),
+    ...(event.environment === undefined
+      ? {}
+      : { environment: event.environment }),
+    ...(event.notEstablished === undefined
+      ? {}
+      : { notEstablished: event.notEstablished }),
+  });
+  if (evidence.present) {
+    children.push(
+      h(
+        'div',
+        {
+          key: 'evidence',
+          className: 'facetheory-stitch-audit-event-evidence',
+          'data-evidence-rows': String(evidence.rows.length),
+          'data-not-established-count': String(evidence.notEstablished.length),
+          style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+        },
+        evidence.rows.map((row) =>
+          h(
+            'p',
+            {
+              key: row.key,
+              className: 'facetheory-stitch-audit-event-evidence-row',
+              'data-evidence-key': row.key,
+              style: {
+                margin: 0,
+                fontSize: '12px',
+                color: 'var(--stitch-color-on-surface-variant, #464553)',
+              },
+            },
+            `${row.label}: ${row.value}`,
+          ),
+        ),
+        evidence.notEstablished.length === 0
+          ? null
+          : h(
+              'div',
+              {
+                className: 'facetheory-stitch-audit-event-not-established',
+                'data-not-established': 'true',
+              },
+              [
+                h(
+                  'span',
+                  {
+                    key: 'label',
+                    style: { fontSize: '12px', fontWeight: 600 },
+                  },
+                  VERIFICATION_EVIDENCE_LABELS.notEstablished,
+                ),
+                h(
+                  'ul',
+                  { key: 'list', style: { margin: 0, paddingLeft: '18px' } },
+                  evidence.notEstablished.map((entry, index) =>
+                    h('li', { key: `${index}-${entry}` }, entry),
+                  ),
+                ),
+              ],
+            ),
+      ),
+    );
   }
   if (event.externalLink !== undefined) {
     const link = renderExternalLink(event.externalLink);

@@ -26,6 +26,11 @@ import type {
 import type { OperatorEmptyStateIntent } from '../../stitch-admin/operator-visibility-types.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
 
+import {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from '../../stitch-admin/evidence-types.js';
+
 const h = React.createElement;
 
 const REDACTED_MARKER = '[redacted]';
@@ -890,9 +895,77 @@ function renderFinding(finding: WizardFinding): React.ReactElement {
           finding.evidence,
         )
       : null,
+    resolveVerificationEvidence({
+      ...(finding.version === undefined ? {} : { version: finding.version }),
+      ...(finding.environment === undefined
+        ? {}
+        : { environment: finding.environment }),
+      ...(finding.notEstablished === undefined
+        ? {}
+        : { notEstablished: finding.notEstablished }),
+    }).present
+      ? h(FindingEvidence, { finding })
+      : null,
     finding.metadata !== undefined
       ? h(MetadataBadgeGroup, { metadata: finding.metadata })
       : null,
+  );
+}
+
+function FindingEvidence(props: { finding: WizardFinding }): React.ReactElement {
+  const evidence = resolveVerificationEvidence({
+    ...(props.finding.version === undefined
+      ? {}
+      : { version: props.finding.version }),
+    ...(props.finding.environment === undefined
+      ? {}
+      : { environment: props.finding.environment }),
+    ...(props.finding.notEstablished === undefined
+      ? {}
+      : { notEstablished: props.finding.notEstablished }),
+  });
+  return h(
+    'div',
+    {
+      className: 'facetheory-stitch-wizard-finding-verification',
+      'data-not-established-count': String(evidence.notEstablished.length),
+      style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+    },
+    evidence.rows.map((row) =>
+      h(
+        'p',
+        {
+          key: row.key,
+          className: 'facetheory-stitch-wizard-finding-verification-row',
+          'data-evidence-key': row.key,
+          style: {
+            margin: 0,
+            fontSize: '12px',
+            color: 'var(--stitch-color-on-surface-variant, #464553)',
+          },
+        },
+        `${row.label}: ${row.value}`,
+      ),
+    ),
+    evidence.notEstablished.length === 0
+      ? null
+      : h(
+          'div',
+          {
+            className: 'facetheory-stitch-wizard-finding-not-established',
+            'data-not-established': 'true',
+          },
+          [
+            h('span', { key: 'label', style: { fontSize: '12px', fontWeight: 600 } }, VERIFICATION_EVIDENCE_LABELS.notEstablished),
+            h(
+              'ul',
+              { key: 'list', style: { margin: 0, paddingLeft: '18px' } },
+              evidence.notEstablished.map((entry, index) =>
+                h('li', { key: `${index}-${entry}` }, entry),
+              ),
+            ),
+          ],
+        ),
   );
 }
 

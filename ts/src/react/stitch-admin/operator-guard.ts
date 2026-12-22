@@ -2,7 +2,6 @@ import * as React from 'react';
 
 import { resolveOperatorGuardView } from '../../stitch-admin/operator-visibility-types.js';
 import type {
-  OperatorEmptyStateConfig,
   OperatorGuardState,
   OperatorGuardStatus,
   OperatorPlaceholderDataPolicy,
