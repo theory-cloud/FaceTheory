@@ -140,6 +140,21 @@ export function PreActionDisclosurePanel(
           [
             h('strong', { key: 'label' }, `${estimate.label}: `),
             h('span', { key: 'value' }, estimate.value),
+            estimate.href === undefined
+              ? null
+              : h(
+                  'a',
+                  {
+                    key: 'href',
+                    href: estimate.href,
+                    className: 'facetheory-stitch-disclosure-estimate-link',
+                    'data-estimate-href': 'true',
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    style: { marginLeft: '6px' },
+                  },
+                  estimate.hrefLabel ?? '',
+                ),
             estimate.detail === undefined
               ? null
               : h(

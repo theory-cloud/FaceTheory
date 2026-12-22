@@ -18,9 +18,27 @@
  */
 
 import type { WizardSafetyPolicy } from './wizard-types.js';
+import { safeMetadataHref } from './safe-url.js';
 
 /** Label rendered for any estimate the host could not establish. */
 export const DISCLOSURE_NOT_ESTABLISHED_LABEL = 'not established';
+
+/**
+ * The three estimates every disclosure surface renders, in render order.
+ *
+ * `PreActionDisclosurePanel`, the standalone `DisclosurePanel` and
+ * `WizardReconciliationPlanPanel` all read this same list through
+ * `resolveDisclosureEstimates`, so cost / shared / reversibility mean one
+ * thing and format one way wherever a host shows them.
+ */
+export const DISCLOSURE_ESTIMATE_SUBJECTS = [
+  'cost',
+  'shared',
+  'reversibility',
+] as const;
+
+/** Default link text for an estimate that carries a safe `href`. */
+export const DISCLOSURE_ESTIMATE_LINK_LABEL = 'Details';
 
 /** Section labels used when the host does not supply one. */
 export const DISCLOSURE_SECTION_LABELS = {
@@ -46,14 +64,32 @@ export interface DisclosureEstimate {
   value?: string | undefined;
   /** Detail copy rendered under the value or the not-established label. */
   detail?: string | undefined;
+  /**
+   * Optional link to the explanation behind the estimate. Filtered through
+   * `safeMetadataHref` at resolution time, so an obfuscated or non-HTTP(S)
+   * scheme never reaches an anchor. Adapters render it with
+   * `rel="noopener noreferrer"` and `target="_blank"`.
+   */
+  href?: string | undefined;
+  /** Link text for `href`; defaults to `DISCLOSURE_ESTIMATE_LINK_LABEL`. */
+  hrefLabel?: string | undefined;
 }
 
-export interface PreActionDisclosure {
-  /** Concrete changes the action will make. */
-  changes?: readonly string[] | undefined;
+/**
+ * The cost / shared / reversibility estimate triple. This is the shape the
+ * standalone `DisclosurePanel` props, the `WizardReconciliationPlan` envelope
+ * and the pre-action disclosure composite all extend, so there is one set of
+ * fields — not three divergent ones — across the three surfaces.
+ */
+export interface DisclosureEstimateSet {
   cost?: DisclosureEstimate | undefined;
   shared?: DisclosureEstimate | undefined;
   reversibility?: DisclosureEstimate | undefined;
+}
+
+export interface PreActionDisclosure extends DisclosureEstimateSet {
+  /** Concrete changes the action will make. */
+  changes?: readonly string[] | undefined;
 }
 
 /** Resolved text for one estimate. */
@@ -65,6 +101,10 @@ export interface ResolvedDisclosureEstimate {
   /** True when the host could not establish the value. */
   unknown: boolean;
   detail?: string;
+  /** Sanitized link target (only ever `http:`, `https:` or relative). */
+  href?: string;
+  /** Link text, present only together with `href`. */
+  hrefLabel?: string;
 }
 
 /**
@@ -93,6 +133,32 @@ export function resolveDisclosureEstimate(
     value: unknown ? DISCLOSURE_NOT_ESTABLISHED_LABEL : knownValue,
   };
   if (estimate.detail !== undefined) resolved.detail = estimate.detail;
+  const href = safeMetadataHref(estimate.href);
+  if (href !== undefined) {
+    resolved.href = href;
+    resolved.hrefLabel =
+      estimate.hrefLabel ?? DISCLOSURE_ESTIMATE_LINK_LABEL;
+  }
+  return resolved;
+}
+
+/**
+ * Resolves the cost / shared / reversibility estimate set for render.
+ *
+ * This is the single resolver every disclosure surface uses —
+ * `PreActionDisclosurePanel`, `DisclosurePanel` and
+ * `WizardReconciliationPlanPanel` — so an omitted estimate is absent
+ * everywhere and an `unknown` one renders the same not-established label,
+ * in the same order, in all three adapters and all three surfaces.
+ */
+export function resolveDisclosureEstimates(
+  estimates: DisclosureEstimateSet,
+): ResolvedDisclosureEstimate[] {
+  const resolved: ResolvedDisclosureEstimate[] = [];
+  for (const subject of DISCLOSURE_ESTIMATE_SUBJECTS) {
+    const estimate = resolveDisclosureEstimate(subject, estimates[subject]);
+    if (estimate !== undefined) resolved.push(estimate);
+  }
   return resolved;
 }
 
@@ -107,11 +173,7 @@ export interface ResolvedPreActionDisclosure {
 export function resolvePreActionDisclosure(
   disclosure: PreActionDisclosure,
 ): ResolvedPreActionDisclosure {
-  const estimates: ResolvedDisclosureEstimate[] = [];
-  for (const subject of ['cost', 'shared', 'reversibility'] as const) {
-    const resolved = resolveDisclosureEstimate(subject, disclosure[subject]);
-    if (resolved !== undefined) estimates.push(resolved);
-  }
+  const estimates = resolveDisclosureEstimates(disclosure);
   return {
     changes: disclosure.changes ?? [],
     estimates,

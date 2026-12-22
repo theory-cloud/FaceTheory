@@ -92,6 +92,16 @@
       >
         <strong>{estimate.label}: </strong>
         <span>{estimate.value}</span>
+        {#if estimate.href !== undefined}
+          <a
+            href={estimate.href}
+            class="facetheory-stitch-disclosure-estimate-link"
+            data-estimate-href="true"
+            target="_blank"
+            rel="noopener noreferrer"
+            style="margin-left: 6px;">{estimate.hrefLabel ?? ''}</a
+          >
+        {/if}
         {#if estimate.detail !== undefined}
           <span style="opacity: 0.9;"> — {estimate.detail}</span>
         {/if}

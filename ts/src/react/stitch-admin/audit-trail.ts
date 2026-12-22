@@ -19,6 +19,7 @@ import {
   resolveVerificationEvidence,
   VERIFICATION_EVIDENCE_LABELS,
 } from '../../stitch-admin/evidence-types.js';
+import { resolveDisclosureEstimates } from '../../stitch-admin/pre-action-disclosure-types.js';
 
 const h = React.createElement;
 
@@ -500,6 +501,7 @@ export function DisclosurePanel(
   const error = panel.status === 'error';
   const stateRole: 'alert' | undefined = error ? 'alert' : undefined;
   const panelContentId = `${panel.panelId}-region`;
+  const estimates = resolveDisclosureEstimates(panel);
   return h(
     'section',
     {
@@ -595,6 +597,56 @@ export function DisclosurePanel(
         'aria-hidden': panel.expanded ? 'false' : 'true',
         hidden: !panel.expanded,
       },
+      estimates.length === 0
+        ? null
+        : h(
+            'div',
+            {
+              key: 'estimates',
+              className: 'facetheory-stitch-disclosure-estimates',
+              'data-disclosure-estimates': 'true',
+              'data-estimate-surface': 'disclosure-panel',
+              style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+            },
+            estimates.map((estimate) =>
+              h(
+                'p',
+                {
+                  key: estimate.subject,
+                  className: 'facetheory-stitch-disclosure-estimate',
+                  'data-estimate-subject': estimate.subject,
+                  'data-estimate-known': estimate.unknown ? 'false' : 'true',
+                  style: { margin: 0, fontSize: '13px' },
+                },
+                [
+                  h('strong', { key: 'label' }, `${estimate.label}: `),
+                  h('span', { key: 'value' }, estimate.value),
+                  estimate.href === undefined
+                    ? null
+                    : h(
+                        'a',
+                        {
+                          key: 'href',
+                          href: estimate.href,
+                          className: 'facetheory-stitch-disclosure-estimate-link',
+                          'data-estimate-href': 'true',
+                          target: '_blank',
+                          rel: 'noopener noreferrer',
+                          style: { marginLeft: '6px' },
+                        },
+                        estimate.hrefLabel ?? '',
+                      ),
+                  estimate.detail === undefined
+                    ? null
+                    : h(
+                        'span',
+                        { key: 'detail', style: { opacity: 0.9 } },
+                        ` — ${estimate.detail}`,
+                      ),
+                ],
+              ),
+            ),
+          ),
       panel.expanded ? children : null,
     ),
     renderSafetyFootnote(panel.safetyPolicy),

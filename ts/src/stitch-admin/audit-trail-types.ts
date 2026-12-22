@@ -25,6 +25,7 @@
  */
 
 import type { OperatorVisibilityMetadata } from './operator-visibility-types.js';
+import type { DisclosureEstimate } from './pre-action-disclosure-types.js';
 import type { WizardSafetyPolicy } from './wizard-types.js';
 
 /**
@@ -191,4 +192,15 @@ export interface DisclosurePanelProps {
   status?: AuditTrailEventStatus;
   /** Explicit safety policy assertion. */
   safetyPolicy: WizardSafetyPolicy;
+  /**
+   * Optional cost estimate (pattern G6). Resolved through the shared
+   * `resolveDisclosureEstimates` so `{ kind: 'unknown' }` renders the
+   * not-established label — never a zero, never a blank claim. Omit the field
+   * and nothing is rendered, which is byte-identical to the pre-G6 panel.
+   */
+  cost?: DisclosureEstimate | undefined;
+  /** Optional shared-or-exposed estimate (pattern G6). See `cost`. */
+  shared?: DisclosureEstimate | undefined;
+  /** Optional reversibility estimate (pattern G6). See `cost`. */
+  reversibility?: DisclosureEstimate | undefined;
 }
