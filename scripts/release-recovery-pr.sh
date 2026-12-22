@@ -25,7 +25,10 @@
 #
 # A pull request that fails any of 1-4 is refused by name, because resetting the
 # label of a pull request whose merge commit this tree cannot prove is exactly
-# the kind of unproven state the lane exists to stop. When no merged pull request
+# the kind of unproven state the lane exists to stop. The same rule holds for
+# every OTHER candidate in the ambiguity check: when a candidate's merge commit
+# or its manifest/VERSION cannot be read, the lane refuses instead of silently
+# treating that candidate as a non-match. When no merged pull request
 # on the branch carries the label at all, the script prints nothing and exits 0:
 # the caller decides what that means for the version it is recovering.
 #
@@ -247,13 +250,20 @@ while [[ "${candidate_index}" -lt "${#candidate_numbers[@]}" ]]; do
   other_number="${candidate_numbers[${candidate_index}]}"
   other_sha="${candidate_shas[${candidate_index}]}"
   candidate_index=$((candidate_index + 1))
+  # Every fact needed to decide whether this candidate ALSO records the version
+  # is read, or the lane refuses by name. A fact this lane cannot read is never
+  # read as absence: skipping an unreadable candidate would let the lane
+  # conclude "only one pull request records this version" when it simply could
+  # not see the other one, which is how an ambiguous recovery becomes a guessed
+  # one (ADV-FT703-R0-F8).
   if [[ ! "${other_sha}" =~ ^[0-9a-f]{40}$ ]]; then
-    continue
+    fail "merged pull request #${other_number} carrying label ${label} reports merge commit ${other_sha:-<empty>}, which is not an immutable commit, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
   fi
   if ! git cat-file -e "${other_sha}^{commit}" 2>/dev/null; then
-    continue
+    fail "merged pull request #${other_number} carrying label ${label} reports merge commit ${other_sha}, which is not in this checkout, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
   fi
-  other_manifest="$(git_show_version "${manifest}" "${other_sha}")" || continue
+  other_manifest="$(git_show_version "${manifest}" "${other_sha}")" \
+    || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has no readable ${manifest}, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
   other_manifest_version="$(MANIFEST_TEXT="${other_manifest}" python3 - <<'PY'
 import json
 import os
@@ -264,15 +274,16 @@ except json.JSONDecodeError:
     raise SystemExit(1)
 print(str(data.get(".", "")).strip())
 PY
-)" || continue
-  other_version_text="$(git_show_version VERSION "${other_sha}")" || continue
+)" || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has an unreadable ${manifest}, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
+  other_version_text="$(git_show_version VERSION "${other_sha}")" \
+    || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has no readable VERSION, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
   other_version="$(VERSION_TEXT="${other_version_text}" python3 - <<'PY'
 import os
 
 line = os.environ["VERSION_TEXT"].splitlines()[0] if os.environ["VERSION_TEXT"] else ""
 print(line.split("#", 1)[0].strip())
 PY
-)" || continue
+)" || fail "merged pull request #${other_number} carrying label ${label} merge commit ${other_sha} has an unreadable VERSION, so whether it records version ${version} cannot be read; refusing rather than treating an unreadable candidate as a non-matching one"
   if [[ "${other_manifest_version}" == "${version}" && "${other_version}" == "${version}" ]]; then
     matching_prs+=("${other_number}")
   fi

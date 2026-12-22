@@ -290,4 +290,38 @@ for workflow in .github/workflows/release.yml .github/workflows/prerelease.yml; 
 done
 echo "test-release-recovery-pr: PASS (neither release lane carries a title or search lookup)"
 
+# --- control: an unreadable ambiguity candidate (ADV-FT703-R0-F8) -----------
+# 202 records 6.0.1 and is readable. 203 carries the same label but reports a
+# merge commit this checkout does not have, so whether 203 also records 6.0.1
+# cannot be read. Before the fix the lane `continue`d past 203 as if it were a
+# non-match and printed 202; a fact this lane cannot read is never read as
+# absence, so it must refuse by name and say why.
+unreadable_payload="${work_dir}/pulls-ambiguity-unreadable.json"
+write_payload "${unreadable_payload}" \
+  "202|2026-12-16T00:00:00Z|autorelease: tagged|${amb_second}" \
+  "203|2026-12-10T00:00:00Z|autorelease: tagged|${absent_sha}"
+
+if output="$(
+  STUB_PAYLOAD="${unreadable_payload}" \
+  GH_BIN="${stub_dir}/gh" \
+  REPO_ROOT="${amb_fixture}" \
+    bash "${repo_root}/scripts/release-recovery-pr.sh" \
+      --branch main \
+      --label "autorelease: tagged" \
+      --manifest .release-please-manifest.json \
+      --version 6.0.1 \
+      --repository theory-cloud/FaceTheory \
+      2>&1
+)"; then
+  fail "a labelled candidate whose merge commit is absent from the checkout must be refused, got '${output}'"
+fi
+[[ "${output}" == *"#203"* ]] ||
+  fail "the refusal must name the unreadable candidate pull request, got '${output}'"
+[[ "${output}" == *"cannot be read"* ]] ||
+  fail "the refusal must say the candidate's version cannot be read, got '${output}'"
+[[ "${output}" == *"rather than treating an unreadable candidate as a non-matching one"* ]] ||
+  fail "the refusal must state the fail-closed rule, got '${output}'"
+echo "test-release-recovery-pr: PASS (an unreadable ambiguity candidate is refused, never skipped)"
+
 echo "test-release-recovery-pr: PASS"
+
