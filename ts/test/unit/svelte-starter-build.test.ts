@@ -226,3 +226,160 @@ test('item 20a control: without the starter shim the same config fails with TS23
     await rm(controlDir, { recursive: true, force: true });
   }
 });
+
+/**
+ * ADV-FT703-R0-F5: the starter shim must not be a narrower contract than the
+ * plugin it stands in for. `rollup-plugin-svelte@7` accepts `include`,
+ * `exclude`, `extensions`, `preprocess`, `onwarn`, `emitCss` and
+ * `compilerOptions`; the first version of this shim declared only the last two,
+ * so a consumer passing any documented option got a false "unknown property"
+ * error and would have had to cast or suppress it.
+ *
+ * The two tests below are one control pair: the same probe file, the same
+ * NodeNext config, the shipped shim (passes) and the pre-fix narrow shim
+ * (fails with TS2353 naming `include`).
+ */
+const PLUGIN_OPTIONS_PROBE = `import type { PreprocessorGroup } from 'svelte/compiler';
+import svelte from 'rollup-plugin-svelte';
+
+const preprocess: PreprocessorGroup[] = [
+  { style: ({ content }) => ({ code: content }) },
+];
+
+export const plugin = svelte({
+  include: ['src/**/*.svelte'],
+  exclude: 'node_modules/**',
+  extensions: ['.svelte'],
+  preprocess,
+  emitCss: true,
+  compilerOptions: { generate: 'client', dev: true, filename: 'App.svelte' },
+  onwarn(warning, handler) {
+    handler(warning);
+  },
+});
+`;
+
+const PRE_FIX_NARROW_SHIM = `declare module 'rollup-plugin-svelte' {
+  import type { Plugin } from 'rollup';
+  import type { CompileOptions } from 'svelte/compiler';
+
+  interface Options {
+    emitCss: boolean;
+    compilerOptions: CompileOptions;
+  }
+
+  function svelte(options?: Partial<Options>): Plugin;
+  export = svelte;
+}
+`;
+
+async function runTsc(
+  tsconfigPath: string,
+  cwd: string,
+): Promise<{ ok: boolean; output: string }> {
+  try {
+    const result = await execFileAsync(tscBin, ['-p', tsconfigPath, '--noEmit'], { cwd });
+    return { ok: true, output: `${result.stdout}${result.stderr}` };
+  } catch (error) {
+    const failure = error as { stdout?: string; stderr?: string };
+    return { ok: false, output: `${failure.stdout ?? ''}${failure.stderr ?? ''}` };
+  }
+}
+
+test('item 20a: the shipped starter shim admits every documented rollup-plugin-svelte option', async () => {
+  await writeStarter();
+  try {
+    await writeFile(
+      path.join(starterDir, 'plugin-options-probe.ts'),
+      PLUGIN_OPTIONS_PROBE,
+      'utf8',
+    );
+    const tsconfigPath = path.join(starterDir, 'tsconfig.plugin-options.json');
+    await writeFile(
+      tsconfigPath,
+      `${JSON.stringify(
+        {
+          ...NODENEXT_TSCONFIG,
+          files: ['plugin-options-probe.ts', 'src/svelte.d.ts'],
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+
+    const result = await runTsc(tsconfigPath, starterDir);
+    assert.equal(
+      result.ok,
+      true,
+      `valid rollup-plugin-svelte options must typecheck under NodeNext with the starter shim:\n${result.output}`,
+    );
+    assert.equal(
+      result.output.includes('TS2353'),
+      false,
+      `the shim must not reject documented plugin options as excess properties:\n${result.output}`,
+    );
+  } finally {
+    await rm(starterDir, { recursive: true, force: true });
+  }
+});
+
+test('item 20a control: the pre-fix narrow shim rejects the same valid options with TS2353', async () => {
+  const controlDir = path.resolve('.tmp-facetheory-svelte-starter-options-control');
+  await rm(controlDir, { recursive: true, force: true });
+  await mkdir(controlDir, { recursive: true });
+  try {
+    const starter = renderSvelteStarter();
+    const packageJson = starter.find((file) => file.path === 'package.json');
+    assert.notEqual(
+      packageJson,
+      undefined,
+      'the Svelte starter must render a package.json so the probe resolves as ESM like the starter',
+    );
+    await writeFile(
+      path.join(controlDir, 'package.json'),
+      packageJson?.content ?? '',
+      'utf8',
+    );
+    await writeFile(
+      path.join(controlDir, 'svelte-narrow.d.ts'),
+      PRE_FIX_NARROW_SHIM,
+      'utf8',
+    );
+    await writeFile(
+      path.join(controlDir, 'plugin-options-probe.ts'),
+      PLUGIN_OPTIONS_PROBE,
+      'utf8',
+    );
+    const tsconfigPath = path.join(controlDir, 'tsconfig.json');
+    await writeFile(
+      tsconfigPath,
+      `${JSON.stringify(
+        {
+          ...NODENEXT_TSCONFIG,
+          files: ['plugin-options-probe.ts', 'svelte-narrow.d.ts'],
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+
+    const result = await runTsc(tsconfigPath, controlDir);
+    assert.equal(
+      result.ok,
+      false,
+      'the planted control (pre-fix narrow shim) must fail to typecheck the documented options',
+    );
+    assert.ok(
+      result.output.includes('TS2353'),
+      `the control must fail with TS2353 (excess property), got:\n${result.output}`,
+    );
+    assert.ok(
+      result.output.includes('include'),
+      `the control must name 'include' as the rejected option, got:\n${result.output}`,
+    );
+  } finally {
+    await rm(controlDir, { recursive: true, force: true });
+  }
+});
