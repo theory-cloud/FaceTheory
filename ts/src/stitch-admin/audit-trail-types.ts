@@ -25,7 +25,6 @@
  */
 
 import type { OperatorVisibilityMetadata } from './operator-visibility-types.js';
-import type { PreActionDisclosure } from './pre-action-disclosure-types.js';
 import type { WizardSafetyPolicy } from './wizard-types.js';
 
 /**
@@ -190,13 +189,6 @@ export interface DisclosurePanelProps {
   tone?: AuditTrailEventTone;
   /** Optional status; `error` makes the panel announce as `role="alert"`. */
   status?: AuditTrailEventStatus;
-  /**
-   * Optional pre-action disclosure content (pattern G6): what changes, what it
-   * costs, what it shares, whether it can be reversed — each with an explicit
-   * `unknown` variant. Rendered inside the disclosure region; expansion stays
-   * host-controlled through `expanded`.
-   */
-  disclosure?: PreActionDisclosure;
   /** Explicit safety policy assertion. */
   safetyPolicy: WizardSafetyPolicy;
 }
