@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-ts-pack.sh"
       ],
-      "durationSeconds": 11.598,
+      "durationSeconds": 11.266,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-22T14:11:59Z",
+      "finishedAt": "2026-12-22T15:28:33Z",
       "id": "ts-pack",
-      "inputsDigest": "sha256:110619d95cf7ec8ef66ab510584e430914763d700dcd5b7cdee87926b47333d2",
+      "inputsDigest": "sha256:abb687c27cf49e4caa6678679d1c337a2697094a493d62cd6d67ba49c95fdb07",
       "logDigest": "sha256:48ec5c038f00610105452efff6c88a8df2a70e9dc97063677588e95cdec4d14d",
-      "logRef": "gov-infra/evidence/local/ts-pack-ts-pack-20261222T141148Z-19.log",
+      "logRef": "gov-infra/evidence/local/ts-pack-ts-pack-20261222T152822Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-22T14:11:48Z"
+      "startedAt": "2026-12-22T15:28:22Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "floor-node22",
   "reason": "",
-  "recordedAt": "2026-12-22T14:11:59Z",
+  "recordedAt": "2026-12-22T15:28:33Z",
   "releaseOnly": {
     "digest": "sha256:6af7c668c575172b84d1688c7e244e26db76e8d4d25825ac83d5fa0c2793c215",
     "fileCount": 16,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:bb0a7d8e73a465ef7c4e6c07307406a26381e12004960e76a485bd6a488fc6ce",
-    "fileCount": 611,
+    "digest": "sha256:13854224d01a7b8d18a76ffab3c4905d2cb5635bb11c4163cf76a84a33492626",
+    "fileCount": 612,
     "paths": [
       "ts/",
       "VERSION",
@@ -59,8 +59,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:30505abe350744606bade2c11ff1f5d6ad350c71cd1be643609440107daba58e",
-    "fileCount": 964
+    "digest": "sha256:0333adecf2d7db24899532d0adbdf9e6b7eaa5380a4a47c8a23f311dc10ea49e",
+    "fileCount": 966
   },
   "verdict": "PASS"
 }
