@@ -17,8 +17,11 @@
  *     `WizardReconciliationPlanPanel` (the estimate `href` resolved by the
  *     neutral `resolveDisclosureEstimates`, and the row provenance `href`);
  *   - **the three adapters agree value for value** — same anchor presence, same
- *     rendered `href`, same `rel`. A refused value renders no anchor in any
- *     adapter; an admitted value renders the identical anchor in all three;
+ *     rendered `href`, same `rel`, same `target`. A refused value renders no
+ *     anchor in any adapter; an admitted value renders the identical anchor in
+ *     all three (ADV-FT707-R0-F1 added `target` to that agreement, so an
+ *     adapter that opened an admitted link in a new tab while its peers stayed
+ *     in-page is drift this test now sees);
  *   - the admitted set is the shared policy's set: `http:`, `https:` and
  *     relative/hash/query targets, with `mailto:` and `tel:` refused in every
  *     adapter (so the fix cannot quietly widen one surface).
@@ -160,13 +163,22 @@ async function renderVue(renderFn: () => unknown): Promise<string> {
 type AdapterMarkup = { react: string; vue: string; svelte: string };
 
 /** One parsed anchor, as the browser would see it after attribute decoding. */
-type Anchor = { href: string | null; rel: string | null };
+type Anchor = {
+  href: string | null;
+  rel: string | null;
+  target: string | null;
+};
 
 function anchorsIn(html: string): Anchor[] {
   const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
   return Array.from(dom.window.document.querySelectorAll('a')).map((anchor) => ({
     href: anchor.getAttribute('href'),
     rel: anchor.getAttribute('rel'),
+    // `target` decides where an admitted link opens, so it is part of the
+    // adapter agreement: an adapter that opened the same href in a new tab
+    // while its peers stayed in-page would be link drift the comparison could
+    // not see (ADV-FT707-R0-F1).
+    target: anchor.getAttribute('target'),
   }));
 }
 
@@ -175,6 +187,8 @@ type HrefSurface = {
   name: string;
   /** The `rel` an admitted value must carry, or null when none is set. */
   expectedRel: string | null;
+  /** The `target` an admitted value must carry, or null when none is set. */
+  expectedTarget: string | null;
   render(href: string): Promise<AdapterMarkup>;
 };
 
@@ -232,6 +246,7 @@ const SURFACES: readonly HrefSurface[] = [
   {
     name: 'MetadataBadge href',
     expectedRel: null,
+    expectedTarget: null,
     render: async (href) => ({
       react: renderToStaticMarkup(
         React.createElement(ReactMetadataBadge, { label: 'Source', href }),
@@ -248,6 +263,7 @@ const SURFACES: readonly HrefSurface[] = [
   {
     name: 'MetadataBadgeGroup provenance href',
     expectedRel: null,
+    expectedTarget: null,
     render: async (href) => {
       const metadata = provenanceMetadata(href);
       return {
@@ -264,6 +280,7 @@ const SURFACES: readonly HrefSurface[] = [
   {
     name: 'WizardAuthorityContextStripPanel item href',
     expectedRel: null,
+    expectedTarget: null,
     render: async (href) => {
       const strip = authorityStrip(href);
       return {
@@ -280,6 +297,7 @@ const SURFACES: readonly HrefSurface[] = [
   {
     name: 'WizardReconciliationPlanPanel estimate href',
     expectedRel: 'noopener noreferrer',
+    expectedTarget: '_blank',
     render: async (href) => {
       const plan = reconciliationPlan([plainRow()], {
         cost: { kind: 'known', value: 'No new hosting charge', href },
@@ -300,6 +318,7 @@ const SURFACES: readonly HrefSurface[] = [
   {
     name: 'WizardReconciliationPlanPanel row provenance href',
     expectedRel: null,
+    expectedTarget: null,
     render: async (href) => {
       const plan = reconciliationPlan([
         { ...plainRow(), metadata: provenanceMetadata(href) },
@@ -424,7 +443,13 @@ test('metadata-href parity: an admitted value renders the same anchor in every a
   for (const surface of SURFACES) {
     for (const value of ADMITTED_HREFS) {
       const markup = await surface.render(value);
-      const expected: Anchor[] = [{ href: value, rel: surface.expectedRel }];
+      const expected: Anchor[] = [
+        {
+          href: value,
+          rel: surface.expectedRel,
+          target: surface.expectedTarget,
+        },
+      ];
       const anchors = {
         react: anchorsIn(markup.react),
         vue: anchorsIn(markup.vue),
