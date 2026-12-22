@@ -11,6 +11,7 @@
     AuditTrailEventTone,
     AuditTrailVariant,
   } from '../../stitch-admin/audit-trail-types.js';
+  import { safeMetadataHref } from '../../stitch-admin/safe-url.js';
   import MetadataBadgeGroup from './MetadataBadgeGroup.svelte';
 
   let {
@@ -43,22 +44,12 @@
   function eventRole(event: AuditTrailEvent): 'alert' | 'listitem' {
     return event.status === 'error' ? 'alert' : 'listitem';
   }
-  // Mirrors `stitch-admin/safe-url.ts#safeMetadataHref` — kept inline so the
-  // Svelte SSR test harness doesn't need to resolve sibling JS modules across
-  // the temp-dir boundary used by the unit-test compiler shim.
-  const SAFE_HREF_BASE = 'https://facetheory.invalid';
+  // The shared navigable-href policy. This used to be an inline copy, which
+  // meant a hostile value could be refused by the React and Vue adapters and
+  // accepted here; the harness resolves sibling `.js` imports, so the copy is
+  // gone and the policy has one home (`src/safe-href.ts`).
   function safeLinkHref(href: string): string | undefined {
-    const value = String(href ?? '').trim();
-    if (value === '') return undefined;
-    try {
-      const parsed = new URL(value, SAFE_HREF_BASE);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return undefined;
-      }
-      return value;
-    } catch {
-      return undefined;
-    }
+    return safeMetadataHref(href);
   }
   function groupErrorCount(group: AuditTrailEventGroup): number {
     return group.events.filter((e) => e.status === 'error').length;
