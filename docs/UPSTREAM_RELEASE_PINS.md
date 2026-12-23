@@ -89,8 +89,11 @@ with the allowlist untouched. The CDK `inBundle` entries are preserved in both i
 move in this release: the Go `internal/localrunner` TTL reader now accepts DynamoDB TTL numbers in decimal and exponent
 spellings. Every `go install github.com/theory-cloud/apptheory/v7/cmd/apptheory-local@v7.12.1` command and
 `…/apptheory-local/v7.12.1/bin` `GOBIN` path in these docs moved with the pin. The upstream
-`docs/examples/local-runner.md` the docs link to is byte-identical at `v7.12.0` and `v7.12.1`, so the
-`#declared-ports` and `#install-the-command` anchors those links carry still resolve.
+`docs/examples/local-runner.md` the docs link to is byte-identical at `v7.12.0` and `v7.12.1`, and the
+`#declared-ports` and `#run-your-own-app` anchors those links now carry resolve against its headings
+(`#run-your-own-app` is the section that shows the install/run command; upstream has no
+`#install-the-command` heading, so this PR also repointed the two pre-existing dead
+`#install-the-command` links to `#run-your-own-app`).
 
 ## 7.12.0 (runtime + CDK) / 7.2.4 Compatibility Impact
 

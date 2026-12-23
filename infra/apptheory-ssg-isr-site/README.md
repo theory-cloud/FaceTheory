@@ -110,7 +110,7 @@ GOBIN="$HOME/.cache/facetheory-examples-local/apptheory-local/v7.12.1/bin" \
 ```
 
 The install command and the profile rules are AppTheory's
-[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.12.1/docs/examples/local-runner.md#install-the-command).
+[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.12.1/docs/examples/local-runner.md#run-your-own-app).
 The runner reports both listeners: `8246` is the `AWS_IAM` Function URL, which
 refuses unsigned requests, and the CloudFront distribution is the next port
 (`8247`) — the order AppTheory's

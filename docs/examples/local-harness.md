@@ -467,7 +467,7 @@ go version -m "$APPTHEORY_LOCAL"   # path .../cmd/apptheory-local; mod .../v7 mu
 ```
 
 The install command and profile rules are AppTheory's
-[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.12.1/docs/examples/local-runner.md#install-the-command).
+[`docs/examples/local-runner.md`](https://github.com/theory-cloud/AppTheory/blob/v7.12.1/docs/examples/local-runner.md#run-your-own-app).
 
 Bundle the example's own entry from `ts/` in a subshell, with `ts/dist` already
 built, so the shell stays at the repository root for the steps that follow:
