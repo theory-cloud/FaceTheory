@@ -33,9 +33,9 @@ The Svelte peer range is `>=5.55.7`. FaceTheory v4.0.0 dropped Svelte 4 support 
 
 Optional companion packages:
 
-- AppTheory runtime: `https://github.com/theory-cloud/AppTheory/releases/download/v7.11.0/theory-cloud-apptheory-7.11.0.tgz`
-- AppTheory CDK: `https://github.com/theory-cloud/AppTheory/releases/download/v7.11.0/theory-cloud-apptheory-cdk-7.11.0.tgz`
-- TableTheory runtime: `https://github.com/theory-cloud/TableTheory/releases/download/v7.2.2/theory-cloud-tabletheory-ts-7.2.2.tgz`
+- AppTheory runtime: `https://github.com/theory-cloud/AppTheory/releases/download/v7.12.0/theory-cloud-apptheory-7.12.0.tgz`
+- AppTheory CDK: `https://github.com/theory-cloud/AppTheory/releases/download/v7.12.0/theory-cloud-apptheory-cdk-7.12.0.tgz`
+- TableTheory runtime: `https://github.com/theory-cloud/TableTheory/releases/download/v7.2.4/theory-cloud-tabletheory-ts-7.2.4.tgz`
 
 ## Minimal App
 
