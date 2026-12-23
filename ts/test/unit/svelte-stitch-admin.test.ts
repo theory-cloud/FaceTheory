@@ -22,6 +22,35 @@ const sampleCorrelation = {
   requestId: 'lambda_req_123',
 } satisfies OperatorCorrelationMetadata;
 
+/**
+ * Rewrites a compiled Svelte server module so it can be imported from the
+ * temp dir:
+ *
+ *  - `./Foo.svelte` becomes `./Foo.mjs`, the sibling module written next to it.
+ *  - Every relative `.js` specifier that resolves to a real `.ts` source is
+ *    replaced by the absolute `file://` URL of that source, because the temp
+ *    dir sits at a different depth than the component's own directory.
+ *
+ * Applied to dependent components as well as the main component: a dependent
+ * component (e.g. `HelpLink.svelte` inside `GuardedOperatorShell.svelte`)
+ * importing a core module has the same depth mismatch.
+ */
+function rewriteRelativeImports(code: string, componentDir: string): string {
+  return code
+    .replace(/(['"])(\.\/[A-Za-z0-9_\-]+)\.svelte\1/g, '$1$2.mjs$1')
+    .replace(
+      /from\s+(['"])(\.{1,2}\/[^'"]+\.js)\1/g,
+      (full, quote: string, specifier: string) => {
+        const tsPath = path
+          .resolve(componentDir, specifier)
+          .replace(/\.js$/, '.ts');
+        return existsSync(tsPath)
+          ? `from ${quote}${pathToFileURL(tsPath).href}${quote}`
+          : (full as string);
+      },
+    );
+}
+
 async function renderComponent(
   componentPath: string,
   props: Record<string, unknown>,
@@ -54,25 +83,17 @@ async function renderComponent(
       filename: dep,
     } as never);
     const depMjsName = dep.replace(/\.svelte$/, '.mjs');
-    await writeFile(path.join(dir, depMjsName), depCompiled.js.code, 'utf8');
+    await writeFile(
+      path.join(dir, depMjsName),
+      rewriteRelativeImports(depCompiled.js.code, componentDir),
+      'utf8',
+    );
   }
 
   // Rewrite ./Foo.svelte imports in the main component's compiled JS to
   // point at the sibling .mjs files we just emitted, so Node can resolve
   // them under the temp dir.
-  const rewrittenCode = compiled.js.code
-    .replace(/(['"])(\.\/[A-Za-z0-9_\-]+)\.svelte\1/g, '$1$2.mjs$1')
-    .replace(
-      /from\s+(['"])(\.{1,2}\/[^'"]+\.js)\1/g,
-      (full, quote: string, specifier: string) => {
-        const tsPath = path
-          .resolve(componentDir, specifier)
-          .replace(/\.js$/, '.ts');
-        return existsSync(tsPath)
-          ? `from ${quote}${pathToFileURL(tsPath).href}${quote}`
-          : (full as string);
-      },
-    );
+  const rewrittenCode = rewriteRelativeImports(compiled.js.code, componentDir);
 
   const file = path.join(
     dir,

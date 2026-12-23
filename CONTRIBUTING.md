@@ -23,7 +23,7 @@ Release-train PRs are intentionally narrow:
 - normal work targets `staging` and must include the current `main` baseline when `staging` is behind a stable release;
 - only `staging` or `release-please--branches--premain` targets `premain`;
 - only `premain` or `release-please--branches--main` targets `main`;
-- the generated premain Release Please PR must be RC-shaped, while the generated main Release Please PR must be stable-shaped.
+- the generated premain and main Release Please PRs are bound by facts the lane can verify — the branch, the author, the tree the head records, and the version that tree carries — never by the PR's title, its label text, or the shape of the version it advertises.
 
 The full `make rubric` gate and deterministic release-asset build verification run for PRs targeting `staging` (and explicit manual CI dispatch). Premain/main workflows use release hygiene, build, and postcondition checks so RC and stable publish paths cannot silently no-op.
 

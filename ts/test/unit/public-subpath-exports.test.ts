@@ -46,8 +46,27 @@ import type {
   WizardReconciliationPlanPanelProps as VueWizardReconciliationPlanPanelProps,
 } from '@theory-cloud/facetheory/vue/stitch-admin';
 
+import type {
+  CopyOutcome as AdminCopyOutcome,
+  CopyableCodeIds as AdminCopyableCodeIds,
+  DisclosureEstimateSet as AdminDisclosureEstimateSet,
+  PreActionDisclosure as AdminPreActionDisclosure,
+  PreActionDisclosurePanelProps as AdminPreActionDisclosurePanelProps,
+  ResolvedPreActionDisclosure as AdminResolvedPreActionDisclosure,
+  VerificationEvidenceRow as AdminVerificationEvidenceRow,
+  VerificationEvidenceSummary as AdminVerificationEvidenceSummary,
+  WizardCapabilityReview as AdminWizardCapabilityReview,
+} from '@theory-cloud/facetheory/stitch-admin';
+import type {
+  FocusElementOptions as RootFocusElementOptions,
+  FocusReturnHandle as RootFocusReturnHandle,
+} from '@theory-cloud/facetheory';
+
 type Expect<T extends true> = T;
 type ValueExport<Module, Key extends keyof Module> = Module[Key];
+type ModuleExportsKeys<Module, Keys extends keyof Module> = Keys extends keyof Module
+  ? true
+  : never;
 type SvelteComponentExport<T> = T extends SvelteComponent<any> ? true : false;
 
 type _SveltePublicStitchSubpathSmoke = [
@@ -206,4 +225,85 @@ const svelteHostedAuthInvalidAuthoring = [
 test('svelte hosted-auth declarations admit the six optional zero-arity snippet props and reject invalid authoring', () => {
   assert.ok(svelteHostedAuthSnippetProps);
   assert.ok(svelteHostedAuthInvalidAuthoring);
+});
+
+/* P2-9 pattern surface (ADV-FT703-R0-F6): every new public type and primitive
+ * is reachable from the documented subpath — and only from the subpath that
+ * documents it. These are compile-time assertions; the `satisfies` below turns
+ * a missing export into a typecheck failure, not a runtime surprise. */
+type _PatternMilestoneAdminSubpathSmoke = [
+  Expect<
+    ModuleExportsKeys<
+      typeof import('@theory-cloud/facetheory/stitch-admin'),
+      | 'resolveDisclosureEstimates'
+      | 'DISCLOSURE_ESTIMATE_SUBJECTS'
+      | 'DISCLOSURE_ESTIMATE_LINK_LABEL'
+      | 'resolveVerificationEvidence'
+      | 'VERIFICATION_EVIDENCE_LABELS'
+      | 'resolveCapabilityReviewDetails'
+      | 'resolveComparisonTable'
+      | 'resolveActionStepIds'
+      | 'resolveCopyableCodeIds'
+      | 'copyFailedOutcome'
+      | 'COPY_FAILED_MESSAGE'
+      | 'safeMetadataHref'
+    >
+  >,
+  AdminDisclosureEstimateSet,
+  AdminPreActionDisclosure,
+  AdminPreActionDisclosurePanelProps,
+  AdminResolvedPreActionDisclosure,
+  AdminVerificationEvidenceRow,
+  AdminVerificationEvidenceSummary,
+  AdminCopyableCodeIds,
+  AdminCopyOutcome,
+  AdminWizardCapabilityReview,
+];
+
+type _PatternMilestoneRootSubpathSmoke = [
+  Expect<
+    ModuleExportsKeys<
+      typeof import('@theory-cloud/facetheory'),
+      | 'resolveSafeHref'
+      | 'isHttpUrl'
+      | 'decodeHrefCharacterReferences'
+      | 'normalizeHrefForInspection'
+      | 'focusById'
+      | 'focusElement'
+      | 'focusMainContent'
+      | 'focusNextHeading'
+      | 'focusedAriaLiveRegion'
+      | 'isAriaLiveElement'
+      | 'canReceiveFocus'
+      | 'resolveFocusDocument'
+      | 'createFocusReturn'
+      | 'describeFocusOrder'
+      | 'FOCUSABLE_SELECTOR'
+      | 'HEADING_SELECTOR'
+      | 'SKIP_LINK_LABEL'
+      | 'SKIP_LINK_CLASS_NAME'
+      | 'SKIP_LINK_TARGET_ID'
+      | 'NAV_ACTIVE_ARIA_CURRENT'
+    >
+  >,
+  RootFocusElementOptions,
+  RootFocusReturnHandle,
+];
+
+// The focus and href primitives are framework-agnostic core, not stitch-admin
+// surface: they stay reachable only from the root specifier that documents them.
+type _PatternMilestoneWrongSubpath = [
+  // @ts-expect-error focusById is exported from the root specifier, not stitch-admin
+  ValueExport<typeof import('@theory-cloud/facetheory/stitch-admin'), 'focusById'>,
+  // @ts-expect-error resolveSafeHref is exported from the root specifier, not stitch-admin
+  ValueExport<typeof import('@theory-cloud/facetheory/stitch-admin'), 'resolveSafeHref'>,
+];
+
+const patternMilestoneSubpathExportsResolve = true satisfies
+  | (_PatternMilestoneAdminSubpathSmoke extends readonly unknown[] ? true : never)
+  | (_PatternMilestoneRootSubpathSmoke extends readonly unknown[] ? true : never)
+  | (_PatternMilestoneWrongSubpath extends readonly unknown[] ? true : never);
+
+test('the P2-9 pattern types and primitives resolve from the documented subpaths', () => {
+  assert.equal(patternMilestoneSubpathExportsResolve, true);
 });

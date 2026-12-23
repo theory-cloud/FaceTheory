@@ -399,6 +399,33 @@
         }
       ]
     },
+    "infra-sites": {
+      "kind": "source",
+      "environment": [
+        "node",
+        "platform"
+      ],
+      "profiles": [
+        "floor-node24"
+      ],
+      "description": "The two reference infrastructure projects' snapshot/synth suites as their own claim. Each of infra/apptheory-ssr-site and infra/apptheory-ssg-isr-site builds the FaceTheory package from ts/ and compares the CloudFormation it synthesizes against committed snapshots, so a pin move's \"the templates are byte-identical\" claim has an executed record of its own instead of riding inside the rubric's ** scope, where one record answers forty other questions too. Both projects declare engines.node >= 24, so the Node 24 floor on linux/arm64 is the claim this record carries; the suite builds ts/dist itself, which is why ts/ is declared scope.",
+      "resource": "repo-write",
+      "paths": [
+        "infra/apptheory-ssr-site/",
+        "infra/apptheory-ssg-isr-site/",
+        "ts/",
+        "scripts/verify-infra-sites.sh"
+      ],
+      "commands": [
+        {
+          "id": "infra-sites",
+          "argv": [
+            "bash",
+            "scripts/verify-infra-sites.sh"
+          ]
+        }
+      ]
+    },
     "rubric": {
       "kind": "source",
       "environment": [

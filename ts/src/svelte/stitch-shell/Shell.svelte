@@ -3,6 +3,11 @@
   import Sidebar from './Sidebar.svelte';
   import Topbar from './Topbar.svelte';
   import type { NavItem } from './nav-types.js';
+  import {
+    SKIP_LINK_CLASS_NAME,
+    SKIP_LINK_LABEL,
+    SKIP_LINK_TARGET_ID,
+  } from '../../focus.js';
 
   // Consumer-facing snippets are destructured under `*Slot` local names so the
   // `{#snippet name()}` blocks forwarded to Sidebar/Topbar below (which must be
@@ -51,6 +56,15 @@
   class="facetheory-stitch-shell"
   style="min-height:100vh;display:flex;background:var(--stitch-color-background, #faf8ff);"
 >
+  <a
+    class={`${SKIP_LINK_CLASS_NAME} facetheory-rcp-visually-hidden`}
+    href={`#${SKIP_LINK_TARGET_ID}`}
+    data-skip-link="true"
+    style="position:absolute;left:-9999px;top:0;"
+  >
+    {SKIP_LINK_LABEL}
+  </a>
+
   <Sidebar {nav} {activeKey} {openKeys} {collapsed} {onNavigate}>
     {#snippet brand()}<div>{@render brandSlot?.()}</div>{/snippet}
     {#snippet footer()}<div>{@render sidebarFooterSlot?.()}</div>{/snippet}
@@ -65,7 +79,12 @@
       {#snippet right()}<div>{@render topbarRightSlot?.()}</div>{/snippet}
     </Topbar>
 
-    <main class="facetheory-stitch-shell-content" style="padding:0;overflow:auto;flex:1;">
+    <main
+      id={SKIP_LINK_TARGET_ID}
+      tabindex="-1"
+      class="facetheory-stitch-shell-content"
+      style="padding:0;overflow:auto;flex:1;"
+    >
       {@render children?.()}
     </main>
   </div>

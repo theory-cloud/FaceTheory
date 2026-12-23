@@ -9,7 +9,6 @@ base_ref=""
 head_sha=""
 github_repository="${GITHUB_REPOSITORY:-}"
 github_head_repository=""
-pr_title=""
 # The CI job runs this verifier from the protected staging lane, so the caller
 # supplies the PR author as an environment value that an older staged copy
 # ignores instead of as an argument it would reject.
@@ -26,7 +25,7 @@ release_please_author="github-actions[bot]"
 
 usage() {
   cat <<'USAGE'
-usage: scripts/verify-release-train-promotion.sh --base <branch> --head <branch> [--base-ref <ref>] [--head-sha <sha>] [--github-repository owner/name] [--github-head-repository owner/name] [--pr-title <title>] [--pr-author <login>]
+usage: scripts/verify-release-train-promotion.sh --base <branch> --head <branch> [--base-ref <ref>] [--head-sha <sha>] [--github-repository owner/name] [--github-head-repository owner/name] [--pr-author <login>] [--pr-title <ignored>]
        scripts/verify-release-train-promotion.sh --self-test
 USAGE
 }
@@ -39,7 +38,16 @@ while [[ $# -gt 0 ]]; do
     --head-sha) head_sha="${2:-}"; shift 2 ;;
     --github-repository) github_repository="${2:-}"; shift 2 ;;
     --github-head-repository) github_head_repository="${2:-}"; shift 2 ;;
-    --pr-title) pr_title="${2:-}"; shift 2 ;;
+    # Accepted and deliberately unread. The lane used to require the pull request
+    # title to equal release-please's generated title, which refused correct
+    # releases over text (THE-3894). A release-please branch cut before that change
+    # still passes this option -- the workflow file comes from the candidate, the
+    # verifier from the protected lane -- so it stays parseable while nothing reads
+    # it.
+    --pr-title)
+      shift
+      if [[ $# -gt 0 ]]; then shift; fi
+      ;;
     --pr-author) pr_author="${2:-}"; shift 2 ;;
     --self-test) self_test="true"; shift ;;
     --help|-h) usage; exit 0 ;;
@@ -233,25 +241,6 @@ release_please_base_ref() {
   fi
   require_ref "${ref}"
   printf '%s\n' "${ref}"
-}
-
-read_manifest_version() {
-  local rev="$1"
-  local manifest="$2"
-  local output
-  output="$(git show "${rev}:${manifest}" 2>/dev/null)" || fail "generated Release Please PR is missing ${manifest} at ${rev}"
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["."])' <<<"${output}" 2>/dev/null \
-    || fail "generated Release Please PR has an unreadable ${manifest} at ${rev}"
-}
-
-require_release_please_title() {
-  local line="$1"
-  local version="$2"
-  local expected="chore(${line}): release ${version}"
-  [[ -n "${pr_title}" ]] || fail "generated ${line} Release Please PR requires --pr-title"
-  if [[ "${pr_title}" != "${expected}" ]]; then
-    fail "generated ${line} Release Please PR title '${pr_title}' is not the generated expectation '${expected}'"
-  fi
 }
 
 # A generated release PR is fast-passed past feature review, so it must carry
@@ -905,17 +894,44 @@ PY
   fi
   echo "release-train-promotion: PASS (self-test missing Release Please identity failed closed)"
 
-  if ! ( pr_title="chore(main): release 1.1.0"; require_release_please_title "main" "1.1.0" ) >/dev/null 2>&1; then
-    echo "release-train-promotion: FAIL (self-test generated release title was rejected)" >&2
+  # A pull request title decides nothing here. An arbitrary title, and no title at
+  # all, must parse and reach the same verdict, so the option cannot refuse a
+  # release over text.
+  local title_output
+  if ! title_output="$(
+    bash "${BASH_SOURCE[0]}" --base develop --head feature/self-test \
+      --pr-title "chore(main): release 9.9.9" 2>&1
+  )"; then
+    printf '%s\n' "${title_output}" >&2
+    echo "release-train-promotion: FAIL (self-test rejected a pull request that supplies a title)" >&2
     return 1
   fi
-  echo "release-train-promotion: PASS (self-test generated release title accepted)"
+  if [[ "${title_output}" != *"non-release target"* ]]; then
+    printf '%s\n' "${title_output}" >&2
+    echo "release-train-promotion: FAIL (self-test did not reach the non-release verdict with a title supplied)" >&2
+    return 1
+  fi
 
-  if ( pr_title="chore(main): release 1.0.9"; require_release_please_title "main" "1.1.0" ) >/dev/null 2>&1; then
-    echo "release-train-promotion: FAIL (self-test mismatched release title was accepted)" >&2
+  if ! title_output="$(
+    bash "${BASH_SOURCE[0]}" --base develop --head feature/self-test 2>&1
+  )"; then
+    printf '%s\n' "${title_output}" >&2
+    echo "release-train-promotion: FAIL (self-test rejected a pull request that supplies no title)" >&2
     return 1
   fi
-  echo "release-train-promotion: PASS (self-test mismatched release title failed closed)"
+  if [[ "${title_output}" != *"non-release target"* ]]; then
+    printf '%s\n' "${title_output}" >&2
+    echo "release-train-promotion: FAIL (self-test did not reach the non-release verdict without a title)" >&2
+    return 1
+  fi
+
+  # The pattern is anchored at the start of a line so this assertion cannot match
+  # its own text.
+  if grep -Eq '^[[:space:]]*(pr_title=|require_release_please_title)' "${BASH_SOURCE[0]}"; then
+    echo "release-train-promotion: FAIL (self-test found a surviving title rule in the shipped verifier)" >&2
+    return 1
+  fi
+  echo "release-train-promotion: PASS (self-test a title, no title, and no shipped title rule)"
 }
 
 if [[ "${self_test}" == "true" ]]; then
@@ -990,8 +1006,6 @@ if [[ "${base}" == "premain" ]]; then
       require_release_please_identity "generated premain Release Please PR"
       require_reserved_head_binding "release-please--branches--premain" "generated premain Release Please PR"
       require_sha_contains_branch "premain" "${head_sha}" "generated premain Release Please PR must be based on premain"
-      premain_version="$(read_manifest_version "${head_sha}" ".release-please-manifest.premain.json")"
-      require_release_please_title "premain" "${premain_version}"
       verify_generated_release_diff "premain" "${head_sha}" "$(release_please_base_ref premain)"
       pass "generated premain RC Release Please PR"
       ;;
@@ -1013,8 +1027,6 @@ if [[ "${base}" == "main" ]]; then
       require_release_please_identity "generated main Release Please PR"
       require_reserved_head_binding "release-please--branches--main" "generated main Release Please PR"
       require_sha_contains_branch "main" "${head_sha}" "generated main Release Please PR must be based on main"
-      main_version="$(read_manifest_version "${head_sha}" ".release-please-manifest.json")"
-      require_release_please_title "main" "${main_version}"
       verify_generated_release_diff "main" "${head_sha}" "$(release_please_base_ref main)"
       pass "generated main stable Release Please PR"
       ;;

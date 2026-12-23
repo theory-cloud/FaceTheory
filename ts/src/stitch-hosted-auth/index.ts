@@ -86,12 +86,137 @@ export interface ConsentItemProps<TNode = unknown> {
   description?: TNode;
   /** Leading icon glyph. */
   icon?: TNode;
-  /** Mark as already granted (greys out the entry). */
+  /** Mark as already granted. Also changes the rendered text/aria cue. */
   granted?: boolean;
+  /**
+   * Consent-review fields (pattern G7). Each is rendered when supplied and
+   * omitted — never blanked — when the host does not know it.
+   */
+  /** How long the grant lasts, e.g. "12 hours". */
+  duration?: string;
+  /** ISO-8601 expiry timestamp. Rendered verbatim; never computed. */
+  expiresAt?: string;
+  /** Where the person revokes this grant. Rendered as a link with a safe href. */
+  revocationPath?: string;
+  /** Where the person returns after approving. Safe href. */
+  returnDestination?: string;
+  /** Who benefits from the grant, e.g. "TheoryMCP control plane". */
+  beneficiary?: string;
+  /** What stays separate from this grant. */
+  whatStaysSeparate?: string;
+  /** Overrides the granted text cue. */
+  grantedLabel?: string;
+  /** Overrides the not-yet-granted text cue. */
+  notGrantedLabel?: string;
 }
 
 export interface ConsentListProps<TNode = unknown> {
   children?: TNode;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Consent review contract (pattern G7)                                       */
+/* -------------------------------------------------------------------------- */
+
+/** Default text cue for a granted consent item. */
+export const CONSENT_GRANTED_LABEL = 'Granted';
+
+/** Default text cue for a consent item that is not granted yet. */
+export const CONSENT_NOT_GRANTED_LABEL = 'Not granted yet';
+
+/**
+ * The granted state must be carried by TEXT (and the aria label), never by
+ * color or opacity alone (WCAG 1.4.1). This resolves the cue every adapter
+ * renders from the same inputs.
+ */
+export interface ConsentGrantedCue {
+  granted: boolean;
+  /** Visible text cue. */
+  label: string;
+  /** Accessible name fragment appended to the item label. */
+  ariaLabel: string;
+}
+
+export function resolveConsentGrantedCue(
+  granted: boolean | undefined,
+  labels: { grantedLabel?: string; notGrantedLabel?: string } = {},
+): ConsentGrantedCue {
+  const isGranted = granted === true;
+  const label = isGranted
+    ? (labels.grantedLabel ?? CONSENT_GRANTED_LABEL)
+    : (labels.notGrantedLabel ?? CONSENT_NOT_GRANTED_LABEL);
+  return { ariaLabel: label, granted: isGranted, label };
+}
+
+/** One rendered consent-review detail row. */
+export interface ResolvedConsentDetail {
+  key:
+    | 'duration'
+    | 'expiry'
+    | 'revocation'
+    | 'return'
+    | 'beneficiary'
+    | 'separate';
+  label: string;
+  value: string;
+  /** Present for the two details that render as links. */
+  href?: string;
+}
+
+export const CONSENT_DETAIL_LABELS: Readonly<Record<ResolvedConsentDetail['key'], string>> = {
+  beneficiary: 'Beneficiary',
+  duration: 'Duration',
+  expiry: 'Expires',
+  return: 'Return destination',
+  revocation: 'Revoke at',
+  separate: 'What stays separate',
+};
+
+/**
+ * Resolves the consent-review detail rows. A field the host did not supply is
+ * OMITTED from the list — never rendered as a blank value — so an unknown
+ * duration cannot read as "no duration".
+ */
+export type ConsentDetailFields = Partial<
+  Record<
+    | 'duration'
+    | 'expiresAt'
+    | 'revocationPath'
+    | 'returnDestination'
+    | 'beneficiary'
+    | 'whatStaysSeparate',
+    string | undefined
+  >
+>;
+
+export function resolveConsentDetails(
+  item: ConsentDetailFields,
+): ResolvedConsentDetail[] {
+  const out: ResolvedConsentDetail[] = [];
+  const push = (
+    key: ResolvedConsentDetail['key'],
+    value: string | undefined,
+    href?: string | undefined,
+  ): void => {
+    if (value === undefined) return;
+    const trimmed = value.trim();
+    if (trimmed === '') return;
+    const detail: ResolvedConsentDetail = {
+      key,
+      label: CONSENT_DETAIL_LABELS[key],
+      value: trimmed,
+    };
+    if (href !== undefined && href.trim() !== '') detail.href = href.trim();
+    out.push(detail);
+  };
+
+  push('duration', item.duration);
+  push('expiry', item.expiresAt);
+  push('revocation', item.revocationPath, item.revocationPath);
+  push('return', item.returnDestination, item.returnDestination);
+  push('beneficiary', item.beneficiary);
+  push('separate', item.whatStaysSeparate);
+  return out;
 }
 
 export interface AuthStateCardProps<TNode = unknown> {
@@ -201,8 +326,19 @@ export function authConsentItemBackground(
     : AUTH_SURFACE_CONTAINER_LOWEST_BACKGROUND;
 }
 
+/**
+ * Opacity applied to an already-granted consent row.
+ *
+ * Was `0.7`, which composites the 12px `on-surface-variant` description text
+ * down to ~3.87:1 over the granted surface — below the WCAG AA 4.5:1 floor.
+ * `0.85` keeps the de-emphasis while staying at ~5.67:1 (and ~10.1:1 for the
+ * `on-surface` label), so the granted state is carried by the text cue and a
+ * dimmed-but-legible row rather than by contrast loss. Pattern G7.
+ */
+export const CONSENT_GRANTED_OPACITY = 0.85;
+
 export function authConsentItemOpacity(granted: boolean | undefined): number {
-  return granted ? 0.7 : 1;
+  return granted ? CONSENT_GRANTED_OPACITY : 1;
 }
 
 export function authStateVariantPalette(

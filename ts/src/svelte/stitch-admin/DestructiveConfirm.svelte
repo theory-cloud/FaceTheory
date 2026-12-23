@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { stableIdSuffix } from '../../responsive-primitives/index.js';
+
   let {
     title,
     description = undefined,
@@ -8,6 +10,7 @@
     onCancel = undefined,
     onConfirm = undefined,
     loading = false,
+    blockedReason = null,
   }: {
     title?: unknown;
     description?: unknown;
@@ -17,11 +20,26 @@
     onCancel?: (() => void) | undefined;
     onConfirm?: (() => void) | undefined;
     loading?: boolean;
+    /** Why the confirmation cannot proceed yet (pattern G1). */
+    blockedReason?: string | null;
   } = $props();
 
   let typed = $state('');
 
   const confirmable = $derived(requireText === undefined || typed === requireText);
+  const reasonText = $derived(
+    blockedReason === null || blockedReason === undefined
+      ? requireText !== undefined && !confirmable
+        ? `Type "${requireText}" to confirm to continue.`
+        : undefined
+      : blockedReason,
+  );
+  const blocked = $derived(reasonText !== undefined);
+  const reasonId = $derived(
+    reasonText === undefined
+      ? undefined
+      : `facetheory-stitch-destructive-confirm-reason-${stableIdSuffix(reasonText)}`,
+  );
 </script>
 
 <div
@@ -74,8 +92,11 @@
     </button>
     <button
       type="button"
-      disabled={!confirmable || loading}
-      onclick={onConfirm}
+      disabled={loading || (!blocked && !confirmable)}
+      aria-disabled={blocked ? 'true' : undefined}
+      aria-describedby={reasonId}
+      data-blocked={blocked ? 'true' : undefined}
+      onclick={blocked ? undefined : onConfirm}
       style="padding:10px 14px;border-radius:var(--stitch-radius-md, 6px);border:none;background:var(--stitch-color-error, #ba1a1a);color:#ffffff;cursor:pointer;"
     >
       {#if loading}
@@ -87,4 +108,15 @@
       {/if}
     </button>
   </div>
+
+  {#if blocked}
+    <p
+      id={reasonId}
+      class="facetheory-stitch-destructive-confirm-reason"
+      data-blocked-reason="true"
+      style="margin:0;font-size:13px;line-height:1.5;color:var(--stitch-color-on-surface-variant, #464553);text-align:right;"
+    >
+      {reasonText}
+    </p>
+  {/if}
 </div>

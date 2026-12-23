@@ -43,6 +43,7 @@ jobs:
             scripts/checkout-release-source.sh \
             scripts/verify-release-branch.sh \
             scripts/verify-release-draft-target.sh \
+            scripts/verify-release-source-version.sh \
             "${trusted_dir}/"
           chmod +x "${trusted_dir}"/*.sh
 
@@ -196,6 +197,15 @@ jobs:
           fi
           git fetch origin main:refs/remotes/origin/main --force
           git fetch origin premain:refs/remotes/origin/premain --force || true
+
+          # The committed tree this release points at must record the version it
+          # publishes. This reads the version out of the commit, before the
+          # workspace normalization below, so a draft released from a commit that
+          # records a different version is refused instead of being labeled with
+          # the requested tag. The push path proves the same fact from the
+          # checkout it releases from; this is the dispatch path's own proof.
+          RELEASE_SOURCE_COMMIT="${RELEASE_SOURCE_COMMIT}" \
+            "${RUNNER_TEMP}/facetheory-release-scripts/verify-release-source-version.sh" "${TAG_NAME}" "${RELEASE_SOURCE_COMMIT}"
 
           # Existing draft tags may predate synchronized version manifests.
           # Normalize the workspace copy so verification/build scripts use the requested tag version.
@@ -524,15 +534,18 @@ jobs:
             exit 0
           fi
 
-          expected_title="chore(main): release ${version}"
+          # Recover a merged-but-untagged release without asking GitHub what a
+          # pull request is called. The merged release PR is bound by
+          # release-please's own label and by the version its merge commit
+          # records, read through the REST pulls list -- never the search API,
+          # which is eventually consistent and answered nothing minutes after a
+          # merge (THE-3892), and never a title, which proves no commit.
           pending_number="$(
-            EXPECTED_TITLE="${expected_title}" gh pr list \
-              --state merged \
-              --base main \
+            scripts/release-recovery-pr.sh \
+              --branch main \
               --label "autorelease: pending" \
-              --limit 50 \
-              --json number,title \
-              --jq 'map(select(.title == env.EXPECTED_TITLE)) | .[0].number // ""'
+              --manifest .release-please-manifest.json \
+              --version "${version}"
           )"
           if [[ -n "${pending_number}" ]]; then
             echo "release-recovery: ${tag} already pending on PR #${pending_number}"
@@ -540,17 +553,15 @@ jobs:
           fi
 
           tagged_number="$(
-            EXPECTED_TITLE="${expected_title}" gh pr list \
-              --state merged \
-              --base main \
+            scripts/release-recovery-pr.sh \
+              --branch main \
               --label "autorelease: tagged" \
-              --limit 50 \
-              --json number,title \
-              --jq 'map(select(.title == env.EXPECTED_TITLE)) | .[0].number // ""'
+              --manifest .release-please-manifest.json \
+              --version "${version}"
           )"
 
           if [[ -z "${tagged_number}" ]]; then
-            echo "release-recovery: FAIL (${tag} is missing and no merged ${expected_title} PR is pending/tagged)"
+            echo "release-recovery: FAIL (${tag} is missing and no merged main release PR recording ${version} is pending/tagged)"
             exit 1
           fi
 
@@ -561,7 +572,7 @@ jobs:
 
       - name: Release Please (Stable)
         id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
           token: ${{ github.token }}
           target-branch: main

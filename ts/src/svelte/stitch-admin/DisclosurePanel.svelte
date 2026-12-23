@@ -5,6 +5,7 @@
     AuditTrailEventTone,
     DisclosurePanelProps,
   } from '../../stitch-admin/audit-trail-types.js';
+  import { resolveDisclosureEstimates } from '../../stitch-admin/pre-action-disclosure-types.js';
 
   let {
     panel,
@@ -20,6 +21,9 @@
   const status = $derived(panel.status as AuditTrailEventStatus | undefined);
   const stateRole = $derived(status === 'error' ? 'alert' : undefined);
   const panelContentId = $derived(`${panel.panelId}-region`);
+  // Pattern G6: the same shared resolver the composite and the reconciliation
+  // plan panel use, so cost/shared/reversibility format one way everywhere.
+  const estimates = $derived(resolveDisclosureEstimates(panel));
 
   function handleToggle(): void {
     if (onToggle === undefined) return;
@@ -68,6 +72,31 @@
     aria-hidden={panel.expanded ? 'false' : 'true'}
     hidden={!panel.expanded}
   >
+    {#if estimates.length > 0}
+      <div
+        class="facetheory-stitch-disclosure-estimates"
+        data-disclosure-estimates="true"
+        data-estimate-surface="disclosure-panel"
+      >
+        {#each estimates as estimate (estimate.subject)}
+          <p
+            class="facetheory-stitch-disclosure-estimate"
+            data-estimate-subject={estimate.subject}
+            data-estimate-known={estimate.unknown ? 'false' : 'true'}
+          >
+            <strong>{estimate.label}: </strong><span>{estimate.value}</span
+            >{#if estimate.href !== undefined}<a
+                href={estimate.href}
+                class="facetheory-stitch-disclosure-estimate-link"
+                data-estimate-href="true"
+                target="_blank"
+                rel="noopener noreferrer">{estimate.hrefLabel ?? ''}</a
+              >{/if}{#if estimate.detail !== undefined}<span>{` — ${estimate.detail}`}</span
+              >{/if}
+          </p>
+        {/each}
+      </div>
+    {/if}
     {#if panel.expanded}
       {@render children?.()}
     {/if}

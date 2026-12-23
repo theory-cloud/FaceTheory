@@ -15,6 +15,12 @@ import type { WizardSafetyPolicy } from '../../stitch-admin/wizard-types.js';
 import { safeMetadataHref } from '../../stitch-admin/safe-url.js';
 import { MetadataBadgeGroup } from './operator-notices.js';
 
+import {
+  resolveVerificationEvidence,
+  VERIFICATION_EVIDENCE_LABELS,
+} from '../../stitch-admin/evidence-types.js';
+import { resolveDisclosureEstimates } from '../../stitch-admin/pre-action-disclosure-types.js';
+
 const h = React.createElement;
 
 export type {
@@ -318,6 +324,71 @@ function renderEventBody(
   ) {
     children.push(renderMetadata(event.metadata));
   }
+  const evidence = resolveVerificationEvidence({
+    ...(event.version === undefined ? {} : { version: event.version }),
+    ...(event.environment === undefined
+      ? {}
+      : { environment: event.environment }),
+    ...(event.notEstablished === undefined
+      ? {}
+      : { notEstablished: event.notEstablished }),
+  });
+  if (evidence.present) {
+    children.push(
+      h(
+        'div',
+        {
+          key: 'evidence',
+          className: 'facetheory-stitch-audit-event-evidence',
+          'data-evidence-rows': String(evidence.rows.length),
+          'data-not-established-count': String(evidence.notEstablished.length),
+          style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+        },
+        evidence.rows.map((row) =>
+          h(
+            'p',
+            {
+              key: row.key,
+              className: 'facetheory-stitch-audit-event-evidence-row',
+              'data-evidence-key': row.key,
+              style: {
+                margin: 0,
+                fontSize: '12px',
+                color: 'var(--stitch-color-on-surface-variant, #464553)',
+              },
+            },
+            `${row.label}: ${row.value}`,
+          ),
+        ),
+        evidence.notEstablished.length === 0
+          ? null
+          : h(
+              'div',
+              {
+                className: 'facetheory-stitch-audit-event-not-established',
+                'data-not-established': 'true',
+              },
+              [
+                h(
+                  'span',
+                  {
+                    key: 'label',
+                    style: { fontSize: '12px', fontWeight: 600 },
+                  },
+                  VERIFICATION_EVIDENCE_LABELS.notEstablished,
+                ),
+                h(
+                  'ul',
+                  { key: 'list', style: { margin: 0, paddingLeft: '18px' } },
+                  evidence.notEstablished.map((entry, index) =>
+                    h('li', { key: `${index}-${entry}` }, entry),
+                  ),
+                ),
+              ],
+            ),
+      ),
+    );
+  }
   if (event.externalLink !== undefined) {
     const link = renderExternalLink(event.externalLink);
     if (link !== null) children.push(link);
@@ -430,6 +501,7 @@ export function DisclosurePanel(
   const error = panel.status === 'error';
   const stateRole: 'alert' | undefined = error ? 'alert' : undefined;
   const panelContentId = `${panel.panelId}-region`;
+  const estimates = resolveDisclosureEstimates(panel);
   return h(
     'section',
     {
@@ -525,6 +597,56 @@ export function DisclosurePanel(
         'aria-hidden': panel.expanded ? 'false' : 'true',
         hidden: !panel.expanded,
       },
+      estimates.length === 0
+        ? null
+        : h(
+            'div',
+            {
+              key: 'estimates',
+              className: 'facetheory-stitch-disclosure-estimates',
+              'data-disclosure-estimates': 'true',
+              'data-estimate-surface': 'disclosure-panel',
+              style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+            },
+            estimates.map((estimate) =>
+              h(
+                'p',
+                {
+                  key: estimate.subject,
+                  className: 'facetheory-stitch-disclosure-estimate',
+                  'data-estimate-subject': estimate.subject,
+                  'data-estimate-known': estimate.unknown ? 'false' : 'true',
+                  style: { margin: 0, fontSize: '13px' },
+                },
+                [
+                  h('strong', { key: 'label' }, `${estimate.label}: `),
+                  h('span', { key: 'value' }, estimate.value),
+                  estimate.href === undefined
+                    ? null
+                    : h(
+                        'a',
+                        {
+                          key: 'href',
+                          href: estimate.href,
+                          className: 'facetheory-stitch-disclosure-estimate-link',
+                          'data-estimate-href': 'true',
+                          target: '_blank',
+                          rel: 'noopener noreferrer',
+                          style: { marginLeft: '6px' },
+                        },
+                        estimate.hrefLabel ?? '',
+                      ),
+                  estimate.detail === undefined
+                    ? null
+                    : h(
+                        'span',
+                        { key: 'detail', style: { opacity: 0.9 } },
+                        ` — ${estimate.detail}`,
+                      ),
+                ],
+              ),
+            ),
+          ),
       panel.expanded ? children : null,
     ),
     renderSafetyFootnote(panel.safetyPolicy),

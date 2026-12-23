@@ -24,6 +24,7 @@
  */
 
 import type { OperatorVisibilityMetadata } from './operator-visibility-types.js';
+import type { DisclosureEstimateSet } from './pre-action-disclosure-types.js';
 import type { WizardSafetyPolicy } from './wizard-types.js';
 
 /**
@@ -130,8 +131,16 @@ export interface WizardReconciliationPlanRow {
 /**
  * Reconciliation plan envelope. Hosts pre-compute the totals (keyed by
  * canonical kind), the safety-policy assertion, and the row order.
+ *
+ * Pattern G6: the envelope also carries the optional `cost` / `shared` /
+ * `reversibility` estimates — the same `DisclosureEstimateSet` the pre-action
+ * disclosure composite and the standalone `DisclosurePanel` use. Each estimate
+ * has a first-class `{ kind: 'unknown' }` variant that renders the
+ * not-established label (never a zero), and each may carry an `href` that is
+ * filtered through `safeMetadataHref` before it reaches an anchor. Omitting
+ * all three renders the plan byte-identically to the pre-G6 panel.
  */
-export interface WizardReconciliationPlan {
+export interface WizardReconciliationPlan extends DisclosureEstimateSet {
   rows: WizardReconciliationPlanRow[];
   totals: Record<WizardReconciliationPlanCanonicalKind, number>;
   safetyPolicy: WizardSafetyPolicy;

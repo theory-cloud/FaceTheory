@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { safeMetadataHref } from '../../stitch-admin/safe-url.js';
   import type {
     WizardAuthorityContextItem,
     WizardAuthorityContextItemTone,
@@ -18,19 +19,6 @@
     strip: WizardAuthorityContextStrip;
     onCopyItem?: ((itemKey: string, copyValue: string) => void) | undefined;
   } = $props();
-
-  const safeHrefBase = 'https://facetheory.invalid';
-
-  function sanitizeHref(value: string | undefined | null): string | undefined {
-    const normalized = String(value ?? '').trim();
-    if (normalized.length === 0) return undefined;
-    try {
-      const parsed = new URL(normalized, safeHrefBase);
-      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? normalized : undefined;
-    } catch {
-      return undefined;
-    }
-  }
 
   function copyValueFor(item: WizardAuthorityContextItem): string | undefined {
     if (item.copyValue !== undefined) return item.copyValue;
@@ -98,7 +86,7 @@
         {@const itemTone = tone(item)}
         {@const copyVal = copyValueFor(item)}
         {@const showCopy = item.copyable === true && copyVal !== undefined}
-        {@const href = sanitizeHref(item.href)}
+        {@const href = safeMetadataHref(item.href)}
         <div
           class={`facetheory-stitch-wizard-authority-context-strip-item facetheory-stitch-wizard-authority-context-strip-item-tone-${itemTone}`}
           data-item-key={item.key}

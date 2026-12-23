@@ -55,7 +55,17 @@ export type PasskeyCTAProps = Pick<
 
 export type ConsentItemProps = Pick<
   SharedConsentItemProps,
-  'label' | 'description' | 'granted'
+  | 'label'
+  | 'description'
+  | 'granted'
+  | 'duration'
+  | 'expiresAt'
+  | 'revocationPath'
+  | 'returnDestination'
+  | 'beneficiary'
+  | 'whatStaysSeparate'
+  | 'grantedLabel'
+  | 'notGrantedLabel'
 > & {
   icon?: Snippet;
 };

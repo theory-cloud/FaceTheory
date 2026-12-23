@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-examples-local.sh"
       ],
-      "durationSeconds": 254.221,
+      "durationSeconds": 244.924,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-16T15:46:31Z",
+      "finishedAt": "2026-12-23T13:05:00Z",
       "id": "examples-local-harness",
-      "inputsDigest": "sha256:911c86a381553a6f61ec0fcd0adb8ee217fc4279da3fe3c57beb1500b7f12589",
-      "logDigest": "sha256:a2ab80fb0e8a1c7be5aa01fc69c85371ada910ebb02a86d5a32e2afd7f0a8180",
-      "logRef": "gov-infra/evidence/local/examples-local-examples-local-harness-20261216T154217Z-22964.log",
+      "inputsDigest": "sha256:23f938bb19c8bc89102018438accaf6671569fb1a9a38f9e0e89e7c3902fc80f",
+      "logDigest": "sha256:dc6f47dd07f23900e781622d2c2eba4e6e084b3641cf70b8d33e0c0e2d7b6d7a",
+      "logRef": "gov-infra/evidence/local/examples-local-examples-local-harness-20261223T130055Z-51476.log",
       "reused": false,
-      "startedAt": "2026-12-16T15:42:17Z"
+      "startedAt": "2026-12-23T13:00:55Z"
     }
   ],
   "consumed": [],
@@ -36,18 +36,18 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-16T15:46:31Z",
+  "recordedAt": "2026-12-23T13:05:00Z",
   "releaseOnly": {
-    "digest": "sha256:9525912b07f25124e531edfac5c1724e510664c4c548e0aa8f4f81f09c018065",
+    "digest": "sha256:d6d24ffd6759dfb7152342330d2e2467dd21f926b2ec9476289d3189edfe6fce",
     "fileCount": 16,
-    "normalizedDigest": "sha256:f6bfaf06074efe380820d534175dc0a8f233772f7142d8a4cb886cc725d6be25",
-    "version": "6.0.0"
+    "normalizedDigest": "sha256:83cfe76e07088b472b70db6bbf1d7fe5636ce357eb7f224acd7635e8cbbbcc58",
+    "version": "6.0.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:b07e0d678ca4b7869d087f8b925b8f8281537a317329182adb15eebbebac3051",
-    "fileCount": 647,
+    "digest": "sha256:f1865dc3437564bb9dd391af31cf072dccb3f15af11b61d118238880695277c3",
+    "fileCount": 681,
     "paths": [
       ".go-version",
       "Makefile",
@@ -59,8 +59,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:d655afb1fbcb61dabc1b7ea9dad4827981eb0c89675969318b06f5362014d897",
-    "fileCount": 927
+    "digest": "sha256:a20d18269136040dd684d9f9d95e54c14d1d1ca566dec0fada82a56bbcf5fbe2",
+    "fileCount": 966
   },
   "verdict": "PASS"
 }

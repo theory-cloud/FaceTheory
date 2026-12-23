@@ -161,6 +161,33 @@ export type {
 } from './security.js';
 
 export {
+  canReceiveFocus,
+  createFocusReturn,
+  describeFocusOrder,
+  FOCUSABLE_SELECTOR,
+  focusById,
+  focusElement,
+  focusMainContent,
+  focusedAriaLiveRegion,
+  focusNextHeading,
+  HEADING_SELECTOR,
+  isAriaLiveElement,
+  NAV_ACTIVE_ARIA_CURRENT,
+  resolveFocusDocument,
+  SKIP_LINK_CLASS_NAME,
+  SKIP_LINK_LABEL,
+  SKIP_LINK_TARGET_ID,
+} from './focus.js';
+export type { FocusElementOptions, FocusReturnHandle } from './focus.js';
+
+export {
+  decodeHrefCharacterReferences,
+  isHttpUrl,
+  normalizeHrefForInspection,
+  resolveSafeHref,
+} from './safe-href.js';
+
+export {
   buildSsrHydrationSidecarDataUrl,
   createSsrHydrationSidecarStore,
   DEFAULT_SSR_HYDRATION_SIDECAR_TTL_SECONDS,

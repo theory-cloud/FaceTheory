@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+
+  import HelpLink from './HelpLink.svelte';
   import type { OperatorEmptyStateConfig, OperatorEmptyStateIntent } from './types.js';
 
   let {
@@ -13,6 +15,7 @@
   const intentLabels: Record<OperatorEmptyStateIntent, string> = {
     'no-data': 'No data',
     'not-authorized': 'Not authorized',
+    'not-verified': 'Not verified',
     'not-configured': 'Not configured',
     'filtered-empty': 'No matching results',
     loading: 'Loading',
@@ -45,6 +48,9 @@
     >
       {config.description}
     </p>
+  {/if}
+  {#if config.helpRoute !== undefined}
+    <HelpLink route={config.helpRoute} />
   {/if}
   {#if actionContent !== undefined}
     <div class="facetheory-stitch-operator-empty-state-action" style="margin-top:4px;">

@@ -98,6 +98,7 @@ export const RESPONSIVE_PRIMITIVE_CONTRACTS: readonly ResponsivePrimitiveContrac
         reducedMotion: true,
         notes: [
           'The loading branch composes LoadingState; empty, error, idle, and success branches remain caller-supplied.',
+          'The `unknown` outcome is distinct from `error` and `empty`: the boundary renders the reconcile copy, marks data-state="unknown" and never renders a retry affordance itself.',
         ],
       },
     },
@@ -112,6 +113,8 @@ export const RESPONSIVE_PRIMITIVE_CONTRACTS: readonly ResponsivePrimitiveContrac
           'Loading buttons set aria-busy and disabled/aria-disabled.',
           'Activation is suppressed in the click handler while disabled or loading.',
           'A visually-hidden role=status announcement is emitted while loading.',
+          'A blocked button explains itself: `blockedReason` renders a visible reason node referenced by aria-describedby, keeps the control in the tab order with aria-disabled (never the disabled attribute) and suppresses activation.',
+          'A blocked button is never silent: when the caller supplies no reason text the primitive renders the default reason.',
         ],
       },
     },
@@ -176,13 +179,34 @@ export type AsyncViewStateStatus =
   | 'idle'
   | 'loading'
   | 'empty'
+  | 'unknown'
   | 'error'
   | 'success';
+
+/**
+ * Host-independent reconcile copy for the `unknown` outcome (pattern G2).
+ *
+ * `unknown` means the action's result was not observed — the request may have
+ * succeeded. It is deliberately NOT `error` (nothing proved a failure) and NOT
+ * `empty` (nothing proved the absence of a result). The primitive therefore
+ * carries no retry affordance in this state: a retry before reconciliation
+ * could duplicate the effect.
+ */
+export const ASYNC_VIEW_STATE_UNKNOWN_LABEL =
+  'Result unknown — reconcile before retrying';
+
+/** Default host-facing reconcile hint rendered under the `unknown` label. */
+export const ASYNC_VIEW_STATE_UNKNOWN_DETAIL =
+  'Check the authoritative source before trying this again.';
 
 export interface AsyncViewStateInput {
   status: AsyncViewStateStatus;
   error?: unknown;
   loadingMessage?: string | undefined;
+  /** Overrides the default `unknown` reconcile label. */
+  unknownLabel?: string | undefined;
+  /** Overrides the default `unknown` reconcile detail. */
+  unknownDetail?: string | undefined;
 }
 
 export interface AsyncViewStateDescriptor {
@@ -190,6 +214,20 @@ export interface AsyncViewStateDescriptor {
   error?: unknown;
   loadingMessage?: string;
   status: AsyncViewStateStatus;
+  /**
+   * True when the host must reconcile with the authoritative source before any
+   * retry. Only `unknown` sets it.
+   */
+  reconcileRequired: boolean;
+  /**
+   * True when a retry affordance is safe to render. Always false for
+   * `unknown`: the primitive itself never renders a retry control.
+   */
+  retryAllowed: boolean;
+  /** Live-region copy for the state, when the state announces something. */
+  announcement?: string;
+  /** Detail copy for the state, when the state has a canonical detail. */
+  detail?: string;
 }
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -198,11 +236,160 @@ export type LoadingPlacement = 'replace-prefix' | 'prepend' | 'append';
 
 export interface ButtonPrimitiveOptions {
   className?: string | undefined;
+  /** True when the action is blocked with an explained reason (G1). */
+  blocked?: boolean | undefined;
   disabled?: boolean | undefined;
   loading?: boolean | undefined;
   loadingPlacement?: LoadingPlacement | undefined;
   size?: ButtonSize | undefined;
   variant?: ButtonVariant | undefined;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Blocked-action reasons (pattern G1)                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Prefix of the generated reason-node id. Callers may supply their own id; the
+ * generated one is deterministic from the supplied seed so SSR and hydration
+ * produce the same `aria-describedby` target.
+ */
+export const BLOCKED_ACTION_REASON_ID_PREFIX = 'facetheory-rcp-blocked-reason';
+
+/**
+ * Reason text used when a caller marks an action blocked without saying why.
+ * A control must never be blocked silently, so the primitive renders this
+ * instead of disabling the control with no explanation.
+ */
+export const BLOCKED_ACTION_DEFAULT_REASON =
+  'This action is not available right now.';
+
+/** A caller-supplied explanation for why a forward action cannot run. */
+export interface BlockedActionReason {
+  /** Explicit node id for the reason; generated from the seed when omitted. */
+  id?: string | undefined;
+  /** Short reason text. Rendered visibly and referenced by `aria-describedby`. */
+  label: string;
+  /** Optional longer explanation rendered under the label. */
+  detail?: string | undefined;
+}
+
+export interface BlockedActionInput {
+  /** Deterministic id seed (the action's stable key). */
+  id?: string | undefined;
+  /** True when the action cannot run yet. */
+  blocked?: boolean | undefined;
+  /** Structured or plain-text reason; a string is treated as `{ label }`. */
+  blockedReason?: BlockedActionReason | string | null | undefined;
+  /** Additional reasons; the first entry seeds the described-by node. */
+  blockedReasons?: ReadonlyArray<BlockedActionReason | string> | undefined;
+}
+
+export interface BlockedActionDescriptor {
+  /** True when the caller marked the action blocked (with or without a reason). */
+  blocked: boolean;
+  /**
+   * Id of the rendered reason node. Always set while blocked: the primitive
+   * synthesizes one so the control is never blocked silently.
+   */
+  reasonId?: string;
+  /** Reason label to render. Never empty while blocked. */
+  reasonLabel?: string;
+  /** Optional reason detail to render. */
+  reasonDetail?: string;
+  /** Additional reasons rendered as a list under the primary reason. */
+  extraReasonLabels: readonly string[];
+  /** Value for the control's `aria-describedby` while blocked. */
+  describedBy?: string;
+  /**
+   * How the control signals its blocked state. Deliberately `'aria-disabled'`
+   * and never `'disabled'`: a natively disabled button is removed from the tab
+   * order, so a keyboard or screen-reader user cannot reach it to hear why it
+   * cannot be used.
+   */
+  disabledMode: 'aria-disabled';
+  /** True when activation must be suppressed in the event handler. */
+  suppressActivation: boolean;
+}
+
+/**
+ * Resolves the rendered contract for a possibly-blocked forward action.
+ *
+ * Invariants (pattern G1):
+ *
+ *   - A blocked action is announced, never silently disabled.
+ *   - The reason node always exists while blocked, so `aria-describedby` always
+ *     resolves to real text.
+ *   - The control keeps its place in the tab order (`aria-disabled`, not
+ *     `disabled`) so the explanation is reachable.
+ */
+export function resolveBlockedActionDescriptor(
+  input: BlockedActionInput,
+): BlockedActionDescriptor {
+  const blocked = input.blocked === true;
+  if (!blocked) {
+    return {
+      blocked: false,
+      disabledMode: 'aria-disabled',
+      extraReasonLabels: [],
+      suppressActivation: false,
+    };
+  }
+
+  const reasons: BlockedActionReason[] = [];
+  for (const candidate of [
+    input.blockedReason ?? undefined,
+    ...(input.blockedReasons ?? []),
+  ]) {
+    if (candidate === undefined || candidate === null) continue;
+    reasons.push(
+      typeof candidate === 'string' ? { label: candidate } : candidate,
+    );
+  }
+
+  const primary = reasons[0];
+  const reasonId = resolveReasonNodeId(input.id, primary?.id);
+  const reasonLabel =
+    primary !== undefined && primary.label.trim() !== ''
+      ? primary.label
+      : BLOCKED_ACTION_DEFAULT_REASON;
+
+  const descriptor: BlockedActionDescriptor = {
+    blocked: true,
+    describedBy: reasonId,
+    disabledMode: 'aria-disabled',
+    extraReasonLabels: reasons
+      .slice(1)
+      .map((reason) => reason.label)
+      .filter((label) => label.trim() !== ''),
+    reasonId,
+    reasonLabel,
+    suppressActivation: true,
+  };
+  if (primary?.detail !== undefined) descriptor.reasonDetail = primary.detail;
+  return descriptor;
+}
+
+/** Deterministic reason-node id: explicit id wins, then the seed, then a hash. */
+export function resolveReasonNodeId(
+  seed?: string | undefined,
+  explicitId?: string | undefined,
+): string {
+  if (explicitId !== undefined && explicitId.trim() !== '') return explicitId;
+  const trimmed = (seed ?? '').trim();
+  const suffix = trimmed === '' ? 'action' : stableIdSuffix(trimmed);
+  return `${BLOCKED_ACTION_REASON_ID_PREFIX}-${suffix}`;
+}
+
+/** Stable, SSR-safe id suffix (no randomness, no time). */
+export function stableIdSuffix(seed: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const safe = seed.replaceAll(/[^A-Za-z0-9_-]+/g, '-').slice(0, 32);
+  return `${safe === '' ? 'id' : safe}-${hash.toString(36)}`;
 }
 
 export interface LinkRelOptions {
@@ -380,6 +567,12 @@ export const RESPONSIVE_PRIMITIVES_CSS = `
   opacity: 0.62;
 }
 
+/* A blocked (explained) button keeps full contrast: it is still reachable and
+   its reason text must be readable. Only the cursor signals it is inert. */
+.facetheory-rcp-button--blocked {
+  cursor: not-allowed;
+}
+
 .facetheory-rcp-button__content,
 .facetheory-rcp-button__prefix,
 .facetheory-rcp-button__suffix,
@@ -390,6 +583,49 @@ export const RESPONSIVE_PRIMITIVES_CSS = `
 
 .facetheory-rcp-link {
   color: var(--stitch-color-primary, #2f55d4);
+}
+
+/* Documented focus-visible treatment (pattern G10). The ring color resolves
+   from the Stitch focus tokens so a consumer's brand pack owns the value; the
+   fallback is a near-black ring that keeps >= 3:1 non-text contrast against
+   the light Stitch surfaces. */
+.facetheory-rcp-button:focus-visible,
+.facetheory-rcp-link:focus-visible,
+.facetheory-rcp-skip-link:focus-visible,
+.facetheory-rcp-skip-link:focus {
+  outline: var(--stitch-focus-ring-width, 2px) solid var(--stitch-focus-ring-color, #1b1b1f);
+  outline-offset: var(--stitch-focus-ring-offset, 2px);
+}
+
+/* Skip-to-main link (pattern G10). It is the first focusable node in the
+   document when Shell renders it and stays visually hidden until focused. */
+.facetheory-rcp-skip-link {
+  position: absolute;
+  inset-block-start: var(--stitch-focus-ring-offset, 2px);
+  inset-inline-start: var(--stitch-focus-ring-offset, 2px);
+  z-index: var(--facetheory-rcp-overlay-z-index, 1000);
+}
+
+.facetheory-rcp-skip-link:focus {
+  position: static;
+  display: inline-block;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--stitch-radius-md, 10px);
+  background: var(--stitch-color-surface, #ffffff);
+  color: var(--stitch-color-on-surface, #131b2e);
+  font: inherit;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+}
+
+/* Status regions (patterns G5/G8): a polite announcer that never takes focus
+   and is always readable. */
+.facetheory-rcp-status-region {
+  display: block;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -469,13 +705,20 @@ export function loadingStateClassName(
 export function normalizeAsyncViewState(
   input: AsyncViewStateInput,
 ): AsyncViewStateDescriptor {
+  const unknown = input.status === 'unknown';
   const descriptor: AsyncViewStateDescriptor = {
     ariaBusy: input.status === 'loading',
+    reconcileRequired: unknown,
+    retryAllowed: !unknown,
     status: input.status,
   };
   if (input.error !== undefined) descriptor.error = input.error;
   if (input.loadingMessage !== undefined) {
     descriptor.loadingMessage = input.loadingMessage;
+  }
+  if (unknown) {
+    descriptor.announcement = input.unknownLabel ?? ASYNC_VIEW_STATE_UNKNOWN_LABEL;
+    descriptor.detail = input.unknownDetail ?? ASYNC_VIEW_STATE_UNKNOWN_DETAIL;
   }
   return descriptor;
 }
@@ -492,6 +735,7 @@ export function buttonClassName(options: ButtonPrimitiveOptions = {}): string {
     options.loading === true &&
       `facetheory-rcp-button--loading-${loadingPlacement}`,
     options.disabled === true && 'facetheory-rcp-button--disabled',
+    options.blocked === true && 'facetheory-rcp-button--blocked',
     options.className,
   );
 }
