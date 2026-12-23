@@ -4,6 +4,12 @@ import type { MenuProps } from 'antd';
 
 import type { NavItem } from './nav-types.js';
 import { safeNavHref } from '../../stitch-shell/safe-nav-href.js';
+import {
+  NAV_ACTIVE_ARIA_CURRENT,
+  SKIP_LINK_CLASS_NAME,
+  SKIP_LINK_LABEL,
+  SKIP_LINK_TARGET_ID,
+} from '../../focus.js';
 
 const h = React.createElement;
 
@@ -57,6 +63,7 @@ type MenuItemType = NonNullable<MenuProps['items']>[number];
 function renderNavLabel(
   item: NavItem,
   onNavigate: ((path: string, key: string) => void) | undefined,
+  active = false,
 ): React.ReactNode {
   const path = safeNavHref(item.path);
   if (path === undefined) return item.label;
@@ -64,6 +71,7 @@ function renderNavLabel(
   const anchorProps: React.AnchorHTMLAttributes<HTMLAnchorElement> = {
     href: path,
   };
+  if (active) anchorProps['aria-current'] = NAV_ACTIVE_ARIA_CURRENT;
   if (onNavigate !== undefined) {
     anchorProps.onClick = (event) => {
       event.preventDefault();
@@ -77,17 +85,18 @@ function renderNavLabel(
 function navToMenuItems(
   items: NavItem[],
   onNavigate: ((path: string, key: string) => void) | undefined,
+  activeKey?: string,
 ): MenuItemType[] {
   const out: MenuItemType[] = [];
   for (const item of items) {
     if (item.hidden) continue;
     const children =
       item.children && item.children.length > 0
-        ? navToMenuItems(item.children, onNavigate)
+        ? navToMenuItems(item.children, onNavigate, activeKey)
         : undefined;
     const menuItem: Record<string, unknown> = {
       key: item.key,
-      label: renderNavLabel(item, onNavigate),
+      label: renderNavLabel(item, onNavigate, item.key === activeKey),
     };
     if (item.icon !== undefined) menuItem.icon = item.icon;
     if (children && children.length > 0) menuItem.children = children;
@@ -112,7 +121,10 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
   const { nav, activeKey, openKeys, collapsed, onNavigate, brand, footer } =
     props;
 
-  const items = React.useMemo(() => navToMenuItems(nav, onNavigate), [nav, onNavigate]);
+  const items = React.useMemo(
+    () => navToMenuItems(nav, onNavigate, activeKey),
+    [nav, onNavigate, activeKey],
+  );
 
   const menuProps: MenuProps = {
     mode: 'inline',
@@ -334,6 +346,15 @@ export function Shell(props: ShellProps): React.ReactElement {
       hasSider: true,
       style: { minHeight: '100vh' },
     },
+    h(
+      'a',
+      {
+        className: `${SKIP_LINK_CLASS_NAME} facetheory-rcp-visually-hidden`,
+        href: `#${SKIP_LINK_TARGET_ID}`,
+        'data-skip-link': 'true',
+      },
+      SKIP_LINK_LABEL,
+    ),
     h(Sidebar, sidebarProps),
     h(
       Layout,
@@ -342,7 +363,9 @@ export function Shell(props: ShellProps): React.ReactElement {
       h(
         Layout.Content,
         {
+          id: SKIP_LINK_TARGET_ID,
           className: 'facetheory-stitch-shell-content',
+          tabIndex: -1,
           style: { padding: '0', overflow: 'auto' },
         },
         children,

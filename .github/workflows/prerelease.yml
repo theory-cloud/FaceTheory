@@ -83,15 +83,18 @@ jobs:
             exit 0
           fi
 
-          expected_title="chore(premain): release ${version}"
+          # Recover a merged-but-untagged prerelease without asking GitHub what a
+          # pull request is called. The merged release PR is bound by
+          # release-please's own label and by the version its merge commit
+          # records, read through the REST pulls list -- never the search API,
+          # which is eventually consistent and answered nothing minutes after a
+          # merge (THE-3892), and never a title, which proves no commit.
           pending_number="$(
-            EXPECTED_TITLE="${expected_title}" gh pr list \
-              --state merged \
-              --base premain \
+            scripts/release-recovery-pr.sh \
+              --branch premain \
               --label "autorelease: pending" \
-              --limit 50 \
-              --json number,title \
-              --jq 'map(select(.title == env.EXPECTED_TITLE)) | .[0].number // ""'
+              --manifest .release-please-manifest.premain.json \
+              --version "${version}"
           )"
           if [[ -n "${pending_number}" ]]; then
             echo "release-recovery: ${tag} already pending on PR #${pending_number}"
@@ -99,17 +102,15 @@ jobs:
           fi
 
           tagged_number="$(
-            EXPECTED_TITLE="${expected_title}" gh pr list \
-              --state merged \
-              --base premain \
+            scripts/release-recovery-pr.sh \
+              --branch premain \
               --label "autorelease: tagged" \
-              --limit 50 \
-              --json number,title \
-              --jq 'map(select(.title == env.EXPECTED_TITLE)) | .[0].number // ""'
+              --manifest .release-please-manifest.premain.json \
+              --version "${version}"
           )"
 
           if [[ -z "${tagged_number}" ]]; then
-            echo "release-recovery: FAIL (${tag} is missing and no merged ${expected_title} PR is pending/tagged)"
+            echo "release-recovery: FAIL (${tag} is missing and no merged premain release PR recording ${version} is pending/tagged)"
             exit 1
           fi
 
@@ -120,7 +121,7 @@ jobs:
 
       - name: Release Please (Prerelease)
         id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
           token: ${{ github.token }}
           target-branch: premain

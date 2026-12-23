@@ -7,12 +7,14 @@ import {
   handleResponsiveLinkClick,
   loadingStateClassName,
   normalizeAsyncViewState,
+  resolveBlockedActionDescriptor,
   sanitizeResponsiveLinkHref,
   skeletonClassName,
   spinnerClassName,
   spinnerSvgSize,
   suppressButtonActivation,
   type AsyncViewStateStatus,
+  type BlockedActionReason,
   type ButtonSize,
   type ButtonVariant,
   type LoadingPlacement,
@@ -72,6 +74,16 @@ export interface AsyncStateBoundaryProps extends Omit<
   loading?: React.ReactNode;
   loadingMessage?: string;
   state: AsyncViewStateStatus;
+  /**
+   * The reconcile branch (pattern G2). `unknown` means the action's outcome was
+   * not observed; the boundary renders this node (or the default reconcile copy)
+   * and never renders a retry affordance itself.
+   */
+  unknown?: React.ReactNode;
+  /** Overrides the default `unknown` reconcile label. */
+  unknownLabel?: string;
+  /** Overrides the default `unknown` reconcile detail. */
+  unknownDetail?: string;
   children?: React.ReactNode | (() => React.ReactNode);
 }
 
@@ -88,6 +100,17 @@ export interface ButtonProps extends Omit<
   spinner?: React.ReactNode;
   suffix?: React.ReactNode;
   variant?: ButtonVariant;
+  /**
+   * Why this action cannot run yet (pattern G1). When supplied the button is NOT
+   * natively disabled: it stays in the tab order with `aria-disabled`, renders
+   * the reason visibly, wires `aria-describedby` to it, and suppresses
+   * activation. A blocked button is never silent.
+   */
+  blockedReason?: BlockedActionReason | string | null;
+  /** Additional reasons rendered as a list under the primary reason. */
+  blockedReasons?: ReadonlyArray<BlockedActionReason | string>;
+  /** Deterministic id seed for the reason node. */
+  reasonIdSeed?: string;
 }
 
 export interface LinkProps extends Omit<
@@ -232,12 +255,17 @@ export function AsyncStateBoundary(
     loading,
     loadingMessage,
     state,
+    unknown,
+    unknownDetail,
+    unknownLabel,
     ...rest
   } = props;
   const descriptor = normalizeAsyncViewState({
     error: errorValue,
     loadingMessage,
     status: state,
+    ...(unknownLabel === undefined ? {} : { unknownLabel }),
+    ...(unknownDetail === undefined ? {} : { unknownDetail }),
   });
 
   let content: React.ReactNode;
@@ -249,6 +277,27 @@ export function AsyncStateBoundary(
     content = idle ?? null;
   } else if (descriptor.status === 'empty') {
     content = empty ?? null;
+  } else if (descriptor.status === 'unknown') {
+    // The reconcile branch: distinct from `error` (nothing proved a failure)
+    // and from `empty` (nothing proved the absence of a result). The primitive
+    // renders NO retry affordance here — a retry before reconciliation could
+    // duplicate the effect.
+    content =
+      unknown ??
+      h(
+        'div',
+        { className: 'facetheory-rcp-async-boundary-unknown' },
+        h(
+          'p',
+          { className: 'facetheory-rcp-async-boundary-unknown-label' },
+          descriptor.announcement,
+        ),
+        h(
+          'p',
+          { className: 'facetheory-rcp-async-boundary-unknown-detail' },
+          descriptor.detail,
+        ),
+      );
   } else if (descriptor.status === 'error') {
     content =
       typeof error === 'function'
@@ -266,8 +315,14 @@ export function AsyncStateBoundary(
         .filter(Boolean)
         .join(' '),
       'data-state': descriptor.status,
+      'data-reconcile-required': descriptor.reconcileRequired
+        ? 'true'
+        : undefined,
       'aria-busy': descriptor.ariaBusy,
-      'aria-live': descriptor.status === 'loading' ? 'polite' : undefined,
+      'aria-live':
+        descriptor.status === 'loading' || descriptor.status === 'unknown'
+          ? 'polite'
+          : undefined,
       role: descriptor.status === 'error' ? 'alert' : rest.role,
     },
     content,
@@ -276,6 +331,8 @@ export function AsyncStateBoundary(
 
 export function Button(props: ButtonProps): React.ReactElement {
   const {
+    blockedReason,
+    blockedReasons,
     children,
     className,
     disabled = false,
@@ -284,6 +341,7 @@ export function Button(props: ButtonProps): React.ReactElement {
     loadingPlacement = 'replace-prefix',
     onClick,
     prefix,
+    reasonIdSeed,
     size = 'md',
     spinner,
     suffix,
@@ -292,6 +350,11 @@ export function Button(props: ButtonProps): React.ReactElement {
     ...rest
   } = props;
   const blocked = disabled || loading;
+  const blockedDescriptor = resolveButtonBlockedDescriptor({
+    blockedReason,
+    blockedReasons,
+    reasonIdSeed,
+  });
   const spinnerNode =
     spinner ??
     h(Spinner, {
@@ -301,19 +364,27 @@ export function Button(props: ButtonProps): React.ReactElement {
     });
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>): void => {
-    if (blocked) {
+    if (blocked || blockedDescriptor.blocked) {
       suppressButtonActivation(event);
       return;
     }
     onClick?.(event);
   };
 
-  return h(
+  const describedBy = [
+    rest['aria-describedby'],
+    blockedDescriptor.describedBy,
+  ]
+    .filter((value): value is string => typeof value === 'string' && value !== '')
+    .join(' ');
+
+  const buttonNode = h(
     'button',
     {
       ...rest,
       type,
       className: buttonClassName({
+        blocked: blockedDescriptor.blocked,
         className,
         disabled,
         loading,
@@ -321,9 +392,13 @@ export function Button(props: ButtonProps): React.ReactElement {
         size,
         variant,
       }),
+      // A natively disabled button leaves the tab order; a blocked-but-explained
+      // button must stay in it so the reason is reachable.
       disabled: blocked,
-      'aria-disabled': blocked,
+      'aria-disabled': blocked || blockedDescriptor.blocked,
       'aria-busy': loading ? true : undefined,
+      'aria-describedby': describedBy === '' ? undefined : describedBy,
+      'data-blocked': blockedDescriptor.blocked ? 'true' : undefined,
       'data-loading': loading ? 'true' : undefined,
       onClick: handleClick,
     },
@@ -377,6 +452,60 @@ export function Button(props: ButtonProps): React.ReactElement {
         )
       : null,
   );
+
+  if (!blockedDescriptor.blocked) return buttonNode;
+
+  return h(
+    React.Fragment,
+    null,
+    buttonNode,
+    h(
+      'div',
+      {
+        id: blockedDescriptor.reasonId,
+        className: 'facetheory-rcp-button-reason',
+        'data-blocked-reason': 'true',
+      },
+      h(
+        'p',
+        { className: 'facetheory-rcp-button-reason__label' },
+        blockedDescriptor.reasonLabel,
+      ),
+      blockedDescriptor.reasonDetail === undefined
+        ? null
+        : h(
+            'p',
+            { className: 'facetheory-rcp-button-reason__detail' },
+            blockedDescriptor.reasonDetail,
+          ),
+      blockedDescriptor.extraReasonLabels.length === 0
+        ? null
+        : h(
+            'ul',
+            { className: 'facetheory-rcp-button-reason__list' },
+            blockedDescriptor.extraReasonLabels.map((label, index) =>
+              h('li', { key: `${blockedDescriptor.reasonId}-${index}` }, label),
+            ),
+          ),
+    ),
+  );
+}
+
+function resolveButtonBlockedDescriptor(input: {
+  blockedReason: BlockedActionReason | string | null | undefined;
+  blockedReasons?: ReadonlyArray<BlockedActionReason | string> | undefined;
+  reasonIdSeed?: string | undefined;
+}): ReturnType<typeof resolveBlockedActionDescriptor> {
+  const reason = input.blockedReason;
+  const blocked = reason !== undefined && reason !== null;
+  return resolveBlockedActionDescriptor({
+    blocked,
+    ...(blocked ? { blockedReason: reason } : {}),
+    ...(input.blockedReasons === undefined
+      ? {}
+      : { blockedReasons: input.blockedReasons }),
+    ...(input.reasonIdSeed === undefined ? {} : { id: input.reasonIdSeed }),
+  });
 }
 
 export function Link(props: LinkProps): React.ReactElement {

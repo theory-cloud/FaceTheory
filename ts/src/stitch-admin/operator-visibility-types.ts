@@ -82,10 +82,19 @@ export interface OperatorVisibilityMetadata {
   correlation?: OperatorCorrelationMetadata;
 }
 
-/** Guard states for caller-supplied operator authorization. */
+/**
+ * Guard states for caller-supplied operator authorization.
+ *
+ * `unknown` is deliberately distinct from `unauthorized` (pattern G3): a check
+ * that could not complete is not proof that the person was refused. The guard
+ * shell renders "we could not check" copy for `unknown`, keeps the person's
+ * safe context (`principalLabel`, `requestId`) and offers the approved help
+ * route, without disclosing restricted details.
+ */
 export type OperatorGuardState =
   | 'authorized'
   | 'unauthorized'
+  | 'unknown'
   | 'loading'
   | 'error';
 
@@ -93,10 +102,16 @@ export interface OperatorGuardStatus {
   state: OperatorGuardState;
   /** Stable label for the signed-in principal when available. */
   principalLabel?: string;
-  /** Stable explanation for unauthorized/error states. */
+  /** Stable explanation for unauthorized/error/unknown states. */
   reason?: string;
   /** Optional request/correlation identifier for support workflows. */
   requestId?: string;
+  /**
+   * Optional approved help route for this guard state (pattern G3). Rendered as
+   * a link with a sanitized href, so a person who was not verified can ask for
+   * help without being told they were refused.
+   */
+  helpRoute?: OperatorHelpRoute;
 }
 
 /** Health state for a backend/API capability shown to operators. */
@@ -158,10 +173,23 @@ export interface VisibilityMatrixRow {
 export type OperatorEmptyStateIntent =
   | 'no-data'
   | 'not-authorized'
+  | 'not-verified'
   | 'not-configured'
   | 'filtered-empty'
   | 'loading'
   | 'error';
+
+/**
+ * Approved help route offered beside a guard state. `href` is filtered through
+ * the Stitch safe-url guard (`safeNavHref`) before render; a route that is not
+ * a safe navigation target is dropped rather than rendered raw.
+ */
+export interface OperatorHelpRoute {
+  /** Link label, e.g. "Request access" or "Contact the operator". */
+  label: string;
+  /** Target of the help route. */
+  href: string;
+}
 
 /**
  * Explicit policy marker for placeholders. Operator dashboards must not use
@@ -174,5 +202,122 @@ export interface OperatorEmptyStateConfig {
   title: string;
   description?: string;
   actionLabel?: string;
+  /**
+   * Optional approved help route (pattern G3). Rendered as a real link whose
+   * href passes the safe-url guard; the primitive never discloses restricted
+   * details through it.
+   */
+  helpRoute?: OperatorHelpRoute;
   placeholderDataPolicy: OperatorPlaceholderDataPolicy;
+}
+
+/**
+ * The rendered view of a guard status. Shared by the React, Vue and Svelte
+ * adapters so the three surfaces cannot drift apart on copy, intent or help
+ * route handling.
+ */
+export interface OperatorGuardView {
+  config: OperatorEmptyStateConfig;
+  /** True when the guard state means "we could not check" (not "denied"). */
+  unverified: boolean;
+  /** The approved help route, when the caller supplied one. */
+  helpRoute?: OperatorHelpRoute;
+}
+
+/**
+ * Maps a caller-supplied guard status to the empty-state view every adapter
+ * renders. `unknown` never borrows the `not-authorized` copy.
+ */
+export function resolveOperatorGuardView(
+  guard: OperatorGuardStatus,
+  placeholderDataPolicy: OperatorPlaceholderDataPolicy,
+): OperatorGuardView {
+  const helpRoute = guard.helpRoute;
+  const withHelp = (
+    config: OperatorEmptyStateConfig,
+  ): OperatorEmptyStateConfig =>
+    helpRoute === undefined ? config : { ...config, helpRoute };
+
+  if (guard.state === 'loading') {
+    return {
+      config: withHelp({
+        intent: 'loading',
+        title: 'Checking operator access',
+        description: appendOperatorGuardContext(
+          'Operator access is being verified before this dashboard renders.',
+          guard,
+        ),
+        placeholderDataPolicy,
+      }),
+      unverified: false,
+      ...(helpRoute === undefined ? {} : { helpRoute }),
+    };
+  }
+
+  if (guard.state === 'error') {
+    return {
+      config: withHelp({
+        intent: 'error',
+        title: 'Operator access unavailable',
+        description: appendOperatorGuardContext(
+          guard.reason ?? 'The operator access check could not be completed.',
+          guard,
+        ),
+        placeholderDataPolicy,
+      }),
+      unverified: true,
+      ...(helpRoute === undefined ? {} : { helpRoute }),
+    };
+  }
+
+  if (guard.state === 'unknown') {
+    return {
+      config: withHelp({
+        intent: 'not-verified',
+        title: 'Operator access could not be verified',
+        description: appendOperatorGuardContext(
+          guard.reason ??
+            'We could not check whether this principal may view this operator surface. This is not a refusal.',
+          guard,
+        ),
+        placeholderDataPolicy,
+      }),
+      unverified: true,
+      ...(helpRoute === undefined ? {} : { helpRoute }),
+    };
+  }
+
+  return {
+    config: withHelp({
+      intent: 'not-authorized',
+      title: 'Operator access required',
+      description: appendOperatorGuardContext(
+        guard.reason ??
+          'The signed-in principal is not authorized to view this operator surface.',
+        guard,
+      ),
+      placeholderDataPolicy,
+    }),
+    unverified: false,
+    ...(helpRoute === undefined ? {} : { helpRoute }),
+  };
+}
+
+/**
+ * Appends the person's safe context (principal label, request id) to a guard
+ * message. Both are caller-supplied display labels; neither is recomputed.
+ */
+export function appendOperatorGuardContext(
+  base: string,
+  guard: OperatorGuardStatus,
+): string {
+  const details: string[] = [];
+  if (guard.principalLabel !== undefined) {
+    details.push(`Principal: ${guard.principalLabel}`);
+  }
+  if (guard.requestId !== undefined) {
+    details.push(`Request: ${guard.requestId}`);
+  }
+  if (details.length === 0) return base;
+  return `${base} ${details.join(' · ')}.`;
 }

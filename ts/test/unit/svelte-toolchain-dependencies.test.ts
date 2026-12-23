@@ -16,7 +16,7 @@ const packageRoot = path.resolve(
 
 const OLD_PLUGIN = '@sveltejs/vite-plugin-svelte';
 const SELECTED_VERSIONS = {
-  rollup: '4.70.2',
+  rollup: '5.0.4',
   'rollup-plugin-svelte': '7.2.3',
 } as const;
 const SVELTE_VITE_CONFIGS = [
@@ -189,7 +189,7 @@ test('manifest pins the exact replacement toolchain and drops the old plugin', a
     SELECTED_VERSIONS['rollup-plugin-svelte'],
   );
   assert.equal(devDependencies[OLD_PLUGIN], undefined);
-  assert.equal(devDependencies.svelte, '^5.60.2');
+  assert.equal(devDependencies.svelte, '^5.62.0');
   assert.equal(devDependencies.vite, '^8.4.2');
 });
 

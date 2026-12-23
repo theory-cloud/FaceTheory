@@ -25,6 +25,7 @@
  */
 
 import type { OperatorVisibilityMetadata } from './operator-visibility-types.js';
+import type { DisclosureEstimate } from './pre-action-disclosure-types.js';
 import type { WizardSafetyPolicy } from './wizard-types.js';
 
 /**
@@ -107,6 +108,22 @@ export interface AuditTrailEvent {
   externalLink?: AuditTrailEventExternalLink;
   /** Optional key-value metadata rendered in detailed variant. */
   metadata?: AuditTrailEventMetadataEntry[];
+  /**
+   * "Verified locally" evidence (pattern G4): the version that was checked.
+   * Caller-supplied; never computed during render.
+   */
+  version?: string;
+  /**
+   * "Verified locally" evidence (pattern G4): the environment the check ran
+   * in, e.g. "local Node 24 / darwin-arm64". Caller-supplied.
+   */
+  environment?: string;
+  /**
+   * "Verified locally" evidence (pattern G4): what the check did NOT
+   * establish. Rendered as its own list beside the version/environment pair so
+   * the unestablished part is never implied to have passed.
+   */
+  notEstablished?: readonly string[];
 }
 
 /**
@@ -175,4 +192,15 @@ export interface DisclosurePanelProps {
   status?: AuditTrailEventStatus;
   /** Explicit safety policy assertion. */
   safetyPolicy: WizardSafetyPolicy;
+  /**
+   * Optional cost estimate (pattern G6). Resolved through the shared
+   * `resolveDisclosureEstimates` so `{ kind: 'unknown' }` renders the
+   * not-established label — never a zero, never a blank claim. Omit the field
+   * and nothing is rendered, which is byte-identical to the pre-G6 panel.
+   */
+  cost?: DisclosureEstimate | undefined;
+  /** Optional shared-or-exposed estimate (pattern G6). See `cost`. */
+  shared?: DisclosureEstimate | undefined;
+  /** Optional reversibility estimate (pattern G6). See `cost`. */
+  reversibility?: DisclosureEstimate | undefined;
 }

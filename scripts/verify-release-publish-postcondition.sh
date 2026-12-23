@@ -217,10 +217,6 @@ verify_stable_publish_postcondition() {
   fi
 
   require_created_tag "stable" || return 1
-  if ! is_stable_tag "${tag_name}"; then
-    echo "release-publish-postcondition: FAIL (stable tag ${tag_name} is not stable-shaped)" >&2
-    return 1
-  fi
   echo "release-publish-postcondition: PASS (stable ${tag_name})"
 }
 
@@ -352,11 +348,9 @@ expected_tag="v$(./scripts/read-version.sh)"
 case "${channel}" in
   prerelease)
     if is_rc_tag "${expected_tag}"; then
+      # The tag is already bound by value to the prerelease version this tree
+      # records (require_created_tag), so its shape needs no separate verdict.
       require_created_tag "RC" || exit 1
-      if ! is_rc_tag "${tag_name}"; then
-        echo "release-publish-postcondition: FAIL (prerelease tag ${tag_name} is not RC-shaped)" >&2
-        exit 1
-      fi
       echo "release-publish-postcondition: PASS (RC ${tag_name})"
       exit 0
     fi

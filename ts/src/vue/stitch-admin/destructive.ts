@@ -1,4 +1,5 @@
 import { defineComponent, h, ref } from 'vue';
+import { stableIdSuffix } from '../../responsive-primitives/index.js';
 import type { PropType } from 'vue';
 import type { StatusVariant } from '../../stitch-admin/status-types.js';
 
@@ -108,6 +109,11 @@ export const DestructiveConfirm = defineComponent({
       required: false,
     },
     loading: { type: Boolean, default: false },
+    /** Why the confirmation cannot proceed yet (pattern G1). */
+    blockedReason: {
+      type: String as PropType<string | null>,
+      default: null,
+    },
   },
   setup(props) {
     const typed = ref('');
@@ -115,6 +121,16 @@ export const DestructiveConfirm = defineComponent({
     return () => {
       const confirmable =
         props.requireText === undefined || typed.value === props.requireText;
+      const reasonText =
+        props.blockedReason === null || props.blockedReason === undefined
+          ? props.requireText !== undefined && !confirmable
+            ? `Type "${props.requireText}" to confirm to continue.`
+            : undefined
+          : props.blockedReason;
+      const blocked = reasonText !== undefined;
+      const reasonId = blocked
+        ? `facetheory-stitch-destructive-confirm-reason-${stableIdSuffix(reasonText)}`
+        : undefined;
 
       return h(
         'div',
@@ -235,8 +251,13 @@ export const DestructiveConfirm = defineComponent({
                 'button',
                 {
                   type: 'button',
-                  disabled: !confirmable || props.loading,
-                  onClick: props.onConfirm,
+                  // A blocked confirm keeps its place in the tab order so the
+                  // reason is reachable; aria-disabled carries the state.
+                  disabled: props.loading === true || (!blocked && !confirmable),
+                  'aria-disabled': blocked || undefined,
+                  'aria-describedby': reasonId,
+                  'data-blocked': blocked ? 'true' : undefined,
+                  onClick: blocked ? undefined : props.onConfirm,
                   style: {
                     padding: '10px 14px',
                     borderRadius: 'var(--stitch-radius-md, 6px)',
@@ -244,7 +265,7 @@ export const DestructiveConfirm = defineComponent({
                     background: 'var(--stitch-color-error, #ba1a1a)',
                     color: '#ffffff',
                     cursor:
-                      !confirmable || props.loading ? 'default' : 'pointer',
+                      blocked || props.loading ? 'default' : 'pointer',
                   },
                 },
                 props.loading
@@ -255,6 +276,24 @@ export const DestructiveConfirm = defineComponent({
               ),
             ],
           ),
+          blocked
+            ? h(
+                'p',
+                {
+                  id: reasonId,
+                  class: 'facetheory-stitch-destructive-confirm-reason',
+                  'data-blocked-reason': 'true',
+                  style: {
+                    margin: 0,
+                    fontSize: '13px',
+                    lineHeight: '1.5',
+                    color: 'var(--stitch-color-on-surface-variant, #464553)',
+                    textAlign: 'right',
+                  },
+                },
+                reasonText,
+              )
+            : null,
         ],
       );
     };
