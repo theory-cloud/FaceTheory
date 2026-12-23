@@ -1,5 +1,51 @@
 # Changelog
 
+## [6.1.0-rc](https://github.com/theory-cloud/FaceTheory/compare/v6.0.1...v6.1.0-rc) (2026-12-23)
+
+
+### Features
+
+* **evidence:** record the two infra site suites as their own gate ([b631a87](https://github.com/theory-cloud/FaceTheory/commit/b631a875b988d56ccdc0f6b08a3638fe51088420))
+* **primitives:** compose the shared guided-flow patterns (P2-9) ([bf59c67](https://github.com/theory-cloud/FaceTheory/commit/bf59c67879b27745836b3c3132b18376ac9ff2ef))
+* **primitives:** explain blocked actions and add the unknown async state ([8f19ca2](https://github.com/theory-cloud/FaceTheory/commit/8f19ca2a7084b1d2a78af14ab20971ecd3259066))
+* **stitch-admin:** add a comparison table with real header semantics ([92726b0](https://github.com/theory-cloud/FaceTheory/commit/92726b07e3fee3041cdf38125bbb0482f684dc33))
+* **stitch-admin:** carry G6 cost/share/reversibility on the named panels ([cc37941](https://github.com/theory-cloud/FaceTheory/commit/cc3794113ae4196a7a297434fb4af9642326e1fb))
+* **stitch-admin:** distinguish "could not verify" from "denied" ([cbca706](https://github.com/theory-cloud/FaceTheory/commit/cbca70696fad0264bbca1b4ded38226a5984068c))
+* **stitch-admin:** export every new public type and primitive from the barrels ([4da606e](https://github.com/theory-cloud/FaceTheory/commit/4da606e50a0ccfcbe833437f04410ed4f5139af0))
+* **stitch-admin:** name the version, environment and what is not established ([08300f2](https://github.com/theory-cloud/FaceTheory/commit/08300f238a9f16b9a1565198ae6baa7e705f9364))
+* **stitch-admin:** offer a selectable copy fallback when the clipboard rejects ([9122b7e](https://github.com/theory-cloud/FaceTheory/commit/9122b7e19b59a982b9b8ec336f196f89069fc5ec))
+* **stitch-admin:** place the pre-action disclosure before the action ([3833552](https://github.com/theory-cloud/FaceTheory/commit/3833552301ccf1b5159cdca30b6971b1dc8f66d5))
+* **stitch-hosted-auth:** answer the consent review and the recovery status in full ([0547b5f](https://github.com/theory-cloud/FaceTheory/commit/0547b5f3c5751dbddc3c3db111e919f1af724ce3))
+* **stitch-shell:** add a skip link and mark the active nav item ([20a499a](https://github.com/theory-cloud/FaceTheory/commit/20a499af81bea6e498015311596cc2f5526f78c5))
+
+
+### Bug Fixes
+
+* **deps:** consolidate ts and infra-site Dependabot updates (THE-4112) ([7ca92d5](https://github.com/theory-cloud/FaceTheory/commit/7ca92d5ca2641b8f7cc955d079fed103e81b842c))
+* **deps:** consolidate ts and infra-site Dependabot updates (THE-4112) ([5102548](https://github.com/theory-cloud/FaceTheory/commit/510254884a2d2a8709c081d8dc0daad19cb42ce4))
+* **deps:** pin AppTheory v7.12.0 and TableTheory v7.2.4 release assets ([123bfef](https://github.com/theory-cloud/FaceTheory/commit/123bfef0ff4f4559bd9cb877f4e78f5acd3a3e27))
+* **deps:** pin the AppTheory v7.12.0 and TableTheory v7.2.4 releases ([ef642e2](https://github.com/theory-cloud/FaceTheory/commit/ef642e2f8799459342550181aea58f7840bd0c65))
+* **docs:** state the AppTheory v7.12.0 and TableTheory v7.2.4 pins ([226c169](https://github.com/theory-cloud/FaceTheory/commit/226c169188c31b747e81aad73a0449ea6fac00d4))
+* **evidence:** re-collect the records the reviewed-pin change staled ([0e131cf](https://github.com/theory-cloud/FaceTheory/commit/0e131cf4222423cd74a7c389bedde2ef73a1f09c))
+* **evidence:** re-collect the records this dependency change staled ([35bbf47](https://github.com/theory-cloud/FaceTheory/commit/35bbf472eb3c2ac4f280115fac6a0f0b4b17d96b))
+* **evidence:** re-produce every record at the release-facts head ([959864e](https://github.com/theory-cloud/FaceTheory/commit/959864e2b7727c412593f9c6c93394811ea252dc))
+* **evidence:** re-produce every record the pin move stales ([f62d5b6](https://github.com/theory-cloud/FaceTheory/commit/f62d5b609c2e5a05072b446a62964cff375432cf))
+* **evidence:** re-produce the records at the modes a checkout gives them ([03090aa](https://github.com/theory-cloud/FaceTheory/commit/03090aa4850bbcebe982ce3effdbb6260c625a06))
+* **release:** back-merge FaceTheory 6.0.1 into staging ([00d5c06](https://github.com/theory-cloud/FaceTheory/commit/00d5c06219e6f927e649bffba943b58766cdf914))
+* **release:** bind the merged release PR by label and merge-commit version ([c930e49](https://github.com/theory-cloud/FaceTheory/commit/c930e49a3696fb5188cf1debc3f927de59d5cd65))
+* **release:** drop the release PR title and version-shape refusals ([6c7496d](https://github.com/theory-cloud/FaceTheory/commit/6c7496d557c81d847c27cfb3fcdd5d826b049ef2))
+* **release:** move the reviewed release-please pin to v5.0.2 ([6947038](https://github.com/theory-cloud/FaceTheory/commit/694703830b0fb75b86e40397b4a53c27fc683fca))
+* **release:** promote FaceTheory's AppTheory v7.12.0 and TableTheory v7.2.4 pins to premain ([365b441](https://github.com/theory-cloud/FaceTheory/commit/365b44159c6cab4ea07b5a91c157c9981db235c0))
+* **release:** prove the dispatched target records the version it publishes ([4982e76](https://github.com/theory-cloud/FaceTheory/commit/4982e76634fb3dc82191571cd1640bd6fdb6a1c8))
+* **release:** refuse an ambiguous recovery target instead of guessing ([38ea90e](https://github.com/theory-cloud/FaceTheory/commit/38ea90e7fa3b8ace7e8237fa7e1a0b97c4caa95d))
+* **release:** refuse an unreadable ambiguity candidate instead of skipping it ([1cd3ab1](https://github.com/theory-cloud/FaceTheory/commit/1cd3ab150efc75a283f6eb44969a676ca488caec))
+* **release:** stop reading the pull request title in the promotion gate ([c94a530](https://github.com/theory-cloud/FaceTheory/commit/c94a530f008cc6934e838a95202463d66682147f))
+* **release:** verify release facts, never a title ([eed08c5](https://github.com/theory-cloud/FaceTheory/commit/eed08c5bf35fa763cac413081b90ccbcbb1ff985))
+* **security:** decide navigable hrefs after decoding character references ([6bc45e5](https://github.com/theory-cloud/FaceTheory/commit/6bc45e5b5781c1803e066f356861944f97651e73))
+* **stitch-admin:** unify safe-href policy on Svelte metadata links ([b7c80c0](https://github.com/theory-cloud/FaceTheory/commit/b7c80c0295cb48d01e05ec67a828dcabe0d17289))
+* **stitch-admin:** unify the Svelte metadata-link href policy ([9d5989e](https://github.com/theory-cloud/FaceTheory/commit/9d5989e39dab9b9a9ad4bcdc8525eabb25419f79))
+* **svelte:** widen the rollup-plugin-svelte shim to the options the plugin really takes ([4dafc6d](https://github.com/theory-cloud/FaceTheory/commit/4dafc6dba28de3784ab0289ed0d74702d4089fea))
+
 ## [6.0.1-rc](https://github.com/theory-cloud/FaceTheory/compare/v6.0.0...v6.0.1-rc) (2026-12-16)
 
 
