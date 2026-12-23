@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.1.1-rc](https://github.com/theory-cloud/FaceTheory/compare/v6.1.0...v6.1.1-rc) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** pin AppTheory v7.12.1 release assets ([88b816e](https://github.com/theory-cloud/FaceTheory/commit/88b816ef7c3ae5eef639be6db1efaa4c6e96cf57))
+* **deps:** pin AppTheory v7.12.1 release assets ([9093602](https://github.com/theory-cloud/FaceTheory/commit/90936022d92f9fba8aabdcf129c4fdbf4dc9ec83))
+* **docs:** repoint dead local-runner anchors and correct the anchor claim ([4dd0551](https://github.com/theory-cloud/FaceTheory/commit/4dd05514a4f40d3e350be33c2cdc25124c3a05d3))
+* **docs:** state the AppTheory v7.12.1 pin and record the impact ([d764fad](https://github.com/theory-cloud/FaceTheory/commit/d764fad5e1d1ca7e6238f6eba1de8d21b102b597))
+* **release:** back-merge FaceTheory 6.1.0 into staging ([54d982d](https://github.com/theory-cloud/FaceTheory/commit/54d982d2fb01b48864a08d508aebf29ad2b1bd95))
+* **release:** promote AppTheory v7.12.1 pin to premain ([ad0683e](https://github.com/theory-cloud/FaceTheory/commit/ad0683ee181121dd9641876212263a4504708c3a))
+
 ## [6.1.0-rc](https://github.com/theory-cloud/FaceTheory/compare/v6.0.1...v6.1.0-rc) (2026-12-23)
 
 
