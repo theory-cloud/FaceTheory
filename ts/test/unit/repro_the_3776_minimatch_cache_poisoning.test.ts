@@ -39,7 +39,11 @@
 //   1. the repository copy is on the fixed release and resists poisoning;
 //   2. so is the bundled copy — the assertion that told us to delete the entry;
 //   3. no entry for this advisory is back in the allowlist, so restoring the old
-//      exception fails here by name instead of quietly re-covering the tree.
+//      exception fails here by name instead of quietly re-covering the tree. The
+//      allowlist does carry one entry at this bundled node again — for a
+//      different advisory, `GHSA-p9q2-3w37-w9wr`, operator-ruled 2026-12-30 and
+//      expiring 2027-01-06 — and test 3 pins that entry byte for byte so it
+//      cannot be renewed, widened or joined without a decision.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -202,6 +206,30 @@ test('repro_THE-3776: no supply-chain exception covers this advisory any more', 
 
   // The entry was scoped to minimatch, so a future exception for this advisory
   // under another package name is equally a restoration and equally refused.
+  //
+  // One other advisory at the same bundled node is live, and it is not this one:
+  // the operator ruled on 2026-12-30 (wave P-THE-129, SEC-2 bundled minimatch
+  // Option A) that `GHSA-p9q2-3w37-w9wr` — minimatch >= 11.0.0 < 11.0.25, which
+  // `aws-cdk-lib` 2.279.0 bundles as 11.0.12 and no published `aws-cdk-lib` has
+  // yet shipped fixed — is covered on exactly that node for the three audited
+  // projects until 2027-01-06. That entry names `package=minimatch`, which the
+  // blanket refusal this control used to make would now fire on, so the control
+  // is narrowed rather than dropped: the ONLY `package=minimatch` cover allowed
+  // is that one reviewed line, byte for byte. Renewing it, widening its node,
+  // version or project scope, or adding any second minimatch entry fails here by
+  // name, and a cover for the retired advisory is refused above whatever its
+  // scope. Retiring the ruled entry means emptying this list in the same change.
+  const ruledMinimatchCover = [
+    'allow ids=GHSA-p9q2-3w37-w9wr package=minimatch version=11.0.12 ' +
+      'nodes=node_modules/aws-cdk-lib/node_modules/minimatch ' +
+      'projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06',
+  ];
   const minimatchCover = lines.filter((line) => /^allow\b/.test(line) && /\bpackage=minimatch\b/.test(line));
-  assert.deepEqual(minimatchCover, [], `no scoped exception may name package=minimatch: ${minimatchCover.join(' | ')}`);
+  assert.deepEqual(
+    minimatchCover,
+    ruledMinimatchCover,
+    'the only minimatch cover the allowlist may carry is the operator-ruled ' +
+      'GHSA-p9q2-3w37-w9wr entry (2026-12-30, expires 2027-01-06); a renewal, a widening or a ' +
+      `second minimatch entry is a decision to take on its own evidence: ${minimatchCover.join(' | ')}`,
+  );
 });

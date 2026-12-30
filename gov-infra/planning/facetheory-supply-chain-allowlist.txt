@@ -57,12 +57,53 @@
 # three Dependabot alerts (#117-#119) close by dependency state; they are not
 # dismissed. This is not a widening and not a renewal: the entry is gone, and an
 # affected minimatch reported again -- at the bundled node, at a non-bundled
-# node, or at any other path -- fails the gate because nothing covers it. The
-# control in scripts/test-verify-npm-audit.sh feeds an affected aws-cdk-lib
-# bundle through this file and requires that refusal.
+# node, or at any other path -- fails the gate because no entry covers this
+# advisory. The control in scripts/test-verify-npm-audit.sh (case r) feeds an
+# affected aws-cdk-lib bundle carrying GHSA-3924-r96c-gp9w through this file and
+# requires that refusal; it still requires it, entry or no entry. The 2026-12-30
+# exception below covers a different advisory at the same bundled node, so a
+# return of GHSA-3924-r96c-gp9w is not covered by it either.
 #
-# Both entry forms above remain supported and both are currently unused: a bare
-# advisory id or a scoped `allow` directive added here is a decision that has to
-# be taken on its own evidence, with the exact advisory set, package, version,
-# node paths, project dirs and a UTC expiry, and it has to name a date on which a
-# reviewer looks at it again.
+# ACTIVE 2026-12-30: operator ruling, wave P-THE-129 security folding, SEC-2
+# bundled-minimatch Option A. It allows ONE advisory (GHSA-p9q2-3w37-w9wr,
+# CVE-2026-162207, "Superlinear Compile-Time CPU DoS in mergeRows via Repeated
+# #mergeKeys Recomputation", affected range >= 11.0.0 < 11.0.25) on ONE node path
+# -- the copy that ships *inside* the AWS-published aws-cdk-lib tarball, which no
+# npm override and no `npm update` can reach. aws-cdk-lib 2.279.0, the exact peer
+# @theory-cloud/apptheory-cdk v7.12.1 declares, bundles minimatch 11.0.12 at
+# node_modules/aws-cdk-lib/node_modules/minimatch in all three audited projects;
+# the newest published aws-cdk-lib (2.280.1) still bundles an affected 11.0.22, so
+# `npm audit` reports "No fix available" and there is nothing here to upgrade.
+# The ruling is the bundled-dependency rule above ("if a vulnerable dependency is
+# bundled in AWS we make an exception until its updated there"), taken again on
+# its own evidence with an exact scope and a UTC expiry.
+#
+# Nothing else is covered, and the scope is deliberately not a blanket one. Every
+# non-bundled copy is already on the fixed release -- ts/package.json overrides
+# minimatch to 11.0.31, which is what node_modules/minimatch resolves -- and that
+# node is NOT named below, so a regression on any non-bundled copy fails the gate
+# again. A second copy at another path, a different installed version at this
+# path, a second advisory in `via`, or an audit run in any other project all fail
+# too. scripts/test-verify-npm-audit.sh carries a named control for each.
+#
+# The entry is visible and self-expiring, which is what the ruling asks for: it
+# stays printed in the SEC-1 evidence on every passing run as
+#   npm-audit: ALLOW (<project>) minimatch via GHSA-p9q2-3w37-w9wr [scoped exception, expires 2027-01-06]
+# and the verifier ignores the line from 2027-01-06 (UTC) onward, so the gate fails
+# closed on that date and the ruling has to be taken again rather than inherited.
+# The three Dependabot alerts (#120-#122) stay open and undismissed: an allowlist
+# entry is not a dismissal, and nothing in this repository closes them.
+#
+# REMOVAL CONDITION, in this change's own words: delete this entry when the pinned
+# aws-cdk-lib bundles minimatch >= 11.0.25 (reached through the exact
+# @theory-cloud/apptheory-cdk peer pin, as 2.279.0 was; docs/UPSTREAM_RELEASE_PINS.md
+# records that pin move under "Resolved 2026-12-13"), and before 2027-01-06 if that
+# release lands first.
+allow ids=GHSA-p9q2-3w37-w9wr package=minimatch version=11.0.12 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06
+
+# Both entry forms above remain supported. One scoped entry is live (immediately
+# above, operator-ruled 2026-12-30); everything else in this file is form
+# documentation and retirement notes. Adding a bare advisory id or another scoped
+# `allow` directive here is a decision that has to be taken on its own evidence,
+# with the exact advisory set, package, version, node paths, project dirs and a
+# UTC expiry, and it has to name a date on which a reviewer looks at it again.

@@ -5,10 +5,16 @@
 # honours a scoped, self-expiring allowlist exception ONLY for the exact
 # bundled package, version, node path, advisory set, and project it names, and
 # (e) lets a transitive-only parent entry inherit an allowance only when every
-# dependency it names is itself allowed and it carries no advisory of its own, and
-# (f) refuses an affected aws-cdk-lib bundled minimatch against the repository's
-# own allowlist, which carries no exception for it since aws-cdk-lib 2.279.0
-# bundles the fixed release.
+# dependency it names is itself allowed and it carries no advisory of its own,
+# (f) refuses an aws-cdk-lib bundled minimatch carrying the retired
+# GHSA-3924-r96c-gp9w against the repository's own allowlist, which carries no
+# entry for that advisory, and
+# (g) honours the one scoped, self-expiring entry the repository's allowlist does
+# carry — operator ruling 2026-12-30, SEC-2 bundled minimatch Option A, covering
+# GHSA-p9q2-3w37-w9wr on the bundled aws-cdk-lib minimatch node at 11.0.12 until
+# 2027-01-06 — and refuses everything outside it: a different version at that
+# node, a non-bundled node, a second node, a second advisory, and the entry on
+# and after its own expiry date.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -103,6 +109,22 @@ case "${FAKE_NPM_MODE}" in
     printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"high","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-3924-r96c-gp9w"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"high","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"high","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
     exit 1
     ;;
+  minimatch-bundled-ok)
+    printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"moderate","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
+    exit 1
+    ;;
+  minimatch-bundled-extra-advisory)
+    printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-9999-9999-9999"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]}}}'
+    exit 1
+    ;;
+  minimatch-bundled-extra-node)
+    printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch","node_modules/vite/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]}}}'
+    exit 1
+    ;;
+  minimatch-nonbundled-node)
+    printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"}],"nodes":["node_modules/minimatch"]}}}'
+    exit 1
+    ;;
   split-scope-ok|split-scope-uncovered|split-scope-version-drift)
     printf '%s\n' '{"vulnerabilities":{"picomatch":{"name":"picomatch","severity":"high","via":[{"name":"picomatch","url":"https://github.com/advisories/GHSA-fc5q-39xc-vjpf"}],"nodes":["node_modules/picomatch","node_modules/vite/node_modules/picomatch","node_modules/tinyglobby/node_modules/picomatch"]}}}'
     exit 1
@@ -137,6 +159,39 @@ write_bundled_minimatch_locks() {
     printf '{"name":"scratch","lockfileVersion":3,"packages":{"node_modules/aws-cdk-lib/node_modules/minimatch":{"version":"%s","inBundle":true}}}\n' \
       "${version}" > "${fake_root}/${project}/package-lock.json"
   done
+}
+
+# Write the bundled minimatch node aws-cdk-lib 2.279.0 installs, and optionally a
+# second node of the same package beside it, so an unnamed copy of the ruled
+# package can be shown to fail the exception.
+write_minimatch_locks() {
+  local version="$1" extra_node="${2:-}" extra_version="${3:-}" project packages
+  for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
+    packages="\"node_modules/aws-cdk-lib/node_modules/minimatch\":{\"version\":\"${version}\",\"inBundle\":true}"
+    if [[ -n "${extra_node}" ]]; then
+      packages="${packages},\"${extra_node}\":{\"version\":\"${extra_version}\"}"
+    fi
+    printf '{"name":"scratch","lockfileVersion":3,"packages":{%s}}\n' \
+      "${packages}" > "${fake_root}/${project}/package-lock.json"
+  done
+}
+
+# Write a non-bundled minimatch node — the shape ts/ resolves itself — at the
+# version given, with no bundled copy in the lockfile at all.
+write_nonbundled_minimatch_locks() {
+  local version="$1" project
+  for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
+    printf '{"name":"scratch","lockfileVersion":3,"packages":{"node_modules/minimatch":{"version":"%s"}}}\n' \
+      "${version}" > "${fake_root}/${project}/package-lock.json"
+  done
+}
+
+# Copy the repository's own allowlist into the scratch root verbatim, so the
+# controls below exercise the entry the repository actually ships rather than a
+# hand-written stand-in.
+copy_real_allowlist() {
+  cp "${repo_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" \
+    "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt"
 }
 
 run_gate() {
@@ -336,5 +391,106 @@ grep -Fq 'aws-cdk-lib: severity=' "${tmpdir}/bundled-minimatch-affected.err" ||
 # written identically by write_bundled_minimatch_locks above.
 grep -Fq 'npm-audit: ALLOW' "${tmpdir}/bundled-minimatch-affected.out" &&
   fail "the gate allowed an affected bundled minimatch"
+
+# (s) Operator ruling 2026-12-30, wave P-THE-129 security folding, SEC-2 bundled
+# minimatch Option A: ONE scoped, self-expiring exception in the repository's own
+# allowlist allows GHSA-p9q2-3w37-w9wr on the bundled aws-cdk-lib minimatch node at
+# 11.0.12, in the three audited projects, until 2027-01-06. These controls run the
+# gate against that real allowlist verbatim, with the exact finding shape
+# `npm audit --package-lock-only` reports for it — the minimatch finding, its
+# aws-cdk-lib parent and the @theory-cloud/apptheory-cdk grandparent — and prove
+# both that the ruled finding passes and that nothing around it does.
+opt_a_entry='allow ids=GHSA-p9q2-3w37-w9wr package=minimatch version=11.0.12 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06'
+
+copy_real_allowlist
+grep -Fxq "${opt_a_entry}" "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" ||
+  fail "the repository allowlist does not carry the ruled GHSA-p9q2-3w37-w9wr entry verbatim (${opt_a_entry}); renewing or widening it is a decision, not an edit"
+write_minimatch_locks 11.0.12
+status="$(run_gate minimatch-bundled-ok)"
+[[ "${status}" == "0" ]] ||
+  fail "the ruled bundled minimatch exception should allow its exact finding, got status ${status}"
+for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
+  grep -Fq "npm-audit: ALLOW (${project}) minimatch via GHSA-p9q2-3w37-w9wr [scoped exception, expires 2027-01-06]" \
+    "${tmpdir}/minimatch-bundled-ok.out" ||
+    fail "the ruled exception did not print its allowance for ${project}"
+  grep -Fq "npm-audit: PASS (${project})" "${tmpdir}/minimatch-bundled-ok.out" ||
+    fail "the ruled exception did not carry ${project} to a passing audit"
+done
+[[ "$(grep -c 'ALLOW (.*) minimatch via GHSA-p9q2-3w37-w9wr' "${tmpdir}/minimatch-bundled-ok.out")" == "3" ]] ||
+  fail "the ruled exception should print exactly one minimatch allowance per audited project"
+grep -Fq 'npm-audit: ALLOW (ts) aws-cdk-lib via minimatch [transitive of allowed finding]' \
+  "${tmpdir}/minimatch-bundled-ok.out" ||
+  fail "the parent of the allowed bundled minimatch was not allowed transitively"
+
+# (t) The same bundled node at a version the ruling does not name — 11.0.24 is
+# still inside the affected range — is NOT covered.
+copy_real_allowlist
+write_minimatch_locks 11.0.24
+status="$(run_gate minimatch-bundled-ok)"
+[[ "${status}" != "0" ]] || fail "a bundled minimatch at 11.0.24 must fail an entry that names 11.0.12"
+grep -Fq 'npm-audit: FAIL (ts)' "${tmpdir}/minimatch-bundled-ok.err" ||
+  fail "the version-drifted bundled minimatch did not fail the gate"
+grep -Fq 'minimatch: severity=' "${tmpdir}/minimatch-bundled-ok.err" ||
+  fail "the version-drifted bundled minimatch was not named in the failure"
+[[ ! -s "${tmpdir}/minimatch-bundled-ok.out" ]] ||
+  fail "the version-drifted bundled minimatch printed an allowance: $(cat "${tmpdir}/minimatch-bundled-ok.out")"
+
+# (u) A non-bundled copy — the node ts/ resolves itself — is NOT covered, even at
+# the exact version the entry names.
+copy_real_allowlist
+write_nonbundled_minimatch_locks 11.0.12
+status="$(run_gate minimatch-nonbundled-node)"
+[[ "${status}" != "0" ]] ||
+  fail "a non-bundled minimatch node must fail an entry scoped to the bundled node"
+grep -Fq 'minimatch: severity=' "${tmpdir}/minimatch-nonbundled-node.err" ||
+  fail "the non-bundled minimatch was not named in the failure"
+[[ ! -s "${tmpdir}/minimatch-nonbundled-node.out" ]] ||
+  fail "the non-bundled minimatch printed an allowance: $(cat "${tmpdir}/minimatch-nonbundled-node.out")"
+
+# (v) A second copy of the ruled package at another path is NOT covered: the
+# finding names both nodes at 11.0.12, and a refusal must cover every reported
+# node or none of them.
+copy_real_allowlist
+write_minimatch_locks 11.0.12 node_modules/vite/node_modules/minimatch 11.0.12
+status="$(run_gate minimatch-bundled-extra-node)"
+[[ "${status}" != "0" ]] || fail "an unnamed second minimatch node must fail the ruled exception"
+grep -Fq 'minimatch: severity=' "${tmpdir}/minimatch-bundled-extra-node.err" ||
+  fail "the finding with an unnamed second node was not reported as a failure"
+[[ ! -s "${tmpdir}/minimatch-bundled-extra-node.out" ]] ||
+  fail "a partially covered minimatch finding printed an allowance: $(cat "${tmpdir}/minimatch-bundled-extra-node.out")"
+
+# (w) A second advisory in `via` is NOT covered: the entry names one advisory id
+# and every advisory the finding carries has to be in its set.
+copy_real_allowlist
+write_minimatch_locks 11.0.12
+status="$(run_gate minimatch-bundled-extra-advisory)"
+[[ "${status}" != "0" ]] || fail "an unlisted advisory alongside the ruled one must fail the exception"
+grep -Fq 'minimatch: severity=' "${tmpdir}/minimatch-bundled-extra-advisory.err" ||
+  fail "the finding with an extra advisory was not reported as a failure"
+[[ ! -s "${tmpdir}/minimatch-bundled-extra-advisory.out" ]] ||
+  fail "a finding with an extra advisory printed an allowance: $(cat "${tmpdir}/minimatch-bundled-extra-advisory.out")"
+
+# (x) The exception self-expires: the verifier ignores an entry from its expiry
+# date (UTC) onward. Rewrite nothing but the expiry — to today's UTC date, the
+# exact boundary `today >= expires` — and require the refusal the expiry exists
+# to produce. The comparisons in scripts/verify-npm-audit.sh are not touched; this
+# only feeds the entry a date the calendar has reached.
+today_utc="$(date -u +%F)"
+sed "s/expires=2027-01-06/expires=${today_utc}/" \
+  "${repo_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" \
+  > "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt"
+grep -Fq "expires=${today_utc}" "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" ||
+  fail "the expiry control did not rewrite the ruled entry's expiry to ${today_utc}"
+grep -v '^[[:space:]]*#' "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" |
+  grep -Fq 'expires=2027-01-06' &&
+  fail "the expiry control left the ruled expiry date in place; it proves nothing then"
+write_minimatch_locks 11.0.12
+status="$(run_gate minimatch-bundled-ok)"
+[[ "${status}" != "0" ]] ||
+  fail "a scoped exception must be ignored once today has reached its expiry date"
+grep -Fq 'npm-audit: FAIL (ts)' "${tmpdir}/minimatch-bundled-ok.err" ||
+  fail "the expired ruled exception did not fail the gate"
+[[ ! -s "${tmpdir}/minimatch-bundled-ok.out" ]] ||
+  fail "the expired ruled exception printed an allowance: $(cat "${tmpdir}/minimatch-bundled-ok.out")"
 
 echo "test-verify-npm-audit: PASS"
