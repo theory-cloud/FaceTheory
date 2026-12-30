@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-deterministic-builds.sh"
       ],
-      "durationSeconds": 21.348,
+      "durationSeconds": 22.208,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-30T18:22:03Z",
+      "finishedAt": "2026-12-30T19:20:28Z",
       "id": "deterministic-builds",
-      "inputsDigest": "sha256:d18c979a48dd30568fd548d3f1002f3025bf1464c834fdcd49bca068b1fab0d7",
+      "inputsDigest": "sha256:50518a3de8fa4df040a537e99f31587e1311d84d48d9423448bc9a5d05f06b55",
       "logDigest": "sha256:df5a6d6af08d9a6787048eba398faf130727f8d8069e05770ac536cfc1a41b1c",
-      "logRef": "gov-infra/evidence/local/deterministic-builds-deterministic-builds-20261230T182142Z-19.log",
+      "logRef": "gov-infra/evidence/local/deterministic-builds-deterministic-builds-20261230T192006Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-30T18:21:42Z"
+      "startedAt": "2026-12-30T19:20:06Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-12-30T18:22:03Z",
+  "recordedAt": "2026-12-30T19:20:28Z",
   "releaseOnly": {
     "digest": "sha256:8ebc1ec1fd66d4209f4e18571bb9ab413e85eea5f7ea7baab2797b3c565cffae",
     "fileCount": 16,
@@ -46,7 +46,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:a41fcdef9314b82f87500cc4dee9d598d09f25de914b4bd34d2bf840e824aa72",
+    "digest": "sha256:033fa5a5ddb34025cea13b89b885e7c9d7ffda829553b291a051885a403505a3",
     "fileCount": 715,
     "paths": [
       "VERSION",
@@ -68,7 +68,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:8917336b869811cc32e531cab235de3bb95e33e5e2258a69a582ed07634f89f0",
+    "digest": "sha256:3772a0269527aa81070f1d213e57c12f3f70e766a8e99dd4d160609195256c90",
     "fileCount": 965
   },
   "verdict": "PASS"
