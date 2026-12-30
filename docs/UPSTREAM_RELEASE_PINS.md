@@ -260,6 +260,63 @@ and `v7.11.0` on this host — same schema, same `unix://` endpoint, same consid
 per-context errors — so the container-bound evidence profiles select the daemon they selected before. Nothing here
 switches a docker context or starts or stops a container engine.
 
+## 2026-12-30 Dependabot Folding (`minimatch` GHSA-p9q2-3w37-w9wr) Compatibility Impact
+
+`GHSA-p9q2-3w37-w9wr` (`CVE-2026-162207`, published `2026-12-30T00:40:10Z`, moderate): "Superlinear Compile-Time CPU
+DoS in mergeRows via Repeated #mergeKeys Recomputation". Affected range `>= 11.0.0, < 11.0.25`, first patched
+`11.0.25`. Every copy in this repository is a development dependency, and the advisory arrived after the evidence
+records this tree previously carried were produced.
+
+### What moved
+
+`ts/package.json` overrides `minimatch` to `11.0.31` — the newest published release (`latest` dist-tag at the time of
+the change) — and `brace-expansion` to `5.1.6`, because every patched `minimatch`, `11.0.25` included, declares
+`brace-expansion: ^5.1.6`; leaving the override at `5.0.12` would have pinned a version outside the range the fixed
+`minimatch` asks for. `ts/package-lock.json` is regenerated from the manifest, so every non-bundled chain (`eslint`,
+`@eslint/config-array`, `@typescript-eslint/*`, `glob`, `test-exclude`, `c8`) now dedupes onto one `minimatch`
+`11.0.31`, and the lockfile diff is confined to `minimatch`, `brace-expansion` and `@isaacs/nonrecursive-glob-match`.
+
+Folded alongside it, each as its own commit: the `ts-runtime` group (`@aws-sdk/client-s3`, `@typescript-eslint/eslint-plugin`,
+`antd`, `globals`, `rollup` `5.0.4` -> `5.2.1`, `vite` `^8.4.2` -> `^8.4.6`, with the three rollup version anchors),
+the two `infra-sites` groups (`aws-cdk` CLI `2.1151.0` -> `2.1152.0` in both projects, plus `@aws-sdk/client-s3` and
+`@aws-sdk/client-dynamodb` in `apptheory-ssg-isr-site`), the `docs` bundle (`csv` `3.3.7` -> `3.4.0`, reproduced
+byte-identically by `bundle lock`), and the `github-actions` group (`release-please-action` `v5.0.2` -> `v5.0.4`,
+`upload-pages-artifact` `v5.0.0` -> `v5.0.1`, `configure-aws-credentials` `v6.3.2` -> `v6.3.3`). Every action SHA was
+checked against its upstream tag, and `release-please-action` `v5.0.4` still runs on `node24`, so the reviewed pin
+recorded in `scripts/test-release-workflow-changelog-preservation.sh` moves with it rather than being relaxed.
+
+Under `rollup` `5.2.1` and `vite` `8.4.6` (which brings `rolldown` `1.6.0`), the TypeScript suite
+(`scripts/verify-ts-suite.sh`: typecheck, lint, format check, examples readmes, docs export map, unit tests, coverage,
+engines floor, Lambda runtime deprecations), the two infrastructure synth suites
+(`scripts/verify-infra-sites.sh`) and every Vite and SSG example build pass on this tree. `aws-cdk-lib` stays at
+`2.279.0`, the exact peer `@theory-cloud/apptheory-cdk` `v7.12.1` declares, so the synthesized templates do not move.
+
+### The bundled `minimatch` cannot move, so alerts #120-#122 stay open
+
+`node_modules/aws-cdk-lib/node_modules/minimatch` is **bundled**: the lockfile records it with `inBundle: true` and no
+`resolved`/`integrity`, because the file comes out of the published `aws-cdk-lib` tarball. `npm audit
+--package-lock-only` in `ts` now reports exactly one finding — that node, `11.0.12`, marked **"No fix available"** —
+and the two `infra/` lockfiles have no other `minimatch` at all.
+
+Read from the registry rather than assumed: `aws-cdk-lib` `2.279.0` bundles `minimatch` `11.0.12`, and the newest
+published `aws-cdk-lib`, `2.280.1`, bundles `11.0.22` — still inside the affected range. No published `aws-cdk-lib`
+ships the patched `minimatch` today, and npm overrides do not reach bundled content, so the three Dependabot alerts
+(`#120` `ts/package-lock.json`, `#121` `infra/apptheory-ssr-site/package-lock.json`, `#122`
+`infra/apptheory-ssg-isr-site/package-lock.json`) cannot close by dependency state from this repository.
+
+The consequences are recorded here because they are visible in CI: `scripts/verify-npm-audit.sh` fails on `ts` for that
+bundled node alone, and with it `SEC-1` of `gov-infra/verifiers/gov-verify-rubric.sh`, so the `rubric` evidence record
+cannot be produced as `PASS` on this tree. The allowlist carries no entry for `GHSA-p9q2-3w37-w9wr` and the gate fails
+closed, which is the ruled behaviour: covering a bundled copy is an operator decision with an exact scope and a UTC
+expiry, and it is not taken here.
+
+Closure needs one of two things, neither of them this repository's to decide alone:
+
+- an `aws-cdk-lib` release that bundles `minimatch` `11.0.25` or later, reached through the `@theory-cloud/apptheory-cdk`
+  peer pin that admits it (an AppTheory pin move, as `2.279.0` was in §Resolved 2026-12-13); or
+- an operator-ruled scoped, self-expiring allowlist entry for exactly this advisory, package, version, node path and
+  project set.
+
 ## 2026-12-22 Dependabot Consolidation (`rollup` 5.0.4) Compatibility Impact
 
 A `staging -> premain` promotion is blocked while a Dependabot PR is open against `staging` (the standing
