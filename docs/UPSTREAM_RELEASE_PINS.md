@@ -260,6 +260,67 @@ and `v7.11.0` on this host — same schema, same `unix://` endpoint, same consid
 per-context errors — so the container-bound evidence profiles select the daemon they selected before. Nothing here
 switches a docker context or starts or stops a container engine.
 
+## 2026-12-30 Dependabot Folding (`minimatch` GHSA-p9q2-3w37-w9wr) Compatibility Impact
+
+`GHSA-p9q2-3w37-w9wr` (`CVE-2026-162207`, published `2026-12-30T00:40:10Z`, moderate): "Superlinear Compile-Time CPU
+DoS in mergeRows via Repeated #mergeKeys Recomputation". Affected range `>= 11.0.0, < 11.0.25`, first patched
+`11.0.25`. Every copy in this repository is a development dependency, and the advisory arrived after the evidence
+records this tree previously carried were produced.
+
+### What moved
+
+`ts/package.json` overrides `minimatch` to `11.0.31` — the newest published release (`latest` dist-tag at the time of
+the change) — and `brace-expansion` to `5.1.6`, because every patched `minimatch`, `11.0.25` included, declares
+`brace-expansion: ^5.1.6`; leaving the override at `5.0.12` would have pinned a version outside the range the fixed
+`minimatch` asks for. `ts/package-lock.json` is regenerated from the manifest, so every non-bundled chain (`eslint`,
+`@eslint/config-array`, `@typescript-eslint/*`, `glob`, `test-exclude`, `c8`) now dedupes onto one `minimatch`
+`11.0.31`, and the lockfile diff is confined to `minimatch`, `brace-expansion` and `@isaacs/nonrecursive-glob-match`.
+
+Folded alongside it, each as its own commit: the `ts-runtime` group (`@aws-sdk/client-s3`, `@typescript-eslint/eslint-plugin`,
+`antd`, `globals`, `rollup` `5.0.4` -> `5.2.1`, `vite` `^8.4.2` -> `^8.4.6`, with the three rollup version anchors),
+the two `infra-sites` groups (`aws-cdk` CLI `2.1151.0` -> `2.1152.0` in both projects, plus `@aws-sdk/client-s3` and
+`@aws-sdk/client-dynamodb` in `apptheory-ssg-isr-site`), the `docs` bundle (`csv` `3.3.7` -> `3.4.0`, reproduced
+byte-identically by `bundle lock`), and the `github-actions` group (`release-please-action` `v5.0.2` -> `v5.0.4`,
+`upload-pages-artifact` `v5.0.0` -> `v5.0.1`, `configure-aws-credentials` `v6.3.2` -> `v6.3.3`). Every action SHA was
+checked against its upstream tag, and `release-please-action` `v5.0.4` still runs on `node24`, so the reviewed pin
+recorded in `scripts/test-release-workflow-changelog-preservation.sh` moves with it rather than being relaxed.
+
+Under `rollup` `5.2.1` and `vite` `8.4.6` (which brings `rolldown` `1.6.0`), the TypeScript suite
+(`scripts/verify-ts-suite.sh`: typecheck, lint, format check, examples readmes, docs export map, unit tests, coverage,
+engines floor, Lambda runtime deprecations), the two infrastructure synth suites
+(`scripts/verify-infra-sites.sh`) and every Vite and SSG example build pass on this tree. `aws-cdk-lib` stays at
+`2.279.0`, the exact peer `@theory-cloud/apptheory-cdk` `v7.12.1` declares, so the synthesized templates do not move.
+
+### The bundled `minimatch` cannot move, so alerts #120-#122 stay open
+
+`node_modules/aws-cdk-lib/node_modules/minimatch` is **bundled**: the lockfile records it with `inBundle: true` and no
+`resolved`/`integrity`, because the file comes out of the published `aws-cdk-lib` tarball. `npm audit
+--package-lock-only` in `ts` now reports exactly one finding — that node, `11.0.12`, marked **"No fix available"** —
+and the two `infra/` lockfiles have no other `minimatch` at all.
+
+Read from the registry rather than assumed: `aws-cdk-lib` `2.279.0` bundles `minimatch` `11.0.12`, and the newest
+published `aws-cdk-lib`, `2.280.1`, bundles `11.0.22` — still inside the affected range. No published `aws-cdk-lib`
+ships the patched `minimatch` today, and npm overrides do not reach bundled content, so the three Dependabot alerts
+(`#120` `ts/package-lock.json`, `#121` `infra/apptheory-ssr-site/package-lock.json`, `#122`
+`infra/apptheory-ssg-isr-site/package-lock.json`) cannot close by dependency state from this repository.
+
+The consequences were visible in CI and are recorded here because they shaped the ruling: `scripts/verify-npm-audit.sh`
+failed on `ts` for that bundled node alone, and with it `SEC-1` of `gov-infra/verifiers/gov-verify-rubric.sh`, so the
+`rubric` evidence record could not be produced as `PASS` on this tree while the gate reported an uncovered finding.
+
+Closure needed one of two things, neither of them this repository's to decide alone:
+
+- an `aws-cdk-lib` release that bundles `minimatch` `11.0.25` or later, reached through the `@theory-cloud/apptheory-cdk`
+  peer pin that admits it (an AppTheory pin move, as `2.279.0` was in §Resolved 2026-12-13); or
+- an operator-ruled scoped, self-expiring allowlist entry for exactly this advisory, package, version, node path and
+  project set.
+
+The second was ruled on 2026-12-30 (Option A) and is in force: one scoped, self-expiring entry covers
+`GHSA-p9q2-3w37-w9wr` at the bundled node only, for the three audited projects, expiring `2027-01-06`, with no other
+cover of any kind. §Active exceptions records the exact entry, its scope and its removal condition; the finding stays
+printed in the SEC-1 evidence on every passing run, the three alerts stay open, and the first branch above is still
+what retires the entry.
+
 ## 2026-12-22 Dependabot Consolidation (`rollup` 5.0.4) Compatibility Impact
 
 A `staging -> premain` promotion is blocked while a Dependabot PR is open against `staging` (the standing
@@ -1076,11 +1137,35 @@ live cover to the next reviewer.
 
 ### Active exceptions
 
-None. As of 2026-12-13 no `npm audit` finding in `ts`, `infra/apptheory-ssr-site` or `infra/apptheory-ssg-isr-site` is
-allowed: `scripts/verify-npm-audit.sh` passes on all three with no entry of either form in the allowlist, and the file
-now carries only the form documentation, the two retirement notes, and the operator ruling they come from. Anything
-the gate reports from here fails closed and has to be ruled on its own evidence, with an exact scope and a UTC expiry;
-§Recently cleared records the last retirements and why each was a retirement rather than a renewal.
+One, operator-ruled 2026-12-30 (wave P-THE-129 security folding, SEC-2 bundled minimatch, Option A):
+
+- **bundled `minimatch` 11.0.12 in `aws-cdk-lib@2.279.0`** — `GHSA-p9q2-3w37-w9wr` (`CVE-2026-162207`, "Superlinear
+  Compile-Time CPU DoS in mergeRows via Repeated `#mergeKeys` Recomputation", affected range `>= 11.0.0, < 11.0.25`,
+  first patched `11.0.25`), at `nodes=node_modules/aws-cdk-lib/node_modules/minimatch`,
+  `projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site`, `expires=2027-01-06`. The copy ships *inside*
+  the AWS-published `aws-cdk-lib` tarball, so no override and no `npm update` reaches it; `aws-cdk-lib` `2.279.0` is the
+  exact peer `@theory-cloud/apptheory-cdk` `v7.12.1` declares, and the newest published `aws-cdk-lib` (`2.280.1`)
+  bundles `11.0.22`, still affected, so `npm audit` reports "No fix available". That is the bundled-dependency rule the
+  2026-10-03 ruling set, taken again on its own evidence.
+
+The scope is deliberately not a blanket one, and the gate proves it on every run: the entry names one advisory, one
+package, one installed version, one node path and the three audited projects. Every non-bundled copy is already on
+`11.0.31` through the `ts/package.json` override and is *not* named by the entry, so a regression there fails the gate;
+so does a different version at the bundled node, a copy at another path, a second advisory in `via`, or a fourth
+project. `scripts/test-verify-npm-audit.sh` carries a named control for each of those, and both that control and
+`ts/test/unit/repro_the_3776_minimatch_cache_poisoning.test.ts` pin the entry byte for byte, so renewing or widening it
+is a decision rather than an edit. The finding stays visible: every passing run prints it as `npm-audit: ALLOW
+(<project>) minimatch via GHSA-p9q2-3w37-w9wr [scoped exception, expires 2027-01-06]`. Dependabot alerts #120-#122
+stay open and undismissed — an allowlist entry is not a dismissal, and nothing in this repository closes them.
+
+**Removal condition:** delete the entry when the pinned `aws-cdk-lib` bundles `minimatch` `>= 11.0.25` (reached through
+the exact `@theory-cloud/apptheory-cdk` peer pin), and before `2027-01-06` if that release lands first. On and after
+that date the verifier ignores the line, `scripts/verify-npm-audit.sh` fails on all three projects again, and the
+ruling has to be retaken rather than inherited; §Recently cleared records each retirement and why it was a retirement
+rather than a renewal.
+
+Nothing else is allowed. Apart from this one entry the allowlist carries only the form documentation, the retirement
+notes and the operator rulings they come from, and anything the gate reports fails closed on its own evidence.
 
 ### Non-bundled remediation
 
@@ -1138,15 +1223,18 @@ the installed tree in all three audited projects, and `2.278.0` was re-read the 
 reached from here is now the fixed one.
 
 The removal condition the entry recorded is therefore met, and the entry was deleted rather than extended: see
-§Active exceptions (none) and §Recently cleared. The three Dependabot alerts (#117-#119) close by dependency state;
+§Active exceptions and §Recently cleared. The three Dependabot alerts (#117-#119) close by dependency state;
 they are not dismissed, and no entry covers this advisory any more, so a return of an affected `minimatch` at any node
-fails the gate.
+fails the gate. (The one entry §Active exceptions now lists covers a later advisory, `GHSA-p9q2-3w37-w9wr`, at the same
+bundled node; a return of `GHSA-3924-r96c-gp9w` is still refused.)
 
 `ts/test/unit/repro_the_3776_minimatch_cache_poisoning.test.ts` is the executable record of both halves. It asserts
 the repository copy and the bundled copy are each on the fixed release and resist cache poisoning in both directions
 (the bundled half used to assert the poisoning and fail by name once the copy was fixed — that failure is what
-prompted this retirement), and it fails by name if an entry for `GHSA-3924-r96c-gp9w` — or any scoped exception naming
-`package=minimatch` — is restored to the allowlist. `scripts/test-verify-npm-audit.sh` carries the gate-level control:
+prompted this retirement), and it fails by name if an entry for `GHSA-3924-r96c-gp9w` is restored to the allowlist. It
+used to refuse any scoped exception naming `package=minimatch` at all; a different advisory at the same bundled node is
+covered again under the 2026-12-30 ruling, so that refusal is now a byte-for-byte pin on the one ruled entry — any
+renewal, widening or second minimatch cover still fails there by name. `scripts/test-verify-npm-audit.sh` carries the gate-level control:
 it copies the repository's real allowlist into a scratch root, feeds the gate the finding shape an affected bundled
 copy produces, and requires the refusal (and fails if the old entry comes back with a live expiry, because then the
 gate would start passing). Both were run with the entry restored as a live entry to prove the refusals bite, then
