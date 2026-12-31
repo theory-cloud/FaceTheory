@@ -5,16 +5,16 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 103.004,
+      "durationSeconds": 119.915,
       "executed": true,
-      "exitCode": 2,
-      "finishedAt": "2026-12-31T11:37:13Z",
+      "exitCode": 0,
+      "finishedAt": "2026-12-31T12:23:08Z",
       "id": "rubric",
-      "inputsDigest": "sha256:780bbec948006b5ab691289062404233a88ebce4796b810ce2303989d204dd7d",
-      "logDigest": "sha256:d9a79e469d434f109528e207c51ddcae2fe6eb85142eea008015cbaef5e982f5",
-      "logRef": "gov-infra/evidence/local/rubric-rubric-20261231T113530Z-79827.log",
+      "inputsDigest": "sha256:2a63b4a191beb2d750cde033f6f95dfd3a9434a8d8aecb46349a9d39d79cc809",
+      "logDigest": "sha256:d2084ee11f0aaf8fe831b75b494958aa6d0fc7a49531680e8de46b9b82995520",
+      "logRef": "gov-infra/evidence/local/rubric-rubric-20261231T122108Z-14771.log",
       "reused": false,
-      "startedAt": "2026-12-31T11:35:30Z"
+      "startedAt": "2026-12-31T12:21:08Z"
     }
   ],
   "consumed": [],
@@ -35,8 +35,8 @@
     "tool": "scripts/evidence/validation_evidence.py"
   },
   "profile": "default",
-  "reason": "command failed: rubric exit=2",
-  "recordedAt": "2026-12-31T11:37:13Z",
+  "reason": "",
+  "recordedAt": "2026-12-31T12:23:08Z",
   "releaseOnly": {
     "digest": "sha256:9f3d4873076b6de585fca0d4ae8b97c9ac0b714505cac571cff8d014b45c8fc2",
     "fileCount": 16,
@@ -46,7 +46,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:c990c384c263ef9ea12987acc3babdb6a84b555ff7486721bdfb6614ea375a97",
+    "digest": "sha256:1419e5ed9550340629f8a7a7b2582d5f3bf8abcc833ed44a732c46bcebb458fa",
     "fileCount": 982,
     "paths": [
       "**"
@@ -54,8 +54,8 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:cfc0961cd81c64be0c87122b224b5b6a42002a5fb3e91b1df0915a5319d9b7d7",
+    "digest": "sha256:b07321817f9a2e3ef7bf6fd8e80b06de4ccee8295c7d534ad79b74fd4048dc98",
     "fileCount": 966
   },
-  "verdict": "FAIL"
+  "verdict": "PASS"
 }
