@@ -40,10 +40,13 @@
 //   2. so is the bundled copy — the assertion that told us to delete the entry;
 //   3. no entry for this advisory is back in the allowlist, so restoring the old
 //      exception fails here by name instead of quietly re-covering the tree. The
-//      allowlist does carry one entry at this bundled node again — for a
-//      different advisory, `GHSA-p9q2-3w37-w9wr`, operator-ruled 2026-12-30 and
-//      expiring 2027-01-06 — and test 3 pins that entry byte for byte so it
-//      cannot be renewed, widened or joined without a decision.
+//      allowlist does carry entries at this bundled tree again — for different
+//      advisories: `GHSA-p9q2-3w37-w9wr`, operator-ruled 2026-12-30, joined on
+//      2026-12-31 by the two advisories published that day, `GHSA-69rp-mmxg-f33g`
+//      (on this node and on the bundled `@isaacs/nonrecursive-glob-match` copy)
+//      and `GHSA-x3pc-7mcg-p4r2` — all expiring 2027-01-06. Test 3 pins those
+//      entries byte for byte, so neither can be renewed, widened or joined without
+//      a decision.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -207,29 +210,47 @@ test('repro_THE-3776: no supply-chain exception covers this advisory any more', 
   // The entry was scoped to minimatch, so a future exception for this advisory
   // under another package name is equally a restoration and equally refused.
   //
-  // One other advisory at the same bundled node is live, and it is not this one:
+  // Other advisories at the same bundled tree are live, and they are not this one:
   // the operator ruled on 2026-12-30 (wave P-THE-129, SEC-2 bundled minimatch
   // Option A) that `GHSA-p9q2-3w37-w9wr` — minimatch >= 11.0.0 < 11.0.25, which
   // `aws-cdk-lib` 2.279.0 bundles as 11.0.12 and no published `aws-cdk-lib` has
   // yet shipped fixed — is covered on exactly that node for the three audited
-  // projects until 2027-01-06. That entry names `package=minimatch`, which the
-  // blanket refusal this control used to make would now fire on, so the control
-  // is narrowed rather than dropped: the ONLY `package=minimatch` cover allowed
-  // is that one reviewed line, byte for byte. Renewing it, widening its node,
-  // version or project scope, or adding any second minimatch entry fails here by
-  // name, and a cover for the retired advisory is refused above whatever its
-  // scope. Retiring the ruled entry means emptying this list in the same change.
-  const ruledMinimatchCover = [
-    'allow ids=GHSA-p9q2-3w37-w9wr package=minimatch version=11.0.12 ' +
+  // projects until 2027-01-06, and on 2026-12-31 ("if we cannot resolve a
+  // vulnerability because of AWS bundling we make an exception", Dependabot-134
+  // follow-up, SEC-1) that the same node's advisory set grows to the two
+  // advisories published that day — `GHSA-69rp-mmxg-f33g` (minimatch
+  // >= 11.0.0 <= 11.0.22, bundled 11.0.12) and `GHSA-x3pc-7mcg-p4r2` (minimatch
+  // >= 11.0.8 < 11.0.14, bundled 11.0.12) — and that the bundled
+  // `node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match` copy
+  // at 1.1.0 is covered for `GHSA-69rp-mmxg-f33g` (>= 1.0.1 <= 1.1.10), both until
+  // 2027-01-06. Those entries name `package=minimatch` and
+  // `package=@isaacs/nonrecursive-glob-match`, which the blanket refusal this
+  // control used to make would fire on, so the control is narrowed rather than
+  // dropped: the ONLY cover those two packages may carry is those two reviewed
+  // lines, byte for byte. Renewing either, widening its version, node or project
+  // scope, or adding any further entry for either package fails here by name, and
+  // a cover for the retired advisory is refused above whatever its scope.
+  // Retiring a ruled entry means emptying this list in the same change.
+  const ruledBundledCover = [
+    'allow ids=GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2 ' +
+      'package=minimatch version=11.0.12 ' +
       'nodes=node_modules/aws-cdk-lib/node_modules/minimatch ' +
       'projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06',
+    'allow ids=GHSA-69rp-mmxg-f33g package=@isaacs/nonrecursive-glob-match version=1.1.0 ' +
+      'nodes=node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match ' +
+      'projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06',
   ];
-  const minimatchCover = lines.filter((line) => /^allow\b/.test(line) && /\bpackage=minimatch\b/.test(line));
+  const bundledCover = lines.filter(
+    (line) =>
+      /^allow\b/.test(line) && /\bpackage=(minimatch|@isaacs\/nonrecursive-glob-match)\b/.test(line),
+  );
   assert.deepEqual(
-    minimatchCover,
-    ruledMinimatchCover,
-    'the only minimatch cover the allowlist may carry is the operator-ruled ' +
-      'GHSA-p9q2-3w37-w9wr entry (2026-12-30, expires 2027-01-06); a renewal, a widening or a ' +
-      `second minimatch entry is a decision to take on its own evidence: ${minimatchCover.join(' | ')}`,
+    bundledCover,
+    ruledBundledCover,
+    'the only cover the allowlist may carry for minimatch or ' +
+      '@isaacs/nonrecursive-glob-match is the operator-ruled bundled pair (minimatch: 2026-12-30, ' +
+      'amended 2026-12-31; @isaacs/nonrecursive-glob-match: 2026-12-31 — both expire 2027-01-06); ' +
+      'a renewal, a widening or a further entry is a decision to take on its own evidence: ' +
+      `${bundledCover.join(' | ')}`,
   );
 });

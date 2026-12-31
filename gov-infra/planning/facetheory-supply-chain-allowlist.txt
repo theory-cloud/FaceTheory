@@ -99,11 +99,83 @@
 # @theory-cloud/apptheory-cdk peer pin, as 2.279.0 was; docs/UPSTREAM_RELEASE_PINS.md
 # records that pin move under "Resolved 2026-12-13"), and before 2027-01-06 if that
 # release lands first.
-allow ids=GHSA-p9q2-3w37-w9wr package=minimatch version=11.0.12 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06
+#
+# AMENDED 2026-12-31: the `ids=` field on the line below now names three advisories
+# instead of one. Nothing else about the entry moved -- same package, same
+# installed version (11.0.12), same single bundled node path, same three audited
+# projects, same expiry (2027-01-06). `npm audit` groups every advisory it finds on
+# that bundled copy into ONE finding for minimatch, and its `via` list now carries
+# GHSA-p9q2-3w37-w9wr plus the two advisories published 2026-12-31 that the block
+# below is about; scripts/verify-npm-audit.sh requires the entry that covers a node
+# to list every advisory in that node's `via`, so a line naming one of the three
+# covers nothing and the gate fails closed on the node. The two added advisory ids
+# are the operator ruling of 2026-12-31 recorded immediately below, at the same
+# node, version, projects and expiry; no scope was widened to reach them.
+allow ids=GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2 package=minimatch version=11.0.12 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06
 
-# Both entry forms above remain supported. One scoped entry is live (immediately
-# above, operator-ruled 2026-12-30); everything else in this file is form
-# documentation and retirement notes. Adding a bare advisory id or another scoped
-# `allow` directive here is a decision that has to be taken on its own evidence,
-# with the exact advisory set, package, version, node paths, project dirs and a
-# UTC expiry, and it has to name a date on which a reviewer looks at it again.
+# ACTIVE 2026-12-31: operator ruling, Dependabot-134 follow-up, SEC-1 bundled
+# exceptions. "if we cannot resolve a vulnerability because of AWS bundling we make
+# an exception" (2026-12-31), taken under the standing 2026-10-03 bundled-dependency
+# rule recorded at the top of this file. `npm audit --package-lock-only` now reports
+# two advisories published 2026-12-31, in all three audited projects and on the
+# copies bundled *inside* the AWS-published aws-cdk-lib 2.279.0 tarball only:
+#
+#   GHSA-69rp-mmxg-f33g / CVE-2026-162208 -- "minimatch: DFA cache eviction bypass
+#     causes excessive memory retention in minimatch with fixed patterns", affecting
+#     minimatch >= 11.0.0 <= 11.0.22 and @isaacs/nonrecursive-glob-match
+#     >= 1.0.1 <= 1.1.10
+#   GHSA-x3pc-7mcg-p4r2 / CVE-2026-162209 -- "minimatch cache weight ignores
+#     optimizationLevel:2 row expansion, retaining about 50 MB per 144-byte pattern
+#     and exhausting the Node.js heap", affecting minimatch >= 11.0.8 < 11.0.14
+#
+# Neither is resolvable from this repository, which is the whole reason the ruling
+# applies: both packages are bundled inside the aws-cdk-lib tarball (`inBundle: true`
+# with no `resolved` URL in every audited package-lock.json), npm overrides do not
+# apply to bundled content, `npm update` does not touch it, and the copy only moves
+# when AWS publishes an aws-cdk-lib that bundles a different version. The pinned
+# aws-cdk-lib is 2.279.0, the exact peer @theory-cloud/apptheory-cdk v7.12.1
+# declares; it bundles minimatch 11.0.12 (affected by both new advisories) and
+# @isaacs/nonrecursive-glob-match 1.1.0 (affected by GHSA-69rp-mmxg-f33g). `npm
+# audit` reports the minimatch finding with "No fix available".
+#
+# Nothing else is covered, and the scope is deliberately not a blanket one. Every
+# non-bundled copy is already outside every affected range -- ts/package.json
+# overrides minimatch to 11.0.31 and this branch's glob 15.0.14 override resolves
+# the non-bundled @isaacs/nonrecursive-glob-match to 1.1.14 -- and neither
+# non-bundled node is named below, so a regression on any non-bundled copy fails the
+# gate again. A bundled copy at another installed version, a copy at any other path,
+# an advisory outside the ids listed here, or a fourth audited project all fail too.
+# The `aws-cdk-lib` and `@theory-cloud/apptheory-cdk` entries npm reports alongside
+# these carry no advisory of their own (their `via` lists dependency names) and
+# inherit the allowance only because the dependency they name is allowed above.
+#
+# The exceptions are visible and self-expiring, which is what the ruling asks for:
+# they stay printed in the SEC-1 evidence on every passing run as
+#   npm-audit: ALLOW (<project>) minimatch via GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2 [scoped exception, expires 2027-01-06]
+#   npm-audit: ALLOW (<project>) @isaacs/nonrecursive-glob-match via GHSA-69rp-mmxg-f33g [scoped exception, expires 2027-01-06]
+# and the verifier ignores both entries from 2027-01-06 (UTC) onward, so the gate
+# fails closed on that date and the ruling has to be taken again rather than
+# inherited. The Dependabot alerts for these advisories stay open and undismissed:
+# an allowlist entry is not a dismissal, and nothing in this repository closes them.
+# (The `glob` advisory this branch's 15.0.14 override fixes, GHSA-c2rc-mfgr-7g6v on
+# Dependabot alert #134, is NOT an exception and is fixed by version -- it appears
+# nowhere in this file.)
+#
+# REMOVAL CONDITION, in this change's own words: the minimatch entry above goes when
+# the pinned aws-cdk-lib bundles minimatch >= 11.0.25 (its own 2026-12-30 condition,
+# which clears all three advisories it names), and this
+# @isaacs/nonrecursive-glob-match entry goes when the pinned aws-cdk-lib bundles
+# @isaacs/nonrecursive-glob-match >= 1.1.11 (reached through the exact
+# @theory-cloud/apptheory-cdk peer pin, as 2.279.0 was), or when either bundled node
+# path stops appearing in the audited lockfiles -- and before 2027-01-06 if that
+# release lands first.
+allow ids=GHSA-69rp-mmxg-f33g package=@isaacs/nonrecursive-glob-match version=1.1.0 nodes=node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06
+
+# Both entry forms above remain supported. Two scoped entries are live, both at the
+# aws-cdk-lib bundled nodes: the minimatch entry that covers the operator-ruled set
+# of 2026-12-30 (extended 2026-12-31) and the @isaacs/nonrecursive-glob-match entry
+# operator-ruled 2026-12-31. Everything else in this file is form documentation and
+# retirement notes. Adding a bare advisory id or another scoped `allow` directive
+# here is a decision that has to be taken on its own evidence, with the exact
+# advisory set, package, version, node paths, project dirs and a UTC expiry, and it
+# has to name a date on which a reviewer looks at it again.

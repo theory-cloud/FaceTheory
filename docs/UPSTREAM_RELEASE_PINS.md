@@ -1193,34 +1193,59 @@ live cover to the next reviewer.
 
 ### Active exceptions
 
-One, operator-ruled 2026-12-30 (wave P-THE-129 security folding, SEC-2 bundled minimatch, Option A):
+Two, both at copies bundled inside the AWS-published `aws-cdk-lib@2.279.0` tarball: the bundled `minimatch` entry
+operator-ruled 2026-12-30 (wave P-THE-129 security folding, SEC-2 bundled minimatch, Option A) and amended
+2026-12-31, and the bundled `@isaacs/nonrecursive-glob-match` entry operator-ruled 2026-12-31 ("if we cannot resolve a
+vulnerability because of AWS bundling we make an exception", Dependabot-134 follow-up, SEC-1) under the standing
+2026-10-03 bundled-dependency rule:
 
-- **bundled `minimatch` 11.0.12 in `aws-cdk-lib@2.279.0`** — `GHSA-p9q2-3w37-w9wr` (`CVE-2026-162207`, "Superlinear
-  Compile-Time CPU DoS in mergeRows via Repeated `#mergeKeys` Recomputation", affected range `>= 11.0.0, < 11.0.25`,
-  first patched `11.0.25`), at `nodes=node_modules/aws-cdk-lib/node_modules/minimatch`,
+- **bundled `minimatch` 11.0.12 in `aws-cdk-lib@2.279.0`** — the three advisories `npm audit` reports on that copy:
+  `GHSA-p9q2-3w37-w9wr` (`CVE-2026-162207`, "Superlinear Compile-Time CPU DoS in mergeRows via Repeated `#mergeKeys`
+  Recomputation", affected range `>= 11.0.0, < 11.0.25`, first patched `11.0.25`), plus the two published 2026-12-31,
+  `GHSA-69rp-mmxg-f33g` (`CVE-2026-162208`, "minimatch: DFA cache eviction bypass causes excessive memory retention in
+  minimatch with fixed patterns", minimatch `>= 11.0.0, <= 11.0.22`) and `GHSA-x3pc-7mcg-p4r2` (`CVE-2026-162209`,
+  "minimatch cache weight ignores optimizationLevel:2 row expansion, retaining about 50 MB per 144-byte pattern and
+  exhausting the Node.js heap", minimatch `>= 11.0.8, < 11.0.14`) — at
+  `nodes=node_modules/aws-cdk-lib/node_modules/minimatch`,
   `projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site`, `expires=2027-01-06`. The copy ships *inside*
   the AWS-published `aws-cdk-lib` tarball, so no override and no `npm update` reaches it; `aws-cdk-lib` `2.279.0` is the
   exact peer `@theory-cloud/apptheory-cdk` `v7.12.1` declares, and the newest published `aws-cdk-lib` (`2.280.1`)
   bundles `11.0.22`, still affected, so `npm audit` reports "No fix available". That is the bundled-dependency rule the
-  2026-10-03 ruling set, taken again on its own evidence.
+  2026-10-03 ruling set, taken again on its own evidence. The line's `ids=` grew from one advisory to three on
+  2026-12-31 and nothing else about it moved: `npm audit` groups every advisory it finds on that copy into one
+  `minimatch` finding, whose `via` now carries all three, and `scripts/verify-npm-audit.sh` requires the entry that
+  covers a node to list every advisory in that node's `via` — a line naming one of the three would cover nothing and
+  the gate would fail closed on the node.
+- **bundled `@isaacs/nonrecursive-glob-match` 1.1.0 in `aws-cdk-lib@2.279.0`** — `GHSA-69rp-mmxg-f33g`
+  (`CVE-2026-162208`, affected range `>= 1.0.1, <= 1.1.10`), at
+  `nodes=node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match`,
+  `projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site`, `expires=2027-01-06`. Same reason: the copy is
+  bundled (`inBundle: true`, no `resolved` URL in every audited lockfile), so it moves only when AWS publishes an
+  `aws-cdk-lib` that bundles a different one. `ts/` also resolves a **non-bundled** `@isaacs/nonrecursive-glob-match`
+  `1.1.14` through this branch's `glob` `15.0.14` override; that copy is outside the affected range and is not named by
+  the entry, so a regression on it fails the gate.
 
-The scope is deliberately not a blanket one, and the gate proves it on every run: the entry names one advisory, one
-package, one installed version, one node path and the three audited projects. Every non-bundled copy is already on
-`11.0.31` through the `ts/package.json` override and is *not* named by the entry, so a regression there fails the gate;
-so does a different version at the bundled node, a copy at another path, a second advisory in `via`, or a fourth
+The scope is deliberately not a blanket one, and the gate proves it on every run: each entry names its advisory set,
+package, one installed version, one node path and the three audited projects. Every non-bundled copy is already
+outside every affected range — minimatch `11.0.31` through the `ts/package.json` override, `@isaacs/nonrecursive-glob-match`
+`1.1.14` non-bundled — and neither non-bundled node is named by an entry, so a regression there fails the gate; so does
+a different version at either bundled node, a copy at another path, an advisory outside the entry's ids, or a fourth
 project. `scripts/test-verify-npm-audit.sh` carries a named control for each of those, and both that control and
-`ts/test/unit/repro_the_3776_minimatch_cache_poisoning.test.ts` pin the entry byte for byte, so renewing or widening it
-is a decision rather than an edit. The finding stays visible: every passing run prints it as `npm-audit: ALLOW
-(<project>) minimatch via GHSA-p9q2-3w37-w9wr [scoped exception, expires 2027-01-06]`. Dependabot alerts #120-#122
-stay open and undismissed — an allowlist entry is not a dismissal, and nothing in this repository closes them.
+`ts/test/unit/repro_the_3776_minimatch_cache_poisoning.test.ts` pin both entries byte for byte, so renewing or widening
+either is a decision rather than an edit. The findings stay visible: every passing run prints them as `npm-audit: ALLOW
+(<project>) minimatch via GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2 [scoped exception, expires
+2027-01-06]` and `npm-audit: ALLOW (<project>) @isaacs/nonrecursive-glob-match via GHSA-69rp-mmxg-f33g [scoped
+exception, expires 2027-01-06]`. Dependabot alerts #120-#122 and the alerts these 2026-12-31 advisories carry stay
+open and undismissed — an allowlist entry is not a dismissal, and nothing in this repository closes them.
 
-**Removal condition:** delete the entry when the pinned `aws-cdk-lib` bundles `minimatch` `>= 11.0.25` (reached through
-the exact `@theory-cloud/apptheory-cdk` peer pin), and before `2027-01-06` if that release lands first. On and after
-that date the verifier ignores the line, `scripts/verify-npm-audit.sh` fails on all three projects again, and the
-ruling has to be retaken rather than inherited; §Recently cleared records each retirement and why it was a retirement
-rather than a renewal.
+**Removal condition:** delete the `minimatch` entry when the pinned `aws-cdk-lib` bundles `minimatch` `>= 11.0.25`
+(reached through the exact `@theory-cloud/apptheory-cdk` peer pin), and the `@isaacs/nonrecursive-glob-match` entry
+when it bundles `@isaacs/nonrecursive-glob-match` `>= 1.1.11`, or when either bundled node path stops appearing in the
+audited lockfiles — and before `2027-01-06` if that release lands first. On and after that date the verifier ignores
+both lines, `scripts/verify-npm-audit.sh` fails on all three projects again, and the ruling has to be retaken rather
+than inherited; §Recently cleared records each retirement and why it was a retirement rather than a renewal.
 
-Nothing else is allowed. Apart from this one entry the allowlist carries only the form documentation, the retirement
+Nothing else is allowed. Apart from these two entries the allowlist carries only the form documentation, the retirement
 notes and the operator rulings they come from, and anything the gate reports fails closed on its own evidence.
 
 ### Non-bundled remediation
