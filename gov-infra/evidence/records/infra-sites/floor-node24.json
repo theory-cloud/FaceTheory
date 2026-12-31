@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-infra-sites.sh"
       ],
-      "durationSeconds": 33.591,
+      "durationSeconds": 27.684,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-31T00:01:17Z",
+      "finishedAt": "2026-12-31T11:35:29Z",
       "id": "infra-sites",
-      "inputsDigest": "sha256:c9dd8fa64890dc87069e2f749b5e4f27c2467473f72a8587a80951830165a38e",
-      "logDigest": "sha256:f4ef9615cf6aa7beeea56d54d44fd6712048d6892d45000109a1fc8be7bbbf3e",
-      "logRef": "gov-infra/evidence/local/infra-sites-infra-sites-20261231T000044Z-19.log",
+      "inputsDigest": "sha256:c0ba1872b3274d6f11eaa5bea5d257bc5d4214d039fb2815869b16f5898b6c04",
+      "logDigest": "sha256:8ce250e61a3ab6e62b4108b14d7abf2ac8269acbafa7766b20b915c7a578a92f",
+      "logRef": "gov-infra/evidence/local/infra-sites-infra-sites-20261231T113501Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-31T00:00:44Z"
+      "startedAt": "2026-12-31T11:35:01Z"
     }
   ],
   "consumed": [],
@@ -36,17 +36,17 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-12-31T00:01:17Z",
+  "recordedAt": "2026-12-31T11:35:29Z",
   "releaseOnly": {
-    "digest": "sha256:246dad5da27ba3a2b953d4514517e2329049206e14ea0625af15195f9954440e",
+    "digest": "sha256:9f3d4873076b6de585fca0d4ae8b97c9ac0b714505cac571cff8d014b45c8fc2",
     "fileCount": 16,
-    "normalizedDigest": "sha256:541f493c7e4eb735b5b647fe7930773e693be9cac69ce2259737a56b73b4e675",
+    "normalizedDigest": "sha256:89039d3b0607fdaa451b9e2f27b5b6bb9c8b2f88912802eb7f819f8d959e8468",
     "version": "6.1.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:c4d3b41e63d0e50bf1c0ffd5af38b3bd0d30c730105e541ce5ecf8aafa9ec7b4",
+    "digest": "sha256:de4c6281f602a5e65168577f8c8e0d6569c67406083eb3f927a7711dccc9d37a",
     "fileCount": 664,
     "paths": [
       "infra/apptheory-ssr-site/",
