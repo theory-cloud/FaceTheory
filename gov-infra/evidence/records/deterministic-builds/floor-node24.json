@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-deterministic-builds.sh"
       ],
-      "durationSeconds": 23.706,
+      "durationSeconds": 23.868,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-31T00:00:34Z",
+      "finishedAt": "2026-12-31T12:17:26Z",
       "id": "deterministic-builds",
-      "inputsDigest": "sha256:403b6dbe849ab31400b13b3f8599dc8db57667be4d8032dd5414a387874ffaf4",
+      "inputsDigest": "sha256:b8950a39c32a4005e889e0374ea1f5edcc9eea9dec384ab3fbdee4fc5794b196",
       "logDigest": "sha256:df5a6d6af08d9a6787048eba398faf130727f8d8069e05770ac536cfc1a41b1c",
-      "logRef": "gov-infra/evidence/local/deterministic-builds-deterministic-builds-20261231T000010Z-19.log",
+      "logRef": "gov-infra/evidence/local/deterministic-builds-deterministic-builds-20261231T121702Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-31T00:00:10Z"
+      "startedAt": "2026-12-31T12:17:02Z"
     }
   ],
   "consumed": [],
@@ -36,17 +36,17 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-12-31T00:00:34Z",
+  "recordedAt": "2026-12-31T12:17:26Z",
   "releaseOnly": {
-    "digest": "sha256:246dad5da27ba3a2b953d4514517e2329049206e14ea0625af15195f9954440e",
+    "digest": "sha256:9f3d4873076b6de585fca0d4ae8b97c9ac0b714505cac571cff8d014b45c8fc2",
     "fileCount": 16,
-    "normalizedDigest": "sha256:541f493c7e4eb735b5b647fe7930773e693be9cac69ce2259737a56b73b4e675",
+    "normalizedDigest": "sha256:89039d3b0607fdaa451b9e2f27b5b6bb9c8b2f88912802eb7f819f8d959e8468",
     "version": "6.1.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:454755383112a5804c08f22951a5e3de2de18a5d7db7f40bb50d041336a136c0",
+    "digest": "sha256:84fb150213bf00dda2b4eeed4a241676b492dfedda968219d9b9f2c51ebb1daa",
     "fileCount": 715,
     "paths": [
       "VERSION",
@@ -68,7 +68,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:821bbde4b7589d723af01bc0fa93908aa50ffbbb0daf99dc8ad4f9a303f5d617",
+    "digest": "sha256:51c3334dae166090ea0d232ff1ec817bf7c2a58771bd99b7210531871a3f812f",
     "fileCount": 965
   },
   "verdict": "PASS"

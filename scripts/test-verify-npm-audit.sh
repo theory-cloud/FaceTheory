@@ -9,12 +9,15 @@
 # (f) refuses an aws-cdk-lib bundled minimatch carrying the retired
 # GHSA-3924-r96c-gp9w against the repository's own allowlist, which carries no
 # entry for that advisory, and
-# (g) honours the one scoped, self-expiring entry the repository's allowlist does
-# carry — operator ruling 2026-12-30, SEC-2 bundled minimatch Option A, covering
-# GHSA-p9q2-3w37-w9wr on the bundled aws-cdk-lib minimatch node at 11.0.12 until
-# 2027-01-06 — and refuses everything outside it: a different version at that
-# node, a non-bundled node, a second node, a second advisory, and the entry on
-# and after its own expiry date.
+# (g) honours the scoped, self-expiring entries the repository's allowlist does
+# carry — operator ruling 2026-12-30, SEC-2 bundled minimatch Option A, extended by
+# the 2026-12-31 bundled-dependency ruling: the bundled aws-cdk-lib minimatch node
+# at 11.0.12 for GHSA-p9q2-3w37-w9wr, GHSA-69rp-mmxg-f33g and GHSA-x3pc-7mcg-p4r2,
+# and the bundled aws-cdk-lib @isaacs/nonrecursive-glob-match node at 1.1.0 for
+# GHSA-69rp-mmxg-f33g, both until 2027-01-06 — and refuses everything outside them:
+# a different version at either node, a non-bundled node, a second node, an
+# advisory outside the entry's ids, a fourth project, and either entry on and
+# after its own expiry date.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -110,7 +113,23 @@ case "${FAKE_NPM_MODE}" in
     exit 1
     ;;
   minimatch-bundled-ok)
-    printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"moderate","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
+    printf '%s\n' '{"vulnerabilities":{"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-x3pc-7mcg-p4r2"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"moderate","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
+    exit 1
+    ;;
+  bundled-pair-ok|bundled-pair-isaacs-expired|bundled-pair-minimatch-expired)
+    printf '%s\n' '{"vulnerabilities":{"@isaacs/nonrecursive-glob-match":{"name":"@isaacs/nonrecursive-glob-match","severity":"moderate","via":[{"name":"@isaacs/nonrecursive-glob-match","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"}],"nodes":["node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match"]},"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-x3pc-7mcg-p4r2"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"moderate","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
+    exit 1
+    ;;
+  bundled-pair-isaacs-nonbundled)
+    printf '%s\n' '{"vulnerabilities":{"@isaacs/nonrecursive-glob-match":{"name":"@isaacs/nonrecursive-glob-match","severity":"moderate","via":[{"name":"@isaacs/nonrecursive-glob-match","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"}],"nodes":["node_modules/@isaacs/nonrecursive-glob-match"]},"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-x3pc-7mcg-p4r2"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"moderate","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
+    exit 1
+    ;;
+  bundled-pair-isaacs-version-drift)
+    printf '%s\n' '{"vulnerabilities":{"@isaacs/nonrecursive-glob-match":{"name":"@isaacs/nonrecursive-glob-match","severity":"moderate","via":[{"name":"@isaacs/nonrecursive-glob-match","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"}],"nodes":["node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match"]},"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-x3pc-7mcg-p4r2"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"moderate","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
+    exit 1
+    ;;
+  bundled-pair-isaacs-extra-advisory)
+    printf '%s\n' '{"vulnerabilities":{"@isaacs/nonrecursive-glob-match":{"name":"@isaacs/nonrecursive-glob-match","severity":"moderate","via":[{"name":"@isaacs/nonrecursive-glob-match","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"},{"name":"@isaacs/nonrecursive-glob-match","url":"https://github.com/advisories/GHSA-9999-9999-9999"}],"nodes":["node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match"]},"minimatch":{"name":"minimatch","severity":"moderate","via":[{"name":"minimatch","url":"https://github.com/advisories/GHSA-p9q2-3w37-w9wr"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-69rp-mmxg-f33g"},{"name":"minimatch","url":"https://github.com/advisories/GHSA-x3pc-7mcg-p4r2"}],"nodes":["node_modules/aws-cdk-lib/node_modules/minimatch"]},"aws-cdk-lib":{"name":"aws-cdk-lib","severity":"moderate","via":["minimatch"],"nodes":["node_modules/aws-cdk-lib"]},"@theory-cloud/apptheory-cdk":{"name":"@theory-cloud/apptheory-cdk","severity":"moderate","via":["aws-cdk-lib"],"nodes":["node_modules/@theory-cloud/apptheory-cdk"]}}}'
     exit 1
     ;;
   minimatch-bundled-extra-advisory)
@@ -170,6 +189,23 @@ write_minimatch_locks() {
     packages="\"node_modules/aws-cdk-lib/node_modules/minimatch\":{\"version\":\"${version}\",\"inBundle\":true}"
     if [[ -n "${extra_node}" ]]; then
       packages="${packages},\"${extra_node}\":{\"version\":\"${extra_version}\"}"
+    fi
+    printf '{"name":"scratch","lockfileVersion":3,"packages":{%s}}\n' \
+      "${packages}" > "${fake_root}/${project}/package-lock.json"
+  done
+}
+
+# Write both bundled nodes aws-cdk-lib 2.279.0 installs — the minimatch copy and
+# the @isaacs/nonrecursive-glob-match copy — at the versions given, plus any extra
+# node a control needs, so the pair of reviewed entries can be exercised against
+# the lockfile shape that really resolves them.
+write_bundled_pair_locks() {
+  local minimatch_version="$1" isaacs_version="$2" extra="${3:-}" project packages
+  for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
+    packages="\"node_modules/aws-cdk-lib/node_modules/minimatch\":{\"version\":\"${minimatch_version}\",\"inBundle\":true}"
+    packages="${packages},\"node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match\":{\"version\":\"${isaacs_version}\",\"inBundle\":true}"
+    if [[ -n "${extra}" ]]; then
+      packages="${packages},${extra}"
     fi
     printf '{"name":"scratch","lockfileVersion":3,"packages":{%s}}\n' \
       "${packages}" > "${fake_root}/${project}/package-lock.json"
@@ -393,30 +429,35 @@ grep -Fq 'npm-audit: ALLOW' "${tmpdir}/bundled-minimatch-affected.out" &&
   fail "the gate allowed an affected bundled minimatch"
 
 # (s) Operator ruling 2026-12-30, wave P-THE-129 security folding, SEC-2 bundled
-# minimatch Option A: ONE scoped, self-expiring exception in the repository's own
-# allowlist allows GHSA-p9q2-3w37-w9wr on the bundled aws-cdk-lib minimatch node at
-# 11.0.12, in the three audited projects, until 2027-01-06. These controls run the
-# gate against that real allowlist verbatim, with the exact finding shape
-# `npm audit --package-lock-only` reports for it — the minimatch finding, its
-# aws-cdk-lib parent and the @theory-cloud/apptheory-cdk grandparent — and prove
-# both that the ruled finding passes and that nothing around it does.
-opt_a_entry='allow ids=GHSA-p9q2-3w37-w9wr package=minimatch version=11.0.12 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06'
+# minimatch Option A, extended by the 2026-12-31 bundled-dependency ruling: the
+# scoped, self-expiring exception in the repository's own allowlist allows the
+# bundled aws-cdk-lib minimatch node at 11.0.12 for every advisory npm reports on
+# it — GHSA-p9q2-3w37-w9wr plus the two published 2026-12-31, GHSA-69rp-mmxg-f33g
+# and GHSA-x3pc-7mcg-p4r2 — in the three audited projects, until 2027-01-06. These
+# controls run the gate against that real allowlist verbatim, with the exact
+# finding shape `npm audit --package-lock-only` reports for it — the minimatch
+# finding, its aws-cdk-lib parent and the @theory-cloud/apptheory-cdk grandparent —
+# and prove both that the ruled finding passes and that nothing around it does.
+opt_a_entry='allow ids=GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2 package=minimatch version=11.0.12 nodes=node_modules/aws-cdk-lib/node_modules/minimatch projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06'
+isaacs_entry='allow ids=GHSA-69rp-mmxg-f33g package=@isaacs/nonrecursive-glob-match version=1.1.0 nodes=node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match projects=ts,infra/apptheory-ssr-site,infra/apptheory-ssg-isr-site expires=2027-01-06'
 
 copy_real_allowlist
 grep -Fxq "${opt_a_entry}" "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" ||
-  fail "the repository allowlist does not carry the ruled GHSA-p9q2-3w37-w9wr entry verbatim (${opt_a_entry}); renewing or widening it is a decision, not an edit"
+  fail "the repository allowlist does not carry the amended bundled minimatch entry verbatim (${opt_a_entry}); renewing or widening it is a decision, not an edit"
+grep -Fxq "${isaacs_entry}" "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" ||
+  fail "the repository allowlist does not carry the ruled bundled @isaacs/nonrecursive-glob-match entry verbatim (${isaacs_entry}); renewing or widening it is a decision, not an edit"
 write_minimatch_locks 11.0.12
 status="$(run_gate minimatch-bundled-ok)"
 [[ "${status}" == "0" ]] ||
   fail "the ruled bundled minimatch exception should allow its exact finding, got status ${status}"
 for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
-  grep -Fq "npm-audit: ALLOW (${project}) minimatch via GHSA-p9q2-3w37-w9wr [scoped exception, expires 2027-01-06]" \
+  grep -Fq "npm-audit: ALLOW (${project}) minimatch via GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2 [scoped exception, expires 2027-01-06]" \
     "${tmpdir}/minimatch-bundled-ok.out" ||
     fail "the ruled exception did not print its allowance for ${project}"
   grep -Fq "npm-audit: PASS (${project})" "${tmpdir}/minimatch-bundled-ok.out" ||
     fail "the ruled exception did not carry ${project} to a passing audit"
 done
-[[ "$(grep -c 'ALLOW (.*) minimatch via GHSA-p9q2-3w37-w9wr' "${tmpdir}/minimatch-bundled-ok.out")" == "3" ]] ||
+[[ "$(grep -c 'ALLOW (.*) minimatch via GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2' "${tmpdir}/minimatch-bundled-ok.out")" == "3" ]] ||
   fail "the ruled exception should print exactly one minimatch allowance per audited project"
 grep -Fq 'npm-audit: ALLOW (ts) aws-cdk-lib via minimatch [transitive of allowed finding]' \
   "${tmpdir}/minimatch-bundled-ok.out" ||
@@ -459,8 +500,8 @@ grep -Fq 'minimatch: severity=' "${tmpdir}/minimatch-bundled-extra-node.err" ||
 [[ ! -s "${tmpdir}/minimatch-bundled-extra-node.out" ]] ||
   fail "a partially covered minimatch finding printed an allowance: $(cat "${tmpdir}/minimatch-bundled-extra-node.out")"
 
-# (w) A second advisory in `via` is NOT covered: the entry names one advisory id
-# and every advisory the finding carries has to be in its set.
+# (w) A further advisory in `via` is NOT covered: the entry names three advisory
+# ids and every advisory the finding carries has to be in that set.
 copy_real_allowlist
 write_minimatch_locks 11.0.12
 status="$(run_gate minimatch-bundled-extra-advisory)"
@@ -492,5 +533,124 @@ grep -Fq 'npm-audit: FAIL (ts)' "${tmpdir}/minimatch-bundled-ok.err" ||
   fail "the expired ruled exception did not fail the gate"
 [[ ! -s "${tmpdir}/minimatch-bundled-ok.out" ]] ||
   fail "the expired ruled exception printed an allowance: $(cat "${tmpdir}/minimatch-bundled-ok.out")"
+
+# (y) Operator ruling 2026-12-31, Dependabot-134 follow-up, SEC-1 bundled
+# exceptions: `npm audit --package-lock-only` reports TWO bundled findings in all
+# three audited projects — the minimatch finding, whose `via` now carries a third
+# advisory (GHSA-x3pc-7mcg-p4r2 on top of GHSA-p9q2-3w37-w9wr and
+# GHSA-69rp-mmxg-f33g), and a second bundled package,
+# @isaacs/nonrecursive-glob-match at 1.1.0, for GHSA-69rp-mmxg-f33g. Everything
+# below runs against the repository's own allowlist verbatim and the exact finding
+# shape that audit produces: both bundled nodes, the aws-cdk-lib parent and the
+# @theory-cloud/apptheory-cdk grandparent, the latter two allowed only transitively.
+copy_real_allowlist
+write_bundled_pair_locks 11.0.12 1.1.0
+status="$(run_gate bundled-pair-ok)"
+[[ "${status}" == "0" ]] ||
+  fail "the two ruled bundled exceptions should allow their exact findings, got status ${status}"
+for project in ts infra/apptheory-ssr-site infra/apptheory-ssg-isr-site; do
+  grep -Fq "npm-audit: ALLOW (${project}) @isaacs/nonrecursive-glob-match via GHSA-69rp-mmxg-f33g [scoped exception, expires 2027-01-06]" \
+    "${tmpdir}/bundled-pair-ok.out" ||
+    fail "the ruled bundled @isaacs exception did not print its allowance for ${project}"
+  grep -Fq "npm-audit: ALLOW (${project}) minimatch via GHSA-p9q2-3w37-w9wr,GHSA-69rp-mmxg-f33g,GHSA-x3pc-7mcg-p4r2 [scoped exception, expires 2027-01-06]" \
+    "${tmpdir}/bundled-pair-ok.out" ||
+    fail "the amended bundled minimatch exception did not print its allowance for ${project}"
+  grep -Fq "npm-audit: PASS (${project})" "${tmpdir}/bundled-pair-ok.out" ||
+    fail "the ruled bundled exceptions did not carry ${project} to a passing audit"
+done
+[[ "$(grep -c 'ALLOW (.*) @isaacs/nonrecursive-glob-match via GHSA-69rp-mmxg-f33g ' "${tmpdir}/bundled-pair-ok.out")" == "3" ]] ||
+  fail "the ruled @isaacs exception should print exactly one allowance per audited project"
+grep -Fq 'npm-audit: ALLOW (ts) aws-cdk-lib via minimatch [transitive of allowed finding]' \
+  "${tmpdir}/bundled-pair-ok.out" ||
+  fail "the parent of the allowed bundled findings was not allowed transitively"
+
+# (z) The @isaacs entry is scoped to the bundled node: ts/ resolves a non-bundled
+# copy of the same package, and a finding on that node is NOT covered even at the
+# exact version the entry names.
+copy_real_allowlist
+write_bundled_pair_locks 11.0.12 1.1.0 '"node_modules/@isaacs/nonrecursive-glob-match":{"version":"1.1.0"}'
+status="$(run_gate bundled-pair-isaacs-nonbundled)"
+[[ "${status}" != "0" ]] ||
+  fail "a non-bundled @isaacs/nonrecursive-glob-match node must fail an entry scoped to the bundled node"
+grep -Fq '@isaacs/nonrecursive-glob-match: severity=' "${tmpdir}/bundled-pair-isaacs-nonbundled.err" ||
+  fail "the non-bundled @isaacs finding was not named in the failure"
+[[ ! -s "${tmpdir}/bundled-pair-isaacs-nonbundled.out" ]] ||
+  fail "the non-bundled @isaacs finding printed an allowance: $(cat "${tmpdir}/bundled-pair-isaacs-nonbundled.out")"
+
+# (aa) The bundled @isaacs node at a version the ruling does not name — 1.1.10 is
+# still inside the affected range — is NOT covered.
+copy_real_allowlist
+write_bundled_pair_locks 11.0.12 1.1.10
+status="$(run_gate bundled-pair-isaacs-version-drift)"
+[[ "${status}" != "0" ]] ||
+  fail "a bundled @isaacs/nonrecursive-glob-match at 1.1.10 must fail an entry that names 1.1.0"
+grep -Fq '@isaacs/nonrecursive-glob-match: severity=' "${tmpdir}/bundled-pair-isaacs-version-drift.err" ||
+  fail "the version-drifted bundled @isaacs finding was not named in the failure"
+[[ ! -s "${tmpdir}/bundled-pair-isaacs-version-drift.out" ]] ||
+  fail "the version-drifted bundled @isaacs finding printed an allowance: $(cat "${tmpdir}/bundled-pair-isaacs-version-drift.out")"
+
+# (ab) An advisory outside the @isaacs entry's ids is NOT covered.
+copy_real_allowlist
+write_bundled_pair_locks 11.0.12 1.1.0
+status="$(run_gate bundled-pair-isaacs-extra-advisory)"
+[[ "${status}" != "0" ]] || fail "an unlisted advisory on the bundled @isaacs node must fail the entry"
+grep -Fq '@isaacs/nonrecursive-glob-match: severity=' "${tmpdir}/bundled-pair-isaacs-extra-advisory.err" ||
+  fail "the @isaacs finding with an extra advisory was not reported as a failure"
+[[ ! -s "${tmpdir}/bundled-pair-isaacs-extra-advisory.out" ]] ||
+  fail "the @isaacs finding with an extra advisory printed an allowance: $(cat "${tmpdir}/bundled-pair-isaacs-extra-advisory.out")"
+
+# (ac) Each entry self-expires on its own date, and neither is kept alive by the
+# other: expire ONE entry — the @isaacs one, leaving the minimatch entry live — at
+# the exact boundary `today >= expires`, and require the @isaacs finding to fail
+# while it is the only thing that stopped covering it.
+expire_entry() {
+  # $1 names the one entry line to expire; every other line is copied verbatim.
+  local pattern="$1" lineno
+  lineno="$(grep -n "${pattern}" "${repo_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" | cut -d: -f1)"
+  [[ -n "${lineno}" ]] || fail "the expiry control could not find the entry to expire (${pattern})"
+  [[ "$(printf '%s\n' "${lineno}" | wc -l | tr -d ' ')" == "1" ]] ||
+    fail "the expiry control matched more than one entry line (${pattern})"
+  sed "${lineno}s/expires=2027-01-06/expires=${today_utc}/" \
+    "${repo_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" \
+    > "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt"
+  grep -Fq "expires=${today_utc}" "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" ||
+    fail "the expiry control did not rewrite the expiry of ${pattern} to ${today_utc}"
+  grep -v '^[[:space:]]*#' "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" |
+    grep -Fq 'expires=2027-01-06' ||
+    fail "the expiry control expired every entry instead of one (${pattern}); it proves nothing then"
+}
+
+expire_entry '^allow .*package=@isaacs/nonrecursive-glob-match '
+write_bundled_pair_locks 11.0.12 1.1.0
+status="$(run_gate bundled-pair-isaacs-expired)"
+[[ "${status}" != "0" ]] || fail "the expired @isaacs entry must be ignored by the verifier"
+grep -Fq '@isaacs/nonrecursive-glob-match: severity=' "${tmpdir}/bundled-pair-isaacs-expired.err" ||
+  fail "the expired @isaacs entry did not fail its finding"
+[[ ! -s "${tmpdir}/bundled-pair-isaacs-expired.out" ]] ||
+  fail "the expired @isaacs entry printed an allowance: $(cat "${tmpdir}/bundled-pair-isaacs-expired.out")"
+
+expire_entry '^allow .*package=minimatch '
+write_bundled_pair_locks 11.0.12 1.1.0
+status="$(run_gate bundled-pair-minimatch-expired)"
+[[ "${status}" != "0" ]] || fail "the expired minimatch entry must be ignored by the verifier"
+grep -Fq 'minimatch: severity=' "${tmpdir}/bundled-pair-minimatch-expired.err" ||
+  fail "the expired minimatch entry did not fail its finding"
+[[ ! -s "${tmpdir}/bundled-pair-minimatch-expired.out" ]] ||
+  fail "the expired minimatch entry printed an allowance: $(cat "${tmpdir}/bundled-pair-minimatch-expired.out")"
+
+# (ad) The repository allowlist carries exactly the two reviewed scoped entries and
+# no bare advisory-only line: the loose legacy form would allow an advisory on any
+# package, any version, any node path and any project, so a fallback to it would
+# widen the gate silently.
+copy_real_allowlist
+bash_lines="$(grep -v '^[[:space:]]*#' "${fake_root}/gov-infra/planning/facetheory-supply-chain-allowlist.txt" |
+  grep -v '^[[:space:]]*$')"
+[[ "$(printf '%s\n' "${bash_lines}" | grep -c '^allow ')" == "2" ]] ||
+  fail "the repository allowlist should carry exactly two live scoped entries, got $(printf '%s\n' "${bash_lines}" | grep -c '^allow ')"
+if printf '%s\n' "${bash_lines}" | grep -vq '^allow '; then
+  fail "the repository allowlist carries a bare advisory-only entry line; the loose legacy form is not cover"
+fi
+[[ "$(printf '%s\n' "${bash_lines}" | grep -Fx -e "${opt_a_entry}" -e "${isaacs_entry}" | wc -l | tr -d ' ')" == "2" ]] ||
+  fail "the repository allowlist's live entries are not exactly the two reviewed scoped entries"
 
 echo "test-verify-npm-audit: PASS"
