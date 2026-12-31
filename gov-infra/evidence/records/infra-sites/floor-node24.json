@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-infra-sites.sh"
       ],
-      "durationSeconds": 28.764,
+      "durationSeconds": 33.591,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-30T19:21:03Z",
+      "finishedAt": "2026-12-31T00:01:17Z",
       "id": "infra-sites",
-      "inputsDigest": "sha256:c92e3b25bb0294765a6834d26124f25b301ae24519d1f1b029ca16a325af8cad",
-      "logDigest": "sha256:6eaa9b4d5e6690acfe8ebf12f82af0c53b60fe6895d4e98b29641b73c5adb664",
-      "logRef": "gov-infra/evidence/local/infra-sites-infra-sites-20261230T192034Z-19.log",
+      "inputsDigest": "sha256:c9dd8fa64890dc87069e2f749b5e4f27c2467473f72a8587a80951830165a38e",
+      "logDigest": "sha256:f4ef9615cf6aa7beeea56d54d44fd6712048d6892d45000109a1fc8be7bbbf3e",
+      "logRef": "gov-infra/evidence/local/infra-sites-infra-sites-20261231T000044Z-19.log",
       "reused": false,
-      "startedAt": "2026-12-30T19:20:34Z"
+      "startedAt": "2026-12-31T00:00:44Z"
     }
   ],
   "consumed": [],
@@ -36,17 +36,17 @@
   },
   "profile": "floor-node24",
   "reason": "",
-  "recordedAt": "2026-12-30T19:21:03Z",
+  "recordedAt": "2026-12-31T00:01:17Z",
   "releaseOnly": {
-    "digest": "sha256:8ebc1ec1fd66d4209f4e18571bb9ab413e85eea5f7ea7baab2797b3c565cffae",
+    "digest": "sha256:246dad5da27ba3a2b953d4514517e2329049206e14ea0625af15195f9954440e",
     "fileCount": 16,
-    "normalizedDigest": "sha256:b93d4c72b22e13f9b7933009b42931a8382d2a40da49a3aa84f2e734409dfc47",
+    "normalizedDigest": "sha256:541f493c7e4eb735b5b647fe7930773e693be9cac69ce2259737a56b73b4e675",
     "version": "6.1.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:e84134947cd3816b57f6ab5ced0ef71ebcbe7a175e9852833980ce73fc7ad2ac",
+    "digest": "sha256:c4d3b41e63d0e50bf1c0ffd5af38b3bd0d30c730105e541ce5ecf8aafa9ec7b4",
     "fileCount": 664,
     "paths": [
       "infra/apptheory-ssr-site/",
@@ -57,7 +57,7 @@
     "version": 1
   },
   "source": {
-    "digest": "sha256:3772a0269527aa81070f1d213e57c12f3f70e766a8e99dd4d160609195256c90",
+    "digest": "sha256:821bbde4b7589d723af01bc0fa93908aa50ffbbb0daf99dc8ad4f9a303f5d617",
     "fileCount": 965
   },
   "verdict": "PASS"

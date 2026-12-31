@@ -260,6 +260,62 @@ and `v7.11.0` on this host — same schema, same `unix://` endpoint, same consid
 per-context errors — so the container-bound evidence profiles select the daemon they selected before. Nothing here
 switches a docker context or starts or stops a container engine.
 
+## 2026-12-30 Dependabot Folding (`glob` GHSA-c2rc-mfgr-7g6v + GHSA-ph72-6qx5-m2gq) Compatibility Impact
+
+Two Dependabot alerts name the non-bundled `glob` in `ts/package-lock.json`: `#123` `GHSA-c2rc-mfgr-7g6v`
+(`CVE-2026-162274`, medium, published `2026-12-30T21:09:16Z`, "Absolute `ignore` pattern silently bypassed when the
+`root` path contains a literal backslash on POSIX", affected `>= 14.0.0, < 14.0.9` and `>= 15.0.0, < 15.0.3`, first
+patched `14.0.9` / `15.0.3`) and `#124` `GHSA-ph72-6qx5-m2gq` (`CVE-2026-162270`, medium, published
+`2026-12-30T21:25:41Z`, "`includeChildMatches:false` ignore pattern built from unescaped directory name leaks children
+and suppresses siblings", affected `>= 10.4.0, <= 15.0.4`, first patched `15.0.5`). `15.0.5` is the only release that
+clears both, so `ts/package.json` `overrides.glob` moves `14.0.8` -> `15.0.5` and `ts/package-lock.json` is regenerated
+from the manifest.
+
+### `glob` is a transitive devDependency of the coverage runner, not a FaceTheory dependency
+
+`glob` is declared in neither `dependencies` nor `devDependencies` of `ts/package.json`. The only chain that reaches it
+is `c8@12.0.0` — the coverage runner behind `npm run coverage` — -> `test-exclude@8.0.0` -> `glob`. `test-exclude`
+declares `glob: ^13.0.6`, so no package in the tree asks for a `14.x`; the `overrides.glob` pin is the only reason
+`14.0.8` was resolved at all, and it is what this change moves. No tracked file outside the lockfile imports it:
+`git grep -nE "from 'glob'|require\('glob'\)|from 'glob/"` over the repository returns nothing, so no FaceTheory
+source, test, example, local-harness script or infrastructure project can change behaviour here, and no
+determinism-sensitive path (head emission, style extraction, ISR cache state, router) is touched by the major.
+
+### The one consumer's calls are unchanged in `15.0.5`
+
+`test-exclude@8.0.0`'s `index.js` does `const { glob } = require('glob')`, then calls `glob.sync(patterns, { cwd,
+nodir: true, dot: true, posix: true, ignore })` and `await glob(patterns, ...)` with that same option object. Read from
+the published `15.0.5` package rather than assumed: it still ships a CommonJS entry (`main` and
+`exports["."].require.default` both point at `dist/commonjs/index.min.js`), the exported `glob` function still carries
+`.sync`, and `nodir`, `dot`, `posix` and `ignore` are all still declared in `GlobOptions`. `glob` `15.0.5` declares
+`node: 20 || >=22`, which the repository `engines.node` floor (`>=22`) and all three CI Node floors (`22`, `24`, `26`)
+satisfy.
+
+### The lockfile diff is three nodes
+
+`npm install --package-lock-only --ignore-scripts` in `ts` moves exactly:
+
+- `node_modules/glob` `14.0.8` -> `15.0.5` (now `minimatch: ^11.0.13` and `path-scurry: ^4.1.2`; its direct `minipass`
+  dependency is gone);
+- `node_modules/path-scurry` `3.0.0` -> `4.1.8` — the head of the `^4.1.2` range `glob` `15.0.5` asks for, which has no
+  runtime dependencies of its own;
+- `node_modules/minipass` `7.1.3` removed — `glob` `14` and `path-scurry` `3` were its only two consumers.
+
+`lockfileVersion` stays `3`, `minimatch` stays the `11.0.31` override (`glob` `15.0.5` asks for `^11.0.13`, already
+inside it), and no other node in the lock moves. The result was validated with a real `npm ci` and `npm ls glob` reports
+`glob@15.0.5 overridden` on the single `c8 -> test-exclude` chain.
+
+`npm audit` in `ts` after the change reports exactly one remaining chain — the bundled
+`node_modules/aws-cdk-lib/node_modules/minimatch` `11.0.12` (`GHSA-p9q2-3w37-w9wr`, "No fix available") that
+§Active exceptions already covers — and neither `glob` advisory. Nothing was added to, widened in, or renewed in
+`gov-infra/planning/facetheory-supply-chain-allowlist.txt` for this change: the fix removes a finding rather than
+excepting one, and the exception file is untouched.
+
+`#123` and `#124` close on Dependabot's dependency-graph scan of the default branch after this change merges, not
+before; the three bundled `minimatch` alerts (`#120`-`#122`) stay open and undismissed for the reason recorded in the
+section below. `15.0.5` is the minimum release that clears both advisories; the `latest` dist-tag at the time of the
+change is `15.0.20`, and a later move inside the `15` line is a separate, auditable change.
+
 ## 2026-12-30 Dependabot Folding (`minimatch` GHSA-p9q2-3w37-w9wr) Compatibility Impact
 
 `GHSA-p9q2-3w37-w9wr` (`CVE-2026-162207`, published `2026-12-30T00:40:10Z`, moderate): "Superlinear Compile-Time CPU
